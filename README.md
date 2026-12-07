@@ -53,7 +53,7 @@ A few things are done this way on purpose:
 
 - **recovery.img is not included**, so the OrangeFox on your phone stays untouched.
 - **super is one file.** The xiaomi.eu installer normally writes super from 9 sparse chunks; here it is a single raw `images/super.img` streamed straight to the partition. `SUPER_SINGLE: "false"` brings back the chunks.
-- **The installer only flashes.** Any format or wipe command in META-INF is neutralized during the build, and if one somehow slips through, the build fails on purpose.
+- **The installer only flashes.** Any format or wipe command in META-INF is neutralized during the build, and if one somehow slips through, the build fails on purpose. The generated `super` write is wrapped in `ifelse(..., abort(...))`, so a damaged zip stops the install with a clear error instead of reporting success after writing `super` only partially.
 
 ## Building
 
@@ -116,12 +116,23 @@ Yes. The script isn't tied to Android 17. All the checks (VINTF, VNDK, linker) a
 
 ## Flashing
 
-1. Boot into OrangeFox.
-2. Install the zip.
-3. **Format Data** (Wipe → Format Data → type `yes`). This is required on a first install, because encryption is disabled and the Android version is different. Skip it and you will almost certainly bootloop.
-4. Reboot to System. The first boot takes a while, up to 10 minutes, so be patient.
+1. Before flashing, check the SHA-256 of the downloaded zip against the `.sha256` published next to it:
+
+   ```sh
+   sha256sum -c HyperOS_..._port_....zip.sha256      # Linux/macOS
+   certutil -hashfile HyperOS_..._port_....zip SHA256 # Windows
+   ```
+
+   If the hash does not match, download the zip again. A damaged zip can stop halfway through writing `super`; the installer now aborts with a clear error instead of reporting success, but the partition may already be partially written.
+
+2. Boot into OrangeFox.
+3. Install the zip.
+4. **Format Data** (Wipe → Format Data → type `yes`). This is required on a first install, because encryption is disabled and the Android version is different. Skip it and you will almost certainly bootloop.
+5. Reboot to System. The first boot takes a while, up to 10 minutes, so be patient.
 
 Updating later to a newer build made with the same settings usually doesn't need another format.
+
+The build also runs `unzip -t` on the finished zip, so a zip damaged during packaging fails the build instead of being published.
 
 ## After installing, keep in mind
 

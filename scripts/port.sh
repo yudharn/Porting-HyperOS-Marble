@@ -1518,7 +1518,16 @@ for line in lines:
     if m:
         n += 1
         if n == 1:
-            out.append('package_extract_file("images/super.img", "%s");' % m.group(1))
+            # package_extract_file mengembalikan "t" saat sukses dan "" saat gagal.
+            # Kalau tidak dibungkus ifelse/abort, installer base tetap lanjut dan
+            # melaporkan sukses walau super hanya tertulis sebagian (ZIP rusak).
+            out.append(
+                'ifelse(\n'
+                '    package_extract_file("images/super.img", "%s"),\n'
+                '    ui_print("- super.img ditulis"),\n'
+                '    abort("super.img gagal ditulis: ZIP rusak/korup, unduh ulang")\n'
+                ');' % m.group(1)
+            )
         continue
     out.append(line)
 left = [l for l in out if re.search(r'super\.img\.\d', l) and not l.lstrip().startswith(("#", "ui_print"))]
@@ -1530,7 +1539,7 @@ print("OK %d" % n)
 PY
 )
     case $res in
-        OK*) ok "installer: ${res#OK } baris flash super.img.N -> 1 baris images/super.img (raw, package_extract_file)" ;;
+        OK*) ok "installer: ${res#OK } baris flash super.img.N -> 1 baris images/super.img (raw, package_extract_file, gagal = abort)" ;;
         *)   die "SUPER_SINGLE: baris flash super di updater-script base tidak dikenali (${res#ERR }). Set SUPER_SINGLE=false" ;;
     esac
 }
@@ -1617,7 +1626,7 @@ apply_base_installer() { # pkg
     fi
     if [[ -f $us ]]; then
         local other
-        other=$(grep -nvE '^[[:space:]]*(#|$)|package_extract_file|ui_print|show_progress|set_progress' "$us" || true)
+        other=$(grep -nvE '^[[:space:]]*(#|$)|^[[:space:]]*\)[[:space:]]*;?[[:space:]]*$|package_extract_file|ui_print|show_progress|set_progress|ifelse|abort' "$us" || true)
         if [[ -n $other ]]; then
             log "installer: perintah selain flash image:"
             while IFS= read -r f; do printf '    %s\n' "$f"; done <<< "$other"
@@ -1982,6 +1991,12 @@ main() {
     ls -la "$pkg/images"
     (cd "$pkg" && zip -q -r -"$ZIP_LEVEL" -n .zst "$OUT/$name.zip" .)
     rm -rf "$pkg"
+    log "zip: memeriksa integritas $name.zip (unzip -t)"
+    if ! unzip -tq "$OUT/$name.zip" > "$WORK/unzip_test.log" 2>&1; then
+        tail -n 30 "$WORK/unzip_test.log" >&2 || true
+        die "zip hasil build rusak (unzip -t gagal): $OUT/$name.zip"
+    fi
+    ok "zip: integritas OK"
     (cd "$OUT" && sha256sum "$name.zip" > "$name.zip.sha256")
     ok "SELESAI: $OUT/$name.zip ($(du -h "$OUT/$name.zip" | cut -f1))"
     if [[ -n ${GITHUB_OUTPUT:-} ]]; then

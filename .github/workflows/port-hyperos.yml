@@ -250,6 +250,16 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
+      - name: Upload checksum SHA-256 (artifact)
+        if: ${{ inputs.release_repo == '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          # archive: false -> file .sha256 di-upload apa adanya (nama artifact = nama file)
+          path: ${{ steps.port.outputs.zip }}.sha256
+          archive: false
+          retention-days: 90
+          if-no-files-found: error
+
       - name: Upload ke GitHub Release
         if: ${{ inputs.release_repo != '' }}
         env:
@@ -280,6 +290,8 @@ jobs:
             echo
             echo "Flash lewat OrangeFox/TWRP: Install zip -> Format Data (ketik yes) -> Reboot System."
             echo "Recovery HP tetap dipertahankan kecuali build memakai recovery_img_url."
+            echo
+            echo "Sebelum flash, cocokkan SHA-256 dengan file .sha256 (Linux/macOS: sha256sum -c <file>.sha256, Windows: certutil -hashfile <file> SHA256). Kalau tidak cocok, unduh ulang: zip rusak bisa membuat super tertulis sebagian."
             echo
             echo "$join_note"
           } > notes.md
