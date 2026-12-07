@@ -1557,23 +1557,35 @@ strip_recovery_refs() { # pkg
 import re, sys
 p = sys.argv[1]
 s = open(p, encoding="utf-8", errors="surrogateescape").read()
+edify = not s.startswith("#!")
 n = 0
-# edify: package_extract_file("...recovery.img", "...") -> ui_print (ekspresi tetap valid di dalam ifelse)
-s, k = re.subn(r'package_extract_file\(\s*"[^"]*recovery\.img"\s*,\s*"[^"]*"\s*\)',
-               'ui_print("- recovery dilewati (recovery HP dipertahankan)")', s)
-n += k
-# shell: baris yang memakai recovery.img -> no-op
-out = []
-for line in s.split("\n"):
-    if "recovery.img" in line and "ui_print(" not in line:
-        out.append(": # recovery.img dilewati (recovery HP dipertahankan)")
-        n += 1
-    else:
-        out.append(line)
-open(p, "w", encoding="utf-8", errors="surrogateescape").write("\n".join(out))
+if edify:
+    # package_extract_file("...recovery.img", "...") -> ui_print (ekspresi tetap valid di dalam ifelse).
+    # Edify diproses sebagai satu kesatuan; bentuk yang tidak dikenali (mis. argumen berupa variabel)
+    # membuat build gagal dengan pesan jelas, bukan menghasilkan updater-script yang rusak.
+    s, k = re.subn(r'package_extract_file\(\s*"[^"]*recovery\.img"\s*,\s*"[^"]*"\s*\)',
+                   'ui_print("- recovery dilewati (recovery HP dipertahankan)")', s)
+    n += k
+    if "recovery.img" in s:
+        print("ERR %d" % n)
+        sys.exit(0)
+else:
+    # skrip shell: baris yang memakai recovery.img -> no-op
+    out = []
+    for line in s.split("\n"):
+        if "recovery.img" in line and "ui_print(" not in line:
+            out.append(": # recovery.img dilewati (recovery HP dipertahankan)")
+            n += 1
+        else:
+            out.append(line)
+    s = "\n".join(out)
+open(p, "w", encoding="utf-8", errors="surrogateescape").write(s)
 print(n)
 PY
 )
+        case $changed in
+            ERR*) die "$(basename "$f") masih merujuk recovery.img dalam bentuk yang tidak bisa diedit dengan aman (bukan package_extract_file dengan dua string). Isi RECOVERY_IMG atau pakai INSTALLER=ours" ;;
+        esac
         ok "installer: $changed perintah flash recovery.img dihapus dari $(basename "$f")"
     done
 }
