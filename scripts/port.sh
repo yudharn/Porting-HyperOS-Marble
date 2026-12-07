@@ -440,6 +440,28 @@ repack_ext4() { # root name out_img rw(true/false)
     log "  $name ext4: $(( $(stat -c%s "$img") / 1048576 )) MB (rw=$rw)"
 }
 
+# erofs_extract_target <img> <path di image> <outdir>
+# Ambil sebagian isi image EROFS. extract.erofs 2.0.0 (erofs-utils v1.9.4) bisa keluar 0
+# tanpa mengekstrak apa pun untuk -X, dan '-X ... -r' di arm64 segfault setelah mengekstrak.
+# Jadi hasilnya dicek dari file (bukan exit code), lalu dicoba ulang dengan -r dan binary toolkit.
+erofs_extract_target() {
+    local img=$1 target=$2 out=$3 tool extra
+    local -a tools=()
+    [[ -n ${EXTRACT_EROFS:-} ]] && tools+=("$EXTRACT_EROFS")
+    tools+=("$BIN/extract.erofs")
+    for tool in "${tools[@]}"; do
+        [[ -x $tool ]] || continue
+        for extra in "" "-r"; do
+            rm -rf "$out"
+            # shellcheck disable=SC2086  # $extra sengaja kosong atau '-r'
+            timeout "${EXTRACT_TIMEOUT:-1800}" "$tool" -i "$img" -X "$target" $extra -o "$out" >/dev/null 2>&1 || true
+            if [[ -n $(find "$out" -type f ! -path '*/config/*' -print -quit 2>/dev/null) ]]; then return 0; fi
+        done
+    done
+    rm -rf "$out"
+    return 1
+}
+
 # ------------------------------------------------------------------ cek VINTF
 # target-level manifest vendor/odm harus ada di compatibility matrix FRAMEWORK
 # (/system/etc/vintf/compatibility_matrix.<level>.xml). Kalau tidak ada, matrix level itu
@@ -472,8 +494,8 @@ check_vintf() {
     rm -rf "$tmp"; mkdir -p "$tmp"
     t=$(gettype -i "$img" 2>/dev/null || true)
     if [[ $t == erofs ]]; then
-        "${EXTRACT_EROFS:-$BIN/extract.erofs}" -i "$img" -X system/etc/vintf -o "$tmp" >/dev/null 2>&1 \
-            || "$BIN/extract.erofs" -i "$img" -X system/etc/vintf -o "$tmp" >/dev/null 2>&1 || true
+        erofs_extract_target "$img" system/etc/vintf "$tmp" \
+            || warn "VINTF: extractor gagal mengekstrak system/etc/vintf dari system base (cek versi extract.erofs)"
     else
         python3 "$PYBIN/imgextractor/imgextractor.py" "$img" "$tmp" >/dev/null 2>&1 || true
     fi
@@ -507,8 +529,8 @@ vndk_compat() {
         if [[ $img == system ]]; then sub=system/apex; else sub=apex; fi
         t=$(gettype -i "$B_IMG/$img.img" 2>/dev/null || true)
         if [[ $t == erofs ]]; then
-            "${EXTRACT_EROFS:-$BIN/extract.erofs}" -i "$B_IMG/$img.img" -X "$sub" -o "$tmp/$img" >/dev/null 2>&1 \
-                || "$BIN/extract.erofs" -i "$B_IMG/$img.img" -X "$sub" -o "$tmp/$img" >/dev/null 2>&1 || true
+            erofs_extract_target "$B_IMG/$img.img" "$sub" "$tmp/$img" \
+                || warn "VNDK: extractor gagal mengekstrak $sub dari $img.img base (cek versi extract.erofs)"
         else
             python3 "$PYBIN/imgextractor/imgextractor.py" "$B_IMG/$img.img" "$tmp/$img" >/dev/null 2>&1 || true
         fi
