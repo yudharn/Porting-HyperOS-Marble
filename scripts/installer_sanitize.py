@@ -31,6 +31,58 @@ RISKY_CMD = re.compile(r'\b(rm|mke2fs|make_f2fs|mkfs|blkdiscard|dd|wipe|format|e
 MSG = 'ui_print("- langkah hapus data dilewati (data tetap aman)")'
 
 
+def string_spans(s):
+    """(start, end) setiap literal string edify; end eksklusif."""
+    spans, i = [], 0
+    while i < len(s):
+        if s[i] != '"':
+            i += 1
+            continue
+        start = i
+        i += 1
+        while i < len(s):
+            if s[i] == "\\":
+                i += 2
+                continue
+            if s[i] == '"':
+                i += 1
+                break
+            i += 1
+        spans.append((start, i))
+    return spans
+
+
+def in_spans(pos, spans):
+    for a, b in spans:
+        if pos < a:
+            return False
+        if pos < b:
+            return True
+    return False
+
+
+def shell_code(line):
+    """Bagian baris yang dieksekusi shell, tanpa komentar (# di luar kutipan)."""
+    if line.lstrip().startswith("#!"):
+        return ""
+    q = None
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if q:
+            if c == "\\" and q == '"':
+                i += 2
+                continue
+            if c == q:
+                q = None
+        elif c in ("'", '"'):
+            q = c
+        elif c == "#" and (i == 0 or line[i - 1] in " \t;|&()"):
+            return line[:i]
+        i += 1
+    return line
+
+
 def call_end(s, i):
     """i menunjuk '(' -> index setelah ')' penutup (menghormati string)"""
     depth, q = 0, False
@@ -66,10 +118,11 @@ def dangerous_edify(name, text):
 def sanitize_edify(s):
     names = ALWAYS + IF_DATA
     pat = re.compile(r'\b(' + "|".join(names) + r')\s*\(')
+    spans = string_spans(s)
     out, pos, done = [], 0, []
     for m in pat.finditer(s):
-        if m.start() < pos:
-            continue                      # di dalam panggilan yang sudah diganti
+        if m.start() < pos or in_spans(m.start(), spans):
+            continue                      # di dalam panggilan yang sudah diganti / di dalam string
         end = call_end(s, m.end() - 1)
         if end < 0:
             continue
@@ -85,7 +138,10 @@ def sanitize_edify(s):
 
 def remaining_edify(s):
     left = []
+    spans = string_spans(s)
     for m in re.finditer(r'\b(' + "|".join(ALWAYS + IF_DATA) + r')\s*\(', s):
+        if in_spans(m.start(), spans):
+            continue                      # teks di dalam string, bukan perintah
         end = call_end(s, m.end() - 1)
         if end > 0 and dangerous_edify(m.group(1), s[m.start():end]):
             left.append(" ".join(s[m.start():end].split())[:160])
@@ -95,7 +151,7 @@ def remaining_edify(s):
 def sanitize_shell(s):
     out, done = [], []
     for line in s.split("\n"):
-        code = line.split("#", 1)[0] if not line.lstrip().startswith("#!") else ""
+        code = shell_code(line)
         if code.strip() and SH_WIPE_RE.search(code):
             indent = line[:len(line) - len(line.lstrip())]
             out.append(indent + ": # langkah hapus data dilewati (data tetap aman)")
@@ -138,7 +194,7 @@ def main():
             elif fn == "update-binary" or fn.endswith(".sh"):
                 new, done = sanitize_shell(s)
                 for line in new.split("\n"):
-                    code = line.split("#", 1)[0]
+                    code = shell_code(line)
                     if code.strip() and SH_WIPE_RE.search(code):
                         print("LEFT  %s: %s" % (rel, line.strip()[:160]))
                         left += 1
