@@ -30,9 +30,9 @@ on:
         default: ""
         type: string
       ext4_partitions:
-        description: "Partitions built as EXT4 (the rest are EROFS). Choices: system system_ext product mi_ext vendor odm vendor_dlkm"
+        description: "Partitions built as EXT4 (the rest are EROFS). Choices: system system_ext product mi_ext vendor odm vendor_dlkm. product is excluded by default: as EXT4 it alone is ~4.9 GB and super does not fit"
         required: false
-        default: "system system_ext product mi_ext vendor odm vendor_dlkm"
+        default: "system system_ext mi_ext vendor odm vendor_dlkm"
         type: string
       debloat:
         description: "Extra debloat entries: package / folder / path, space separated (e.g. product/app/Foo)"

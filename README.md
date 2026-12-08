@@ -67,7 +67,7 @@ A few things are done this way on purpose:
 | `port_rom_url` | link to the donor's full OTA zip (the one with `payload.bin` inside) |
 | `super_size` | `9663676416` (marble's super size, leave it as is) |
 | `device_anti` | `fastboot getvar anti` on the phone (a number). Empty = skip the check. If the base ROM's anti is lower than the phone's, the build fails instead of flashing older firmware |
-| `ext4_partitions` | default `system system_ext product mi_ext vendor odm vendor_dlkm`: every partition is EXT4 and can be edited directly on the phone. Anything not listed becomes EROFS (read-only). `vendor_dlkm` is rebuilt from the base as EXT4 too. With all seven as EXT4 the super partition ends up roughly 96-99% full; if a donor does not fit, the build fails with a message instead of silently switching to EROFS (see *When the super partition is full* below) |
+| `ext4_partitions` | default `system system_ext mi_ext vendor odm vendor_dlkm`: these partitions are EXT4 and can be edited directly on the phone. Anything not listed becomes EROFS (read-only). `vendor_dlkm` is rebuilt from the base as EXT4 too. `product` is left out because as EXT4 it alone is ~4.9 GB and super does not fit; add it if you really need product rw, but then you must debloat or drop another partition. If a donor does not fit, the build fails with a message instead of silently switching to EROFS (see *When the super partition is full* below) |
 | `debloat` | extra paths to remove, space separated. Can be left empty |
 | `unlock_features` | extra `device_features` entries as `name:type:value`, space separated. Empty = script defaults, `none` = turn off |
 | `disable_encryption` | leave it `true` |
@@ -85,8 +85,8 @@ If the build fails, open the **Port ROM** step in the log. Every stage has a hea
 If stage 6/7 stops with *partitions exceed super capacity*, the log says how many MB are missing. In stage 6 the `LEFT` line also shows how much room is left on a successful build. To make it fit:
 
 1. Debloat more. The log lists the 25 largest apps of the donor (stage 4), and you can add them to `debloat_packages.txt` or to the `debloat` input.
-2. Lower `EXT4_HEADROOM_MB` or `EXT4_MARGIN_PCT` (see below). Every EXT4 partition carries its own free space, so this adds up over seven partitions.
-3. Remove a partition from `ext4_partitions`. `product` is by far the biggest saving, since EXT4 is much larger than EROFS for it.
+2. Lower `EXT4_HEADROOM_MB` or `EXT4_MARGIN_PCT` (see below). Every EXT4 partition carries its own free space, so this adds up over the partitions in the list.
+3. Remove a partition from `ext4_partitions`. `product` is by far the biggest saving, since EXT4 is much larger than EROFS for it; that is why it is not in the default list.
 
 ### Settings you can change in the workflow
 
@@ -94,7 +94,7 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 
 | Setting | Default | What it does |
 |---|---|---|
-| `EXT4_HEADROOM_MB` | `32` | free space added to every EXT4 partition that is mounted rw. Small on purpose so seven EXT4 partitions fit in super |
+| `EXT4_HEADROOM_MB` | `32` | free space added to every EXT4 partition that is mounted rw. Small on purpose so the EXT4 partitions fit in super |
 | `EXT4_MARGIN_PCT` | `104` | EXT4 image size as a percent of its content. If it is too tight the build retries by itself |
 | `EXT4_RETRY_PCT` | `105` | how much bigger each retry makes the image (percent) |
 | `FIT_FALLBACK_EROFS` | `false` | `true` turns the biggest EXT4 partitions into EROFS when super is full, instead of failing |
