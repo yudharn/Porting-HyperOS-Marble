@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""rom_branding.py - cari teks branding (mis. "by xiaomi.eu") di resource APK ROM, lalu buat
-sumber overlay RRO (format apktool) yang menggantinya. APK asli tidak diubah (tanda tangan aman).
+"""rom_branding.py - find branding text (e.g. "by xiaomi.eu") in ROM APK resources, then build
+the RRO overlay source (apktool format) that replaces it. The original APK is not modified (signature safe).
 
   rom_branding.py --root P_FS --needle xiaomi.eu --match '(?i)\\bby\\s+xiaomi\\.eu\\b'
                   --author Yudharn --out DIR
 
 Stdout:
-  HIT  <apk> <target-pkg> string/<nama> [<qualifier>] '<nilai>'   resource string yang mengandung needle
-  SKIP ...                                                        cocok tapi config tidak didukung
-  DEX  <apk/jar>                                                   needle ada di kode (tidak bisa lewat overlay)
-  OVERLAY <target-pkg> <dir> <jumlah>                              sumber overlay siap dibangun apktool
-  PATCH <apk>                                                      APK overlay yang memuat teks: dipatch langsung
-  FMT  <apk> <target-pkg> string/<nama> ...                        format "by %s" di Settings (nama diisi kode)
+  HIT  <apk> <target-pkg> string/<name> [<qualifier>] '<value>'   resource string containing the needle
+  SKIP ...                                                        matches but the config is unsupported
+  DEX  <apk/jar>                                                   needle in code (cannot go through an overlay)
+  OVERLAY <target-pkg> <dir> <count>                               overlay source ready for apktool
+  PATCH <apk>                                                      overlay APK holding the text: patched directly
+  FMT  <apk> <target-pkg> string/<name> ...                        "by %s" format in Settings (the name is filled by code)
 
   rom_branding.py --patch-decoded DIR --author Yudharn [--needle/--match]  -> "PATCHED <n>"
 """
@@ -49,7 +49,7 @@ def string_pool(buf, off):
 
 # ---------------------------------------------------------------- AXML (manifest)
 def manifest_info(data):
-    """-> (package, overlay targetPackage atau None)"""
+    """-> (package, overlay targetPackage or None)"""
     pkg = target = None
     strings = []
     pos = struct.unpack_from("<HHI", data, 0)[1]
@@ -78,7 +78,7 @@ def manifest_info(data):
 
 # ---------------------------------------------------------------- resources.arsc
 def qualifier(cfg):
-    """ResTable_config -> qualifier apktool ('' = default). None = dimensi yang tidak didukung."""
+    """ResTable_config -> apktool qualifier ('' = default). None = unsupported dimension."""
     c = cfg + bytes(64)
     mcc, mnc = struct.unpack_from("<HH", c, 4)
     lang, country = c[8:10], c[10:12]
@@ -109,7 +109,7 @@ def qualifier(cfg):
 
 
 def arsc_strings(data, pred):
-    """-> [(type, name, qualifier|None, value, ambigu)] untuk resource string yang lolos pred(value)"""
+    """-> [(type, name, qualifier|None, value, ambiguous)] for string resources passing pred(value)"""
     res = []
     hsize = struct.unpack_from("<HHI", data, 0)[1]
     pos, gstr = hsize, []
@@ -168,8 +168,8 @@ def package_strings(data, pkg, psize, gstr, pred):
                     continue
                 out.append((tname, kname, q, gstr[dval]))
         pos += csize
-    # nama resource disamarkan (aapt2 --collapse-resource-names): satu nama dipakai banyak ID,
-    # overlay berbasis nama akan salah sasaran -> tandai
+    # resource names collapsed (aapt2 --collapse-resource-names): one name maps to many IDs,
+    # a name-based overlay would hit the wrong target -> flag it
     return [(t, n, q, v, len(ids[(t, n)]) > 1) for t, n, q, v in out]
 
 
@@ -236,11 +236,11 @@ def main():
     ap.add_argument("--match", default=r"(?i)\bby\s+xiaomi\.eu\b")
     ap.add_argument("--author", required=True)
     ap.add_argument("--out")
-    ap.add_argument("--dex", action="store_true", help="juga cari needle di classes*.dex (lambat)")
+    ap.add_argument("--dex", action="store_true", help="also search the needle in classes*.dex (slow)")
     ap.add_argument("--format-pkg", default="com.android.settings",
-                    help="package yang dicek untuk format 'by %%s' (teks by disusun dari prop/kode)")
+                    help="package checked for the 'by %%s' format (the by text is built from a prop/code)")
     ap.add_argument("--format-match", default=r"(?i)^\s*by\s*%(1\$)?s\s*$")
-    ap.add_argument("--patch-decoded", help="folder hasil apktool d: ganti teks di res/values*/strings.xml")
+    ap.add_argument("--patch-decoded", help="apktool d output folder: replace text in res/values*/strings.xml")
     a = ap.parse_args()
     nb = [a.needle.encode(), a.needle.encode("utf-16-le")]
     match = re.compile(a.match)
@@ -277,19 +277,19 @@ def main():
                     hits = arsc_strings(arsc, lambda v: low in v.lower()) if has_needle else []
                     fhits = (arsc_strings(arsc, lambda v: bool(fmt.search(v)))
                              if target == a.format_pkg else [])
-                except (zipfile.BadZipFile, OSError):  # bukan zip / symlink putus
+                except (zipfile.BadZipFile, OSError):  # not a zip / broken symlink
                     continue
-                except Exception as e:  # format tak dikenal: lewati, jangan gagalkan build
+                except Exception as e:  # unknown format: skip it, do not fail the build
                     print("ERR  %s: %s" % (rel, e))
                     continue
-                # teks "by <host>" disusun dari format "by %s": ganti formatnya jadi "by <author>"
+                # the "by <host>" text is built from the "by %s" format: change the format to "by <author>"
                 for t, n, q, v, ambig in fhits:
                     if t != "string" or ambig or q is None:
                         continue
                     new = ph.sub(lambda _m: a.author.replace("%", "%%"), v)
                     print("FMT  %s %s string/%s [%s] %r -> %r" % (rel, target, n, "default" if q == "" else q, v, new))
                     fmt_targets.setdefault(target, {})[(n, q)] = new
-                if tgt:  # APK overlay: dipatch langsung (decode -> ganti teks -> build -> tanda tangan ulang)
+                if tgt:  # overlay APK: patched directly (decode -> replace text -> build -> re-sign)
                     for t, n, q, v, _amb in hits:
                         if t == "string" and match.search(v):
                             print("HIT  %s %s string/%s [%s] %r" % (rel, target, n, "default" if q == "" else (q or "?"), v))
@@ -301,19 +301,19 @@ def main():
                     if t != "string":
                         continue
                     if ambig:
-                        print("SKIP %s %s string/%s nama resource disamarkan (dipakai banyak ID) %r" % (rel, target, n, v))
+                        print("SKIP %s %s string/%s resource name collapsed (used by many IDs) %r" % (rel, target, n, v))
                         continue
                     qs = "default" if q == "" else (q or "?")
                     if not match.search(v):
-                        print("HIT  %s %s string/%s [%s] %r (tidak cocok --match, dibiarkan)" % (rel, target, n, qs, v))
+                        print("HIT  %s %s string/%s [%s] %r (does not match --match, left alone)" % (rel, target, n, qs, v))
                         continue
                     if q is None:
-                        print("SKIP %s %s string/%s config tidak didukung %r" % (rel, target, n, v))
+                        print("SKIP %s %s string/%s unsupported config %r" % (rel, target, n, v))
                         continue
                     new = repl.sub(a.author, v)
                     print("HIT  %s %s string/%s [%s] %r -> %r" % (rel, target, n, qs, v, new))
                     targets.setdefault(target, {})[(n, q)] = new
-    # format "by %s" hanya dipakai kalau teks "by xiaomi.eu" utuh tidak ditemukan untuk target itu
+    # the "by %s" format is used only when the whole "by xiaomi.eu" text is not found for that target
     for target, items in fmt_targets.items():
         if target not in targets:
             targets[target] = items

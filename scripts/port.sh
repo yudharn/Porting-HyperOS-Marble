@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  port.sh - Quick-port HyperOS dari device donor ke marble (POCO F5)
+#  port.sh - Quick-port HyperOS from a donor device to marble (POCO F5)
 #
-#  Konsep: firmware + boot/vendor_boot/dtbo + vendor/odm/vendor_dlkm dari BASE
-#  (ROM marble, mis. xiaomi.eu), system/system_ext/product/mi_ext dari PORT (donor).
-#  Output: zip flashable recovery (META-INF/ + images/), untuk OrangeFox/TWRP.
-#  INSTALLER=base: META-INF dari zip base; super = images/super.img tunggal (SUPER_SINGLE=false: .0..N seperti base).
+#  Concept: firmware + boot/vendor_boot/dtbo + vendor/odm/vendor_dlkm from the BASE
+#  (marble ROM, e.g. xiaomi.eu), system/system_ext/product/mi_ext from the PORT (donor).
+#  Output: recovery flashable zip (META-INF/ + images/), for OrangeFox/TWRP.
+#  INSTALLER=base: META-INF from the base zip; super = single images/super.img (SUPER_SINGLE=false: .0..N like the base).
 #
-#  Semua partisi bisa EXT4 + rw lewat EXT4_PARTITIONS (termasuk product, mi_ext,
-#  vendor_dlkm). Supaya muat di super: EXT4_HEADROOM_MB kecil (default 32),
-#  EXT4_MARGIN_PCT 104, FIT_FALLBACK_EROFS=false (gagal jelas, bukan diam-diam EROFS).
+#  Every partition can be EXT4 + rw via EXT4_PARTITIONS (including product, mi_ext,
+#  vendor_dlkm). To fit in super: small EXT4_HEADROOM_MB (default 32),
+#  EXT4_MARGIN_PCT 104, FIT_FALLBACK_EROFS=false (fail loudly, no silent EROFS).
 #
-#  Semua setting lewat env (key=value), default di bawah.
+#  All settings via env (key=value), defaults below.
 # =============================================================================
 set -Eeuo pipefail
 
 # ------------------------------------------------------------------ config
-BASE_ROM=${BASE_ROM:?BASE_ROM wajib (URL / path ROM marble, mis. zip xiaomi.eu)}
-PORT_ROM=${PORT_ROM:?PORT_ROM wajib (URL / path ROM donor HyperOS)}
-TOOLS_DIR=${TOOLS_DIR:?TOOLS_DIR wajib (root toolkit berisi bin/)}
+BASE_ROM=${BASE_ROM:?BASE_ROM is required (URL / path of the marble ROM, e.g. the xiaomi.eu zip)}
+PORT_ROM=${PORT_ROM:?PORT_ROM is required (URL / path of the donor HyperOS ROM)}
+TOOLS_DIR=${TOOLS_DIR:?TOOLS_DIR is required (toolkit root containing bin/)}
 
 TARGET_DEVICE=${TARGET_DEVICE:-marble}
 PORT_PARTITIONS=${PORT_PARTITIONS:-"system system_ext product mi_ext"}
@@ -27,38 +27,38 @@ DISABLE_ENCRYPTION=${DISABLE_ENCRYPTION:-true}
 RW_MOUNT=${RW_MOUNT:-true}
 DISABLE_AVB=${DISABLE_AVB:-true}
 DEBUG_ADB=${DEBUG_ADB:-true}
-DEVICE_ANTI=${DEVICE_ANTI:-}                 # nilai 'fastboot getvar anti' HP; kosong = cek dilewati (hanya peringatan)
+DEVICE_ANTI=${DEVICE_ANTI:-}                 # the phone's 'fastboot getvar anti' value; empty = check skipped (warning only)
 SUPER_SIZE=${SUPER_SIZE:-auto}
 REPLACE_FROM_BASE=${REPLACE_FROM_BASE:-"device_features displayconfig overlay camera misound biometric"}
-# fitur tambahan di product/etc/device_features/*.xml, format "nama:tipe:nilai" dipisah spasi
-# (tipe bool|integer|string; smart_fps_value:integer:auto = fps tertinggi dari fpsList; "none" = matikan)
+# extra features in product/etc/device_features/*.xml, format "name:type:value" space separated
+# (type bool|integer|string; smart_fps_value:integer:auto = highest fps from fpsList; "none" = disable)
 UNLOCK_FEATURES=${UNLOCK_FEATURES:-"support_smart_fps:bool:true smart_fps_value:integer:auto default_eyecare_mode:integer:2 paper_eyecare_default_texture:integer:0 support_aod_fullscreen:bool:true support_aod_aon:bool:true"}
 DEBLOAT=${DEBLOAT:-""}
 EROFS_COMP=${EROFS_COMP:-"lz4hc,9"}
-EXT4_HEADROOM_MB=${EXT4_HEADROOM_MB:-32}   # ruang bebas tambahan tiap partisi EXT4 rw (MB)
-EXT4_MARGIN_PCT=${EXT4_MARGIN_PCT:-104}    # ukuran awal ext4 = isi x persen ini (kurang -> retry otomatis)
-EXT4_RETRY_PCT=${EXT4_RETRY_PCT:-105}      # e2fsdroid kekurangan ruang -> besarkan sekian persen per percobaan
+EXT4_HEADROOM_MB=${EXT4_HEADROOM_MB:-32}   # extra free space per rw EXT4 partition (MB)
+EXT4_MARGIN_PCT=${EXT4_MARGIN_PCT:-104}    # initial ext4 size = content x this percent (too small -> auto retry)
+EXT4_RETRY_PCT=${EXT4_RETRY_PCT:-105}      # e2fsdroid out of space -> grow by this percent per attempt
 DEBLOAT_KEEP=""
-VNDK_COMPAT=${VNDK_COMPAT:-true}           # vendor butuh VNDK APEX versi lama -> salin dari system/system_ext base
-LINKER_CHECK=${LINKER_CHECK:-true}         # laporan dependensi linker ELF vendor/odm (info)
-VINTF_COMPAT=${VINTF_COMPAT:-true}         # level FCM vendor tidak dikenal framework donor -> salin matrix dari system base
-PROP_MERGE=${PROP_MERGE:-true}             # salin props khas device dari product/etc/build.prop base
-OVERLAY_FIX=${OVERLAY_FIX:-true}           # buang overlay khas donor, salin overlay khas marble
-INSTALLER=${INSTALLER:-auto}                # auto | base (META-INF dari ROM base, mis. xiaomi.eu) | ours
-RECOVERY_SUPER=${RECOVERY_SUPER:-raw}      # hanya INSTALLER=ours: raw = images/super.img | zst = images/super.img.zst
-SUPER_SINGLE=${SUPER_SINGLE:-true}         # INSTALLER=base: true = images/super.img tunggal (raw) | false = super.img.0..N seperti zip base
-RECOVERY_IMG=${RECOVERY_IMG:-}              # opsional: URL/path recovery.img custom (OrangeFox dll)
-BOOT_IMG=${BOOT_IMG:-}                      # opsional: URL/path boot.img custom (kernel), menggantikan boot.img base
-GBOARD_APK=${GBOARD_APK:-}                  # opsional: URL/path Gboard (LatinImeGoogle.apk) -> jadi keyboard sistem
+VNDK_COMPAT=${VNDK_COMPAT:-true}           # vendor needs an old VNDK APEX -> copy it from the base system/system_ext
+LINKER_CHECK=${LINKER_CHECK:-true}         # report vendor/odm ELF linker dependencies (info)
+VINTF_COMPAT=${VINTF_COMPAT:-true}         # vendor FCM level unknown to the donor framework -> copy the matrix from the base system
+PROP_MERGE=${PROP_MERGE:-true}             # copy device-specific props from the base product/etc/build.prop
+OVERLAY_FIX=${OVERLAY_FIX:-true}           # drop donor-specific overlays, copy marble-specific overlays
+INSTALLER=${INSTALLER:-auto}                # auto | base (META-INF from the base ROM, e.g. xiaomi.eu) | ours
+RECOVERY_SUPER=${RECOVERY_SUPER:-raw}      # INSTALLER=ours only: raw = images/super.img | zst = images/super.img.zst
+SUPER_SINGLE=${SUPER_SINGLE:-true}         # INSTALLER=base: true = single images/super.img (raw) | false = super.img.0..N like the base zip
+RECOVERY_IMG=${RECOVERY_IMG:-}              # optional: URL/path of a custom recovery.img (OrangeFox etc.)
+BOOT_IMG=${BOOT_IMG:-}                      # optional: URL/path of a custom boot.img (kernel), replaces the base boot.img
+GBOARD_APK=${GBOARD_APK:-}                  # optional: URL/path of Gboard (LatinImeGoogle.apk) -> becomes a system keyboard
 GBOARD_DIR=${GBOARD_DIR:-product/app/LatinImeGoogle}
-GBOARD_PACKAGE=${GBOARD_PACKAGE:-com.charlie.android.inputmethod.latin}   # package yang diharapkan dari GBOARD_APK
+GBOARD_PACKAGE=${GBOARD_PACKAGE:-com.charlie.android.inputmethod.latin}   # package expected from GBOARD_APK
 ZIP_LEVEL=${ZIP_LEVEL:-1}
 KEEP_DOWNLOADS=${KEEP_DOWNLOADS:-false}
 DEBLOAT_PACKAGES_FILE=${DEBLOAT_PACKAGES_FILE:-}   # default: <repo>/debloat_packages.txt
-DEBLOAT_PRESET=${DEBLOAT_PRESET:-none}     # none | safe (= + hapus semua data-app)
-DEBLOAT_SAFE_KEEP=${DEBLOAT_SAFE_KEEP:-"MIUIGallery"}  # folder data-app yang tidak ikut dihapus preset safe
-FIT_FALLBACK_EROFS=${FIT_FALLBACK_EROFS:-false}  # true: super tidak muat -> vendor/odm otomatis EROFS. false: build gagal dengan pesan jelas
-EXTRACT_EROFS=${EXTRACT_EROFS:-}           # opsional: extract.erofs versi baru (dicoba duluan)
+DEBLOAT_PRESET=${DEBLOAT_PRESET:-none}     # none | safe (= + remove every data-app)
+DEBLOAT_SAFE_KEEP=${DEBLOAT_SAFE_KEEP:-"MIUIGallery"}  # data-app folders not removed by the safe preset
+FIT_FALLBACK_EROFS=${FIT_FALLBACK_EROFS:-false}  # true: super does not fit -> vendor/odm become EROFS automatically. false: build fails with a clear message
+EXTRACT_EROFS=${EXTRACT_EROFS:-}           # optional: a newer extract.erofs (tried first)
 WORK=${WORK:-$PWD/work}
 OUT=${OUT:-$PWD/out}
 
@@ -79,22 +79,22 @@ warn() { printf '%s[warn]%s %s\n' "$c_yel" "$c_off" "$*" >&2
          [[ -n ${GITHUB_ACTIONS:-} ]] && printf '::warning::%s\n' "$*"; return 0; }
 die()  { printf '%s[fail]%s %s\n' "$c_red" "$c_off" "$*" >&2
          [[ -n ${GITHUB_ACTIONS:-} ]] && printf '::error::%s\n' "$*"; exit 1; }
-trap 'die "gagal di baris $LINENO: $BASH_COMMAND"' ERR
+trap 'die "failed at line $LINENO: $BASH_COMMAND"' ERR
 
 is_true()   { [[ ${1,,} == true || $1 == 1 || ${1,,} == yes ]]; }
-# in_list KATA "daftar dipisah spasi" (daftar sengaja di-word-split)
+# in_list WORD "space separated list" (the list is intentionally word-split)
 # shellcheck disable=SC2048,SC2086
 in_list()   { local x=$1 i; shift; for i in $*; do if [[ $i == "$x" ]]; then return 0; fi; done; return 1; }
 group_start(){ [[ -n ${GITHUB_ACTIONS:-} ]] && echo "::group::$*"; log "== $* =="; }
 group_end()  { [[ -n ${GITHUB_ACTIONS:-} ]] && echo "::endgroup::"; return 0; }
-dfree()      { df -h "$WORK" | awk 'NR==2{print "disk bebas: "$4}'; }
+dfree()      { df -h "$WORK" | awk 'NR==2{print "free disk: "$4}'; }
 
-get_prop() { # file key -> value (baris terakhir menang)
+get_prop() { # file key -> value (last line wins)
     [[ -f $1 ]] || return 0
     grep -E "^$2=" "$1" 2>/dev/null | tail -n1 | cut -d= -f2- || true
 }
 
-set_prop() { # file key value (replace atau append)
+set_prop() { # file key value (replace or append)
     local f=$1 k=$2 v=$3 ek ev
     [[ -f $f ]] || return 0
     ek=$(printf '%s' "$k" | sed 's/[.[\*^$/]/\\&/g')
@@ -106,9 +106,9 @@ set_prop() { # file key value (replace atau append)
     fi
 }
 
-need() { local t; for t in "$@"; do command -v "$t" >/dev/null || die "tool tidak ada: $t"; done; }
+need() { local t; for t in "$@"; do command -v "$t" >/dev/null || die "tool missing: $t"; done; }
 
-# tambahan: AOD overlay, Millet, unlock device_features, patch signature services.jar (hanya fungsi)
+# extras: AOD overlay, Millet, unlock device_features, patch signature services.jar (functions only)
 # shellcheck source=port_extras.sh
 source "$SCRIPT_DIR/port_extras.sh"
 # shellcheck source=port_arch64.sh
@@ -134,7 +134,7 @@ fetch() { # src dest_dir name -> echo path
         fi
         echo "$dir/$name"
     else
-        [[ -f $src ]] || die "file tidak ditemukan: $src"
+        [[ -f $src ]] || die "file not found: $src"
         readlink -f "$src"
     fi
 }
@@ -145,18 +145,18 @@ check_url() { # label url
     name=${url%%\?*}; name=${name##*/}
     case $name in
         *.zip|*.tgz|*.tar.gz|*.tar|*.tar.zst|*.tar.xz|*.bin|*.img|*.apk|*.apkm|*.apks|*.xapk) ;;
-        *) warn "$label: nama file '$name' tidak berakhiran .zip/.tgz/.img/.apk/.apkm/.apks/.xapk - URL kemungkinan terpotong" ;;
+        *) warn "$label: file name '$name' does not end in .zip/.tgz/.img/.apk/.apkm/.apks/.xapk - the URL is probably truncated" ;;
     esac
     code=$(curl -sL -r 0-0 -o /dev/null -w '%{http_code}' --retry 2 --max-time 60 "$url" || echo 000)
     case $code in
-        200|206) ok "$label: URL bisa diakses ($name)" ;;
-        404) die "$label: file tidak ditemukan (HTTP 404). Cek URL lengkap sampai .zip: $url" ;;
-        *)   die "$label: URL tidak bisa diakses (HTTP $code): $url" ;;
+        200|206) ok "$label: URL reachable ($name)" ;;
+        404) die "$label: file not found (HTTP 404). Check the full URL up to .zip: $url" ;;
+        *)   die "$label: URL unreachable (HTTP $code): $url" ;;
     esac
 }
 
 # ------------------------------------------------------------------ unpack ROM
-# unpack_rom <rom_file> <out_images_dir> <prefix> [partisi,dipisah,koma|all]
+# unpack_rom <rom_file> <out_images_dir> <prefix> [partitions,comma,separated|all]
 unpack_rom() {
     local rom=$1 dst=$2 pfx=$3 want=${4:-all}
     local tmp="$WORK/tmp_$pfx" magic
@@ -183,7 +183,7 @@ unpack_rom() {
             tar -xf "$rom" -C "$tmp"
             collect_images "$tmp" "$dst" "$pfx" ;;
         *)
-            die "[$pfx] format ROM tidak dikenal (magic $magic)" ;;
+            die "[$pfx] unknown ROM format (magic $magic)" ;;
     esac
 
     if ! is_true "$KEEP_DOWNLOADS" && [[ $rom == "$WORK/dl/"* ]]; then rm -f "$rom"; fi
@@ -191,11 +191,11 @@ unpack_rom() {
     unpack_super "$dst" "$pfx"
 }
 
-env_get() { # file KEY -> value (dari output lp_tool.py)
+env_get() { # file KEY -> value (from the lp_tool.py output)
     sed -n "s/^$2=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$1" | tail -n1
 }
 
-load_base_env() { # muat info base (super/payload/anti) ke variabel global
+load_base_env() { # load base info (super/payload/anti) into globals
     unset SUPER_LAYOUT SUPER_LAYOUT_MAGIC LP_SUPER_SIZE LP_METADATA_MAX LP_METADATA_SLOTS LP_BLOCK_SIZE LP_VIRTUAL_AB \
           LP_GROUPS LP_PARTITIONS LP_PARTITION_SIZES PAYLOAD_PARTITIONS \
           PAYLOAD_DYN_PARTITIONS PAYLOAD_DYN_GROUPS PAYLOAD_SNAPSHOT PAYLOAD_VABC ANTI_VER
@@ -206,7 +206,7 @@ load_base_env() { # muat info base (super/payload/anti) ke variabel global
     done
 }
 
-detect_anti() { # src pfx -> simpan ANTI_VER firmware ke $WORK/<pfx>.env
+detect_anti() { # src pfx -> store the firmware ANTI_VER in $WORK/<pfx>.env
     local src=$1 pfx=$2 f anti
     while IFS= read -r -d '' f; do
         anti=$(grep -oE 'CURRENT_ANTI_VER=[0-9]+' "$f" | head -n1 | cut -d= -f2 || true)
@@ -221,47 +221,47 @@ detect_anti() { # src pfx -> simpan ANTI_VER firmware ke $WORK/<pfx>.env
     return 0
 }
 
-# ROM base boleh membawa firmware (xbl/abl/tz/...). Kalau anti-rollback HP lebih baru
-# dari firmware base, flash firmware lama bisa brick. Nilai anti HP diisi user lewat
-# input device_anti (hasil `fastboot getvar anti`).
+# The base ROM may ship firmware (xbl/abl/tz/...). If the phone anti-rollback is newer
+# than the base firmware, flashing the older firmware can brick. The phone anti value is
+# supplied by the user via the device_anti input (the `fastboot getvar anti` result).
 anti_rollback_check() {
     [[ -n ${DEVICE_ANTI:-} ]] || return 0
-    [[ $DEVICE_ANTI =~ ^[0-9]+$ ]] || die "device_anti harus angka (hasil 'fastboot getvar anti'), bukan '$DEVICE_ANTI'"
+    [[ $DEVICE_ANTI =~ ^[0-9]+$ ]] || die "device_anti must be a number (the 'fastboot getvar anti' result), not '$DEVICE_ANTI'"
     if [[ ! ${ANTI_VER:-} =~ ^[0-9]+$ ]]; then
-        warn "device_anti=$DEVICE_ANTI diset, tapi anti firmware base tidak terbaca (mis. zip recovery xiaomi.eu tidak menyimpan CURRENT_ANTI_VER). Cek manual: fastboot getvar anti"
+        warn "device_anti=$DEVICE_ANTI is set, but the base firmware anti cannot be read (e.g. the xiaomi.eu recovery zip stores no CURRENT_ANTI_VER). Check manually: fastboot getvar anti"
         return 0
     fi
     if (( DEVICE_ANTI > ANTI_VER )); then
-        die "anti-rollback: HP anti=$DEVICE_ANTI > firmware base anti=$ANTI_VER. Firmware base lebih tua dan bisa brick. Pakai base ROM dengan anti >= $DEVICE_ANTI."
+        die "anti-rollback: phone anti=$DEVICE_ANTI > base firmware anti=$ANTI_VER. The base firmware is older and can brick. Use a base ROM with anti >= $DEVICE_ANTI."
     fi
-    ok "anti-rollback aman: HP anti=$DEVICE_ANTI <= firmware base anti=$ANTI_VER"
+    ok "anti-rollback safe: phone anti=$DEVICE_ANTI <= base firmware anti=$ANTI_VER"
 }
 
 unpack_payload() { # payload dst pfx want
     local pl=$1 dst=$2 pfx=$3 want=$4 list="" p avail
     python3 "$SCRIPT_DIR/lp_tool.py" payload "$pl" > "$WORK/${pfx}_payload.env"
     avail=$(env_get "$WORK/${pfx}_payload.env" PAYLOAD_PARTITIONS)
-    log "[$pfx] isi payload: $avail"
+    log "[$pfx] payload contents: $avail"
     if [[ $want != all ]]; then
         for p in ${want//,/ }; do
             if in_list "$p" "$avail"; then list+="${list:+,}$p"; fi
         done
-        [[ -n $list ]] || die "[$pfx] tidak ada partisi $want di payload"
+        [[ -n $list ]] || die "[$pfx] no $want partitions in the payload"
         list="-p $list"
     fi
-    log "[$pfx] payload-dumper-go ${list:-(semua partisi)}"
-    # shellcheck disable=SC2086  # list sengaja di-split (kosong = semua)
+    log "[$pfx] payload-dumper-go ${list:-(all partitions)}"
+    # shellcheck disable=SC2086  # the list is intentionally split (empty = all)
     if ! payload-dumper-go -c "$(nproc)" $list -o "$dst" "$pl" > "$WORK/pdg_$pfx.log" 2>&1; then
-        tail -n 30 "$WORK/pdg_$pfx.log" >&2; die "[$pfx] payload-dumper-go gagal"
+        tail -n 30 "$WORK/pdg_$pfx.log" >&2; die "[$pfx] payload-dumper-go failed"
     fi
     rm -f "$pl"
 }
 
-# gabungkan super dari 1..n file (raw / sparse / zstd, boleh split) -> dst/super.img(.zst)
+# merge super from 1..n files (raw / sparse / zstd, may be split) -> dst/super.img(.zst)
 assemble_super() { # dst_dir part...
     local dst=$1 magic; shift
     magic=$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')
-    log "super ditemukan: $(printf '%s ' "${@##*/}")(magic $magic)"
+    log "super found: $(printf '%s ' "${@##*/}")(magic $magic)"
     if [[ $# -eq 1 ]]; then
         if [[ $magic == 28b52ffd ]]; then mv -f "$1" "$dst/super.img.zst"; else mv -f "$1" "$dst/super.img"; fi
         return 0
@@ -276,24 +276,24 @@ assemble_super() { # dst_dir part...
 
 collect_images() { # src_tree dst pfx
     local src=$1 dst=$2 pfx=$3 dir f sparts=()
-    log "[$pfx] isi ROM (maks 60 file terbesar):"
+    log "[$pfx] ROM contents (60 largest files):"
     find "$src" -type f -printf '%s %P\n' | sort -rn | head -n 60 | \
         awk '{printf "    %10.1f MB  %s\n", $1/1048576, $2}'
     dir=$(dirname "$(find "$src" -type f -name 'boot.img' | head -n1)")
-    [[ -d $dir && $dir != . ]] || die "[$pfx] boot.img / folder images tidak ditemukan di ROM"
+    [[ -d $dir && $dir != . ]] || die "[$pfx] boot.img / images folder not found in the ROM"
     detect_anti "$src" "$pfx"
-    # simpan META-INF (installer recovery) ROM base untuk INSTALLER=base
+    # keep the base ROM META-INF (recovery installer) for INSTALLER=base
     local meta
     meta=$(find "$src" -maxdepth 3 -type d -name META-INF | head -n1)
     if [[ -n $meta && -e $meta/com/google/android/update-binary ]]; then
         rm -rf "$WORK/${pfx}_META-INF"; cp -a "$meta" "$WORK/${pfx}_META-INF"
-        log "[$pfx] META-INF disimpan ($(find "$meta" -type f | wc -l) file)"
+        log "[$pfx] META-INF kept ($(find "$meta" -type f | wc -l) files)"
     fi
-    # super bisa bernama super.img / super.img.zst / super.zst / split .0 .1 ... di folder mana pun
+    # super may be named super.img / super.img.zst / super.zst / split .0 .1 ... in any folder
     mapfile -t sparts < <(find "$src" -type f -iname 'super*' ! -iname 'super_empty*' \
         ! -iname '*.txt' ! -iname '*.sh' ! -iname '*.bat' ! -iname '*.md5' ! -iname '*.sha*' | sort -V)
     if [[ ${#sparts[@]} -gt 0 ]]; then
-        # path relatif ke root zip (induk META-INF, atau induk folder images)
+        # path relative to the zip root (parent of META-INF, or parent of the images folder)
         local zroot
         if [[ -n $meta ]]; then zroot=$(dirname "$meta"); else zroot=$(dirname "$dir"); fi
         {
@@ -302,14 +302,14 @@ collect_images() { # src_tree dst pfx
         } >> "$WORK/${pfx}.env"
         assemble_super "$dst" "${sparts[@]}"
     else
-        warn "[$pfx] tidak ada file super* di ROM"
+        warn "[$pfx] no super* files in the ROM"
     fi
     find "$dir" -maxdepth 1 -type f -name '*.img' -exec mv -t "$dst" {} +
 }
 
-unpack_super() { # dst pfx  (kalau ada super.img: pecah jadi partisi logical)
+unpack_super() { # dst pfx  (if super.img exists: split into logical partitions)
     local dst=$1 pfx=$2 sup="$1/super.img" n sz base
-    if [[ -f $sup.zst ]]; then log "[$pfx] dekompres super.img.zst"; zstd -d --rm -q "$sup.zst" -o "$sup"; fi
+    if [[ -f $sup.zst ]]; then log "[$pfx] decompress super.img.zst"; zstd -d --rm -q "$sup.zst" -o "$sup"; fi
     [[ -f $sup ]] || return 0
     if python3 "$SCRIPT_DIR/lp_tool.py" sparse "$sup"; then
         log "[$pfx] simg2img super.img"
@@ -331,7 +331,7 @@ unpack_super() { # dst pfx  (kalau ada super.img: pecah jadi partisi logical)
 }
 
 # ------------------------------------------------------------------ fs extract / repack
-sanity_file() { # partisi -> file yang wajib ada setelah ekstrak
+sanity_file() { # partition -> file that must exist after extraction
     case $1 in
         system) echo system/build.prop ;;
         vendor) echo build.prop ;;
@@ -340,20 +340,20 @@ sanity_file() { # partisi -> file yang wajib ada setelah ekstrak
     esac
 }
 
-verify_extract() { # root name -> 0 kalau lengkap
+verify_extract() { # root name -> 0 if complete
     local root=$1 name=$2 cfg exp got key
     cfg="$root/config/${name}_fs_config"
-    [[ -d $root/$name && -s $cfg ]] || { warn "$name: folder/config hasil ekstrak tidak ada"; return 1; }
+    [[ -d $root/$name && -s $cfg ]] || { warn "$name: extracted folder/config missing"; return 1; }
     exp=$(wc -l < "$cfg")
     got=$(find "$root/$name" | wc -l)
-    log "  $name: $got file/folder, fs_config $exp entri"
+    log "  $name: $got files/folders, fs_config $exp entries"
     key=$(sanity_file "$name")
     if [[ -n $key && ! -e $root/$name/$key ]]; then
-        warn "$name: $key tidak ada setelah ekstrak"; return 1
+        warn "$name: $key missing after extraction"; return 1
     fi
-    # fs_config punya entri sintetis ("/", lost+found) -> toleransi 2 + 3%
+    # fs_config has synthetic entries ("/", lost+found) -> tolerate 2 + 3%
     if [[ $(( exp - got )) -gt $(( 2 + exp * 3 / 100 )) ]]; then
-        warn "$name: ekstrak tidak lengkap ($got dari $exp)"; return 1
+        warn "$name: extraction incomplete ($got of $exp)"; return 1
     fi
     return 0
 }
@@ -372,20 +372,20 @@ extract_img() { # img out_root
             tools+=("$BIN/extract.erofs")
             for tl in "${tools[@]}"; do
                 rm -rf "${root:?}/$name" "$root/config/${name}_"*
-                # timeout: extractor yang macet dianggap gagal -> coba extractor berikutnya
+                # timeout: a stuck extractor counts as failed -> try the next extractor
                 if timeout "${EXTRACT_TIMEOUT:-1800}" "$tl" -x -i "$img" -o "$root" -T"$thr" > "$lg" 2>&1 \
                         && verify_extract "$root" "$name"; then
-                    ok=1; log "  $name diekstrak dengan $tl"; break
+                    ok=1; log "  $name extracted with $tl"; break
                 fi
-                warn "$name: extractor $tl gagal/tidak lengkap, log:"
+                warn "$name: extractor $tl failed/incomplete, log:"
                 tail -n 15 "$lg" >&2
             done ;;
         ext)
             python3 "$PYBIN/imgextractor/imgextractor.py" "$img" "$root" > "$lg" 2>&1 || true
             if verify_extract "$root" "$name"; then ok=1; else tail -n 15 "$lg" >&2; fi ;;
-        *)  die "tipe fs tidak dikenal untuk $name.img: '$t'" ;;
+        *)  die "unknown fs type for $name.img: '$t'" ;;
     esac
-    [[ $ok == 1 ]] || die "ekstrak $name.img gagal/tidak lengkap (tipe $t). Lihat log di atas."
+    [[ $ok == 1 ]] || die "extract $name.img failed/incomplete (type $t). See the log above."
 }
 
 prep_config() { # root name
@@ -405,9 +405,9 @@ repack_erofs() { # root name out_img
         "$img" "$root/$name" >/dev/null
 }
 
-# ext4: ukuran = isi x EXT4_MARGIN_PCT% (+ inode, + headroom kalau rw). e2fsdroid kekurangan
-# ruang -> besarkan EXT4_RETRY_PCT% lalu ulangi. Image rw tanpa resize_inode (seperti build AOSP)
-# supaya tidak membuang puluhan MB untuk GDT cadangan.
+# ext4: size = content x EXT4_MARGIN_PCT% (+ inodes, + headroom if rw). e2fsdroid out of
+# space -> grow by EXT4_RETRY_PCT% and retry. rw images without resize_inode (like AOSP builds)
+# so dozens of MB are not wasted on backup GDTs.
 repack_ext4() { # root name out_img rw(true/false)
     local root=$1 name=$2 img=$3 rw=$4 inodes blocks try=0 share=(-s) feat="^has_journal"
     prep_config "$root" "$name"
@@ -430,8 +430,8 @@ repack_ext4() { # root name out_img rw(true/false)
             break
         fi
         try=$((try + 1))
-        [[ $try -lt 7 ]] || { cat "$WORK/e2fsdroid.log" >&2; die "e2fsdroid $name gagal"; }
-        warn "$name: ruang ext4 kurang, perbesar ${EXT4_RETRY_PCT}% (percobaan $try)"
+        [[ $try -lt 7 ]] || { cat "$WORK/e2fsdroid.log" >&2; die "e2fsdroid $name failed"; }
+        warn "$name: ext4 space too small, growing by ${EXT4_RETRY_PCT}% (attempt $try)"
         blocks=$(( blocks * EXT4_RETRY_PCT / 100 ))
     done
     if ! is_true "$rw"; then
@@ -440,10 +440,10 @@ repack_ext4() { # root name out_img rw(true/false)
     log "  $name ext4: $(( $(stat -c%s "$img") / 1048576 )) MB (rw=$rw)"
 }
 
-# erofs_extract_target <img> <path di image> <outdir>
-# Ambil sebagian isi image EROFS. extract.erofs 2.0.0 (erofs-utils v1.9.4) bisa keluar 0
-# tanpa mengekstrak apa pun untuk -X, dan '-X ... -r' di arm64 segfault setelah mengekstrak.
-# Jadi hasilnya dicek dari file (bukan exit code), lalu dicoba ulang dengan -r dan binary toolkit.
+# erofs_extract_target <img> <path in image> <outdir>
+# Extract part of an EROFS image. extract.erofs 2.0.0 (erofs-utils v1.9.4) can exit 0
+# without extracting anything for -X, and '-X ... -r' segfaults on arm64 after extracting.
+# So the result is checked from the files (not the exit code), then retried with -r and the toolkit binary.
 erofs_extract_target() {
     local img=$1 target=$2 out=$3 tool extra
     local -a tools=()
@@ -453,7 +453,7 @@ erofs_extract_target() {
         [[ -x $tool ]] || continue
         for extra in "" "-r"; do
             rm -rf "$out"
-            # shellcheck disable=SC2086  # $extra sengaja kosong atau '-r'
+            # shellcheck disable=SC2086  # $extra is intentionally empty or '-r'
             timeout "${EXTRACT_TIMEOUT:-1800}" "$tool" -i "$img" -X "$target" $extra -o "$out" >/dev/null 2>&1 || true
             if [[ -n $(find "$out" -type f ! -path '*/config/*' -print -quit 2>/dev/null) ]]; then return 0; fi
         done
@@ -462,10 +462,10 @@ erofs_extract_target() {
     return 1
 }
 
-# ------------------------------------------------------------------ cek VINTF
-# target-level manifest vendor/odm harus ada di compatibility matrix FRAMEWORK
-# (/system/etc/vintf/compatibility_matrix.<level>.xml). Kalau tidak ada, matrix level itu
-# disalin dari system base ke /system/etc/vintf port. File vintf vendor/odm tidak disentuh.
+# ------------------------------------------------------------------ VINTF check
+# the vendor/odm manifest target-level must exist in the FRAMEWORK compatibility matrix
+# (/system/etc/vintf/compatibility_matrix.<level>.xml). If missing, that level's matrix is
+# copied from the base system into the port /system/etc/vintf. vendor/odm vintf files are untouched.
 check_vintf() {
     local levels="" lv f matrices sysd="$P_FS/system/system/etc/vintf" missing="" plat
     plat=$(get_prop "$B_FS/vendor/build.prop" ro.board.platform)
@@ -474,28 +474,28 @@ check_vintf() {
         [[ -n $lv ]] && levels+=" $lv"
     done < <(find "$B_FS/vendor/etc/vintf" "$B_FS/odm/etc/vintf" -maxdepth 2 -type f -name 'manifest*.xml' -print0 2>/dev/null || true)
     levels=$(tr ' ' '\n' <<< "$levels" | grep -v '^$' | sort -u | tr '\n' ' ' || true)
-    if [[ ! -d $sysd ]]; then warn "VINTF: $sysd tidak ada"; return 0; fi
+    if [[ ! -d $sysd ]]; then warn "VINTF: $sysd does not exist"; return 0; fi
     matrices=$(find "$sysd" -maxdepth 1 -name 'compatibility_matrix.*.xml' -printf '%f ' | sed 's/compatibility_matrix\.//g; s/\.xml//g')
     log "VINTF: vendor/odm target-level: ${levels:-?} (platform ${plat:-?}, sku $TARGET_DEVICE)"
-    log "VINTF: framework donor mendukung level: $matrices"
-    if [[ -z ${levels// /} ]]; then warn "VINTF: target-level vendor tidak ditemukan"; return 0; fi
+    log "VINTF: donor framework supports levels: $matrices"
+    if [[ -z ${levels// /} ]]; then warn "VINTF: vendor target-level not found"; return 0; fi
     for lv in $levels; do
-        if in_list "$lv" "$matrices"; then ok "VINTF: level $lv didukung framework donor"; else missing+=" $lv"; fi
+        if in_list "$lv" "$matrices"; then ok "VINTF: level $lv supported by the donor framework"; else missing+=" $lv"; fi
     done
     [[ -n $missing ]] || return 0
 
     if ! is_true "$VINTF_COMPAT"; then
-        warn "VINTF: level$missing TIDAK ada di framework donor -> risiko bootloop / dialog 'internal problem'"
+        warn "VINTF: level$missing NOT in the donor framework -> bootloop risk / 'internal problem' dialog"
         return 0
     fi
-    # ambil compatibility_matrix.<level>.xml dari system ROM base (Android lama masih punya)
+    # take compatibility_matrix.<level>.xml from the base system ROM (older Android still has it)
     local img="$B_IMG/system.img" tmp="$WORK/base_vintf" t src
-    if [[ ! -f $img ]]; then warn "VINTF: system.img base tidak ada, level$missing tidak bisa ditambal"; return 0; fi
+    if [[ ! -f $img ]]; then warn "VINTF: base system.img does not exist, level$missing cannot be patched"; return 0; fi
     rm -rf "$tmp"; mkdir -p "$tmp"
     t=$(gettype -i "$img" 2>/dev/null || true)
     if [[ $t == erofs ]]; then
         erofs_extract_target "$img" system/etc/vintf "$tmp" \
-            || warn "VINTF: extractor gagal mengekstrak system/etc/vintf dari system base (cek versi extract.erofs)"
+            || warn "VINTF: extractor failed to extract system/etc/vintf from the base system (check the extract.erofs version)"
     else
         python3 "$PYBIN/imgextractor/imgextractor.py" "$img" "$tmp" >/dev/null 2>&1 || true
     fi
@@ -504,25 +504,25 @@ check_vintf() {
         if [[ -n $src ]]; then
             cp -f "$src" "$sysd/compatibility_matrix.$lv.xml"
             chmod 0644 "$sysd/compatibility_matrix.$lv.xml"
-            ok "VINTF: compatibility_matrix.$lv.xml disalin dari system base (level $lv jadi dikenali)"
+            ok "VINTF: compatibility_matrix.$lv.xml copied from the base system (level $lv now recognized)"
         else
-            warn "VINTF: level $lv TIDAK ada di framework donor maupun system base -> risiko bootloop"
+            warn "VINTF: level $lv is NOT in the donor framework or the base system -> bootloop risk"
         fi
     done
     rm -rf "$tmp"
-    warn "VINTF: vendor level$missing lebih tua dari yang didukung Android donor. Matrix sudah ditambal, tapi HAL lama tetap bisa tidak dikenali framework baru - cek logcat setelah boot"
+    warn "VINTF: vendor level$missing older than what the donor Android supports. Matrix already patched, but old HALs can still be unrecognized by the new framework - check logcat after boot"
 }
 
 # ------------------------------------------------------------------ VNDK / linker
-# vendor lama (ro.vndk.version <= 34) me-link library VNDK dari APEX com.android.vndk.vNN
-# di system_ext/system. Android baru tidak lagi membawanya -> ambil dari ROM base.
+# older vendors (ro.vndk.version <= 34) link VNDK libraries from the com.android.vndk.vNN APEX
+# in system_ext/system. New Android no longer ships it -> take it from the base ROM.
 vndk_compat() {
     local ver apexd have f tmp="$WORK/base_apex" t img sub found
     ver=$(get_prop "$B_FS/vendor/build.prop" ro.vndk.version)
-    if [[ ! $ver =~ ^[0-9]+$ ]]; then log "VNDK: ro.vndk.version vendor '${ver:-kosong}' (tidak memakai VNDK), dilewati"; return 0; fi
+    if [[ ! $ver =~ ^[0-9]+$ ]]; then log "VNDK: vendor ro.vndk.version '${ver:-empty}' (does not use VNDK), skipped"; return 0; fi
     have=$(find "$P_FS/system_ext/apex" "$P_FS/system/system/apex" -maxdepth 1 -name "com.android.vndk.v$ver.*apex" -printf '%f ' 2>/dev/null || true)
-    if [[ -n ${have// /} ]]; then ok "VNDK: vendor butuh v$ver, sudah ada di port ($have)"; vndk_declare "$ver"; return 0; fi
-    log "VNDK: vendor butuh VNDK v$ver, APEX-nya tidak ada di system donor -> disalin dari base"
+    if [[ -n ${have// /} ]]; then ok "VNDK: vendor needs v$ver, already present in the port ($have)"; vndk_declare "$ver"; return 0; fi
+    log "VNDK: vendor needs VNDK v$ver, the APEX is missing from the donor system -> copied from the base"
     rm -rf "$tmp"; mkdir -p "$tmp"
     for img in system_ext system; do
         [[ -f $B_IMG/$img.img ]] || continue
@@ -530,50 +530,50 @@ vndk_compat() {
         t=$(gettype -i "$B_IMG/$img.img" 2>/dev/null || true)
         if [[ $t == erofs ]]; then
             erofs_extract_target "$B_IMG/$img.img" "$sub" "$tmp/$img" \
-                || warn "VNDK: extractor gagal mengekstrak $sub dari $img.img base (cek versi extract.erofs)"
+                || warn "VNDK: extractor failed to extract $sub from the base $img.img (check the extract.erofs version)"
         else
             python3 "$PYBIN/imgextractor/imgextractor.py" "$B_IMG/$img.img" "$tmp/$img" >/dev/null 2>&1 || true
         fi
     done
     found=$(find "$tmp" -type f -name "com.android.vndk.v$ver.*apex" | head -n1)
     if [[ -z $found ]]; then
-        warn "VNDK: com.android.vndk.v$ver tidak ada juga di ROM base -> kemungkinan besar bootloop / HAL mati"
+        warn "VNDK: com.android.vndk.v$ver is not in the base ROM either -> very likely a bootloop / dead HAL"
         rm -rf "$tmp"; return 0
     fi
     apexd="$P_FS/system_ext/apex"; mkdir -p "$apexd"
     cp -f "$found" "$apexd/"; chmod 0644 "$apexd/$(basename "$found")"
-    ok "VNDK: $(basename "$found") ($(( $(stat -c%s "$found") / 1048576 )) MB) disalin dari base ke system_ext/apex"
+    ok "VNDK: $(basename "$found") ($(( $(stat -c%s "$found") / 1048576 )) MB) copied from the base into system_ext/apex"
     rm -rf "$tmp"
     vndk_declare "$ver"
 }
 
-# framework manifest harus mendeklarasikan <vendor-ndk> versi yang diminta device matrix vendor.
-# Android baru tidak lagi menulis vendor-ndk lama -> tambah fragment manifest framework.
+# the framework manifest must declare the <vendor-ndk> version the vendor device matrix asks for.
+# New Android no longer writes old vendor-ndk -> add a framework manifest fragment.
 vndk_declare() {
     local ver=$1 d f
     for d in "$P_FS/system/system" "$P_FS/system_ext" "$P_FS/product"; do
         [[ -d $d/etc/vintf ]] || continue
         if grep -lsE "<version>[[:space:]]*${ver}[[:space:]]*</version>" "$d"/etc/vintf/manifest.xml "$d"/etc/vintf/manifest/*.xml 2>/dev/null \
             | xargs -r grep -l '<vendor-ndk>' 2>/dev/null | grep -q .; then
-            ok "VINTF: vendor-ndk $ver sudah dideklarasikan framework ($(basename "$d"))"
+            ok "VINTF: vendor-ndk $ver already declared by the framework ($(basename "$d"))"
             return 0
         fi
     done
     d="$P_FS/system/system/etc/vintf/manifest"
-    if [[ ! -d $P_FS/system/system/etc/vintf ]]; then warn "VINTF: system/etc/vintf port tidak ada, vendor-ndk $ver tidak bisa dideklarasikan"; return 0; fi
+    if [[ ! -d $P_FS/system/system/etc/vintf ]]; then warn "VINTF: port system/etc/vintf missing, vendor-ndk $ver cannot be declared"; return 0; fi
     mkdir -p "$d"; f="$d/vendor_ndk_v$ver.xml"
     printf '<manifest version="1.0" type="framework">\n    <vendor-ndk>\n        <version>%s</version>\n    </vendor-ndk>\n</manifest>\n' "$ver" > "$f"
     chmod 0644 "$f"; chmod 0755 "$d"
-    ok "VINTF: vendor-ndk $ver dideklarasikan di system/etc/vintf/manifest/$(basename "$f")"
+    ok "VINTF: vendor-ndk $ver declared in system/etc/vintf/manifest/$(basename "$f")"
 }
 
-# arah sebaliknya: yang DIMINTA device matrix vendor/odm (vendor-ndk, system-sdk,
-# HAL framework wajib) harus disediakan framework manifest port.
+# reverse direction: what the vendor/odm device matrix REQUIRES (vendor-ndk, system-sdk,
+# required framework HALs) must be provided by the port framework manifest.
 vintf_device_check() {
     local args=() f d n
     while IFS= read -r -d '' f; do args+=(--device-matrix "$f"); done \
         < <(find "$B_FS/vendor/etc/vintf" "$B_FS/odm/etc/vintf" -maxdepth 1 -type f -name 'compatibility_matrix*.xml' -print0 2>/dev/null || true)
-    if [[ ${#args[@]} -eq 0 ]]; then warn "VINTF: device compatibility matrix vendor/odm tidak ditemukan, cek dilewati"; return 0; fi
+    if [[ ${#args[@]} -eq 0 ]]; then warn "VINTF: vendor/odm device compatibility matrix not found, check skipped"; return 0; fi
     for d in "$P_FS/system/system" "$P_FS/system_ext" "$P_FS/product"; do
         if [[ -d $d ]]; then args+=(--framework "$d"); fi
     done
@@ -581,9 +581,9 @@ vintf_device_check() {
     while IFS= read -r d; do printf '    %s\n' "$d"; done < "$WORK/vintf_device.log"
     n=$(sed -n 's/^RESULT //p' "$WORK/vintf_device.log" | tail -n1)
     if [[ ${n:-0} =~ ^[0-9]+$ ]] && (( ${n:-0} > 0 )); then
-        warn "VINTF: $n kebutuhan device matrix vendor tidak dipenuhi framework port -> dialog 'internal problem' / HAL terkait gagal (lihat MISSING)"
+        warn "VINTF: $n vendor device matrix requirements not met by the port framework -> 'internal problem' dialog / related HAL failure (see MISSING)"
     else
-        ok "VINTF: semua kebutuhan device matrix vendor/odm dipenuhi framework port"
+        ok "VINTF: all vendor/odm device matrix requirements met by the port framework"
     fi
 }
 
@@ -598,41 +598,41 @@ linker_check() {
     for d in "$P_FS/system/system/apex" "$P_FS/system_ext/apex"; do
         if [[ -d $d ]]; then args+=(--apex "$d"); fi
     done
-    log "linker: cek dependensi ELF vendor/odm (DT_NEEDED) ..."
+    log "linker: checking vendor/odm ELF dependencies (DT_NEEDED) ..."
     timeout 900 python3 "$SCRIPT_DIR/linker_check.py" "${args[@]}" \
         --erofs-extract "${EXTRACT_EROFS:-$BIN/extract.erofs}" > "$WORK/linker_check.log" 2>&1 || true
     while IFS= read -r d; do printf '    %s\n' "$d"; done < "$WORK/linker_check.log"
     if grep -q 'MISSING' "$WORK/linker_check.log"; then
-        warn "linker: ada library yang dibutuhkan vendor/odm tapi tidak ada di ROM (lihat daftar MISSING) -> HAL terkait bisa gagal start"
+        warn "linker: a library required by vendor/odm is missing from the ROM (see the MISSING list) -> the related HAL may fail to start"
     fi
 }
 
 # ------------------------------------------------------------------ props device
 merge_device_props() {
     local bp="$B_FS/product/etc/build.prop" pp="$P_FS/product/etc/build.prop" n
-    if [[ ! -f $bp || ! -f $pp ]]; then warn "props: build.prop product base/port tidak ada, dilewati"; return 0; fi
+    if [[ ! -f $bp || ! -f $pp ]]; then warn "props: base/port product build.prop missing, skipped"; return 0; fi
     python3 "$SCRIPT_DIR/prop_merge.py" "$bp" "$pp" > "$WORK/prop_merge.log"
     n=$(wc -l < "$WORK/prop_merge.log")
-    ok "props: $n props khas device dari product base disalin ke product port"
+    ok "props: $n device-specific props copied from the base product into the port product"
     if [[ $n -gt 0 ]]; then sed 's/^/    /' "$WORK/prop_merge.log" | head -n 80; fi
-    if [[ $n -gt 80 ]]; then log "    ... ($((n - 80)) lainnya di log kerja)"; fi
+    if [[ $n -gt 80 ]]; then log "    ... ($((n - 80)) more in the work log)"; fi
 }
 
 # ------------------------------------------------------------------ overlay
-# overlay donor yang namanya/package-nya memuat codename donor -> dibuang
-# overlay base yang memuat codename marble dan belum ada di port -> disalin
+# donor overlays whose name/package contains the donor codename -> dropped
+# base overlays containing the marble codename and not yet in the port -> copied
 fix_overlays() { # donor base
     local donor=${1,,} base=${2,,} f rel pkg name removed=0 added=0 donor_only=""
     local pod="$P_FS/product/overlay" bod="$B_FS/product/overlay"
     [[ -d $pod ]] || return 0
-    [[ -n $donor ]] || { warn "overlay: codename donor tidak diketahui, dilewati"; return 0; }
+    [[ -n $donor ]] || { warn "overlay: donor codename unknown, skipped"; return 0; }
     while IFS= read -r -d '' f; do
         rel=${f#"$pod"/}; name=$(basename "$f" .apk)
         pkg=$(python3 "$SCRIPT_DIR/apk_index.py" --apk "$f")
         if [[ ${name,,} == *"$donor"* || ${pkg,,} == *"$donor"* ]]; then
             if is_kept "product/overlay/$rel" "$name" "$pkg"; then continue; fi
             rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true
-            removed=$((removed + 1)); ok "overlay donor dibuang: $rel ($pkg)"
+            removed=$((removed + 1)); ok "donor overlay dropped: $rel ($pkg)"
         elif [[ ! -e $bod/$rel ]]; then
             donor_only+=" $rel"
         fi
@@ -644,19 +644,19 @@ fix_overlays() { # donor base
             pkg=$(python3 "$SCRIPT_DIR/apk_index.py" --apk "$f")
             if [[ ${name,,} == *"$base"* || ${pkg,,} == *"$base"* ]]; then
                 mkdir -p "$(dirname "$pod/$rel")"; cp -a "$f" "$pod/$rel"
-                added=$((added + 1)); ok "overlay marble disalin: $rel ($pkg)"
+                added=$((added + 1)); ok "marble overlay copied: $rel ($pkg)"
             fi
         done < <(find "$bod" -maxdepth 3 -type f -name '*.apk' -print0)
     fi
-    ok "overlay: $removed dibuang, $added disalin dari base"
+    ok "overlay: $removed dropped, $added copied from the base"
     if [[ -n $donor_only ]]; then
-        log "overlay yang cuma ada di donor (cek manual, tambahkan ke debloat kalau khas $donor):"
+        log "overlays that only exist in the donor (check manually, add to debloat if $donor-specific):"
         tr ' ' '\n' <<< "$donor_only" | grep -v '^$' | sed 's|^|    product/overlay/|'
     fi
 }
 
 # ------------------------------------------------------------------ patch: port
-# codename donor: lewati nama generik (HyperOS baru memakai "miproduct" di product)
+# donor codename: skip generic names (new HyperOS uses "miproduct" in product)
 detect_donor() {
     local c v hint
     hint=${PORT_ROM%%\?*}; hint=${hint##*/}; hint=${hint%%-ota*}; hint=${hint%%_*}
@@ -671,14 +671,14 @@ detect_donor() {
     done
     echo ""
 }
-base_hw_prop() { # key -> nilai efektif di vendor+odm base (ikut import SKU odm)
+base_hw_prop() { # key -> effective value in the base vendor+odm (follows the odm SKU import)
     python3 "$SCRIPT_DIR/prop_effective.py" --sku "$TARGET_DEVICE" --map "/odm=$B_FS/odm" --map "/vendor=$B_FS/vendor" \
         --get "$1" vendor="$B_FS/vendor/build.prop" odm="$B_FS/odm/etc/build.prop" 2>/dev/null || true
 }
 
 patch_props() {
     local donor=$1 base=$2 f model brand market dens dens2
-    # nilai efektif vendor + odm (termasuk file SKU odm, mis. model 23049PCD8G / POCO F5)
+    # effective vendor + odm value (including the odm SKU file, e.g. model 23049PCD8G / POCO F5)
     model=$(base_hw_prop ro.product.vendor.model)
     brand=$(base_hw_prop ro.product.vendor.brand)
     market=$(base_hw_prop ro.product.vendor.marketname)
@@ -687,7 +687,7 @@ patch_props() {
         [[ -f $f ]] || continue
         log "props: ${f#"$P_FS"/}"
         if [[ -n $donor && $donor != "$base" ]]; then
-            # batas nama: bukan huruf/angka (garis bawah ikut dihitung, mis. flourite_xiaomieu_global)
+            # name boundary: not a letter/digit (underscore counts too, e.g. flourite_xiaomieu_global)
             sed -i -E "/^(ro\.product\.[a-z_]*\.(device|name)|ro\.build\.product|ro\.product\.mod_device|ro\.product\.board)=/ s/(^[^=]*=|[^A-Za-z0-9])${donor}([^A-Za-z0-9]|\$)/\1${base}\2/g" "$f"
         fi
         if [[ -n $model ]]; then
@@ -709,7 +709,7 @@ patch_props() {
 
     if is_true "$DEBUG_ADB"; then
         local sp="$P_FS/system/system/build.prop"
-        log "debug: adb aktif sejak boot (hapus DEBUG_ADB untuk build rilis)"
+        log "debug: adb enabled from boot (remove DEBUG_ADB for a release build)"
         set_prop "$sp" ro.adb.secure 0
         set_prop "$sp" persist.sys.usb.config mtp,adb
         set_prop "$sp" persist.service.adb.enable 1
@@ -717,8 +717,8 @@ patch_props() {
     fi
 }
 
-# props milik hardware (diisi vendor/odm marble) tidak boleh ditimpa build.prop donor:
-# init memuat system -> system_ext -> vendor -> odm -> product -> mi_ext, yang belakangan menang.
+# hardware props (set by the marble vendor/odm) must not be overridden by the donor build.prop:
+# init loads system -> system_ext -> vendor -> odm -> product -> mi_ext, the later one wins.
 PROPS_HW_FIXED="ro.product.board ro.board.platform ro.vndk.version"
 props_effective() {
     local vkeys k f n=0 files=() lbl
@@ -726,21 +726,21 @@ props_effective() {
         | sed -n 's/^[[:space:]]*\([A-Za-z0-9_.-]*\)=.*/\1/p' \
         | grep -E '^(ro\.product\.vendor\.|ro\.vendor\.)' | sort -u || true)
     vkeys+=" $PROPS_HW_FIXED"
-    # identitas product sama dengan ROM base (HyperOS baru: ro.product.product.device bisa 'miproduct'
-    # atau codename; ro.product.device diturunkan dari sini)
+    # product identity same as the base ROM (new HyperOS: ro.product.product.device may be 'miproduct'
+    # or a codename; ro.product.device is derived from it)
     local bp="$B_FS/product/etc/build.prop" pp="$P_FS/product/etc/build.prop" v
     if [[ -f $bp && -f $pp ]]; then
         for k in ro.product.product.device ro.product.product.name ro.product.product.model ro.product.product.brand \
                  ro.product.product.manufacturer ro.product.product.marketname ro.product.property_source_order; do
             v=$(get_prop "$bp" "$k")
             if [[ -n $v && $(get_prop "$pp" "$k") != "$v" ]]; then
-                log "props: $k = $v (sama dengan product base)"
+                log "props: $k = $v (same as the base product)"
                 set_prop "$pp" "$k" "$v"
             fi
         done
     fi
-    # props yang diisi vendor/odm tapi ditimpa product/mi_ext DONOR (base product tidak menimpanya):
-    # buang, supaya nilainya sama seperti di marble stock (mis. aaudio.mmap_policy, ringtone)
+    # props set by vendor/odm but overridden by the DONOR product/mi_ext (the base product does not override them):
+    # drop them, so the value matches marble stock (e.g. aaudio.mmap_policy, ringtone)
     local allv bk
     allv=$(cat "$B_FS/vendor/build.prop" "$B_FS"/odm/etc/*build.prop 2>/dev/null \
         | sed -n 's/^[[:space:]]*\([A-Za-z0-9_.-]*\)=.*/\1/p' | sort -u || true)
@@ -751,7 +751,7 @@ props_effective() {
             [[ $k == ro.product.first_api_level ]] && continue
             if grep -q "^${k//./\\.}=" "$f"; then
                 sed -i "/^${k//./\\.}=/d" "$f"
-                log "props: $k dihapus dari ${f#"$P_FS"/} (marble stock memakai nilai vendor/odm)"
+                log "props: $k dropped from ${f#"$P_FS"/} (marble stock uses the vendor/odm value)"
                 n=$((n + 1))
             fi
         done
@@ -761,13 +761,13 @@ props_effective() {
         for k in $vkeys; do
             if grep -q "^${k//./\\.}=" "$f"; then
                 sed -i "/^${k//./\\.}=/d" "$f"
-                log "props: $k dihapus dari ${f#"$P_FS"/} (nilai vendor/odm marble yang dipakai)"
+                log "props: $k dropped from ${f#"$P_FS"/} (the marble vendor/odm value is used)"
                 n=$((n + 1))
             fi
         done
     done
-    # ro.product.first_api_level = Android saat HP rilis. Nilai donor (mis. 35) membuat framework
-    # menganggap marble device baru dan menuntut fitur vendor yang tidak ada -> pakai nilai marble.
+    # ro.product.first_api_level = Android when the phone shipped. The donor value (e.g. 35) makes the
+    # framework treat marble as a new device and demand missing vendor features -> use the marble value.
     local bfal pfal pp="$P_FS/product/etc/build.prop"
     bfal=$(get_prop "$B_FS/product/etc/build.prop" ro.product.first_api_level)
     [[ -n $bfal ]] || bfal=$(get_prop "$B_FS/vendor/build.prop" ro.product.first_api_level)
@@ -787,19 +787,19 @@ props_effective() {
            product="$P_FS/product/etc/build.prop" mi_ext="$P_FS/mi_ext/etc/build.prop")
     python3 "$SCRIPT_DIR/prop_effective.py" --sku "$TARGET_DEVICE" --map "/odm=$B_FS/odm" --map "/vendor=$B_FS/vendor" \
         "${files[@]}" > "$WORK/prop_effective.log" 2>&1 || true
-    log "props yang berlaku saat boot (urutan load init):"
+    log "props that apply at boot (init load order):"
     while IFS= read -r lbl; do
         case $lbl in RESULT*) ;; *) printf '    %s\n' "${lbl#KEY  }" ;; esac
     done < "$WORK/prop_effective.log"
     if grep -q '^OVERRIDE !!' "$WORK/prop_effective.log"; then
-        warn "props: masih ada props hardware vendor/odm yang ditimpa partisi donor (baris OVERRIDE !!)"
+        warn "props: some vendor/odm hardware props are still overridden by donor partitions (OVERRIDE !! lines)"
     else
-        if [[ $n -gt 0 ]]; then ok "props: semua props hardware (vendor/odm) memakai nilai marble, $n baris donor dibuang"
-        else ok "props: semua props hardware (vendor/odm) memakai nilai marble"; fi
+        if [[ $n -gt 0 ]]; then ok "props: all hardware props (vendor/odm) use the marble value, $n donor lines dropped"
+        else ok "props: all hardware props (vendor/odm) use the marble value"; fi
     fi
 }
 
-first_existing() { # root rel... -> rel pertama yang ada
+first_existing() { # root rel... -> the first rel that exists
     local root=$1 r; shift
     for r in "$@"; do
         if [[ -e $root/$r ]]; then echo "$r"; return 0; fi
@@ -807,38 +807,38 @@ first_existing() { # root rel... -> rel pertama yang ada
     return 1
 }
 
-# res_from_base <label> <rel di product port> <kandidat lokasi di base...>
-#   base punya di product  -> ganti punya donor dengan punya base
-#   base punya di vendor/odm -> hapus punya donor di product (supaya vendor/odm marble yang dibaca)
-#   base tidak punya       -> punya donor dipertahankan + warning
+# res_from_base <label> <rel in the port product> <candidate base locations...>
+#   base has it in product  -> replace the donor copy with the base copy
+#   base has it in vendor/odm -> remove the donor copy in product (so the marble vendor/odm is read)
+#   base does not have it   -> donor copy kept + warning
 res_from_base() {
     local label=$1 dst=$2 src; shift 2
     if ! src=$(first_existing "$B_FS" "$@"); then
-        warn "$label: tidak ada di base ($*), punya donor dipertahankan. Bisa diisi lewat devices/$TARGET_DEVICE/$dst"
+        warn "$label: not in the base ($*), donor copy kept. Can be supplied via devices/$TARGET_DEVICE/$dst"
         return 0
     fi
     if [[ $src == product/* ]]; then
         rm -rf "${P_FS:?}/$dst"
         mkdir -p "$(dirname "$P_FS/$dst")"
         cp -a "$B_FS/$src" "$P_FS/$dst"
-        ok "$label: dari base $src"
+        ok "$label: from base $src"
     else
         if [[ -e $P_FS/$dst ]]; then rm -rf "${P_FS:?}/$dst"; fi
-        ok "$label: marble memakai $src (base), punya donor di $dst dihapus"
+        ok "$label: marble uses $src (base), donor copy in $dst removed"
     fi
 }
 
-# priv-app yang diambil dari base butuh allowlist privapp-permissions versi base juga.
-# Tanpa ini, izin privileged yang tidak tercatat di allowlist donor bikin system_server
-# crash saat boot (ro.control_privapp_permissions=enforce) -> bootloop.
-base_privapp_perms() { # <rel dir app di base, mis. product/priv-app/MiuiCamera>
+# priv-apps taken from the base also need the base version's privapp-permissions allowlist.
+# Without it, privileged permissions not recorded in the donor allowlist make system_server
+# crash on boot (ro.control_privapp_permissions=enforce) -> bootloop.
+base_privapp_perms() { # <rel app dir in the base, e.g. product/priv-app/MiuiCamera>
     local rel=$1 part apk pkg out n
     [[ $rel == */priv-app/* ]] || return 0
     part=${rel%%/*}
     apk=$(find "$B_FS/$rel" -maxdepth 1 -name '*.apk' | head -n1)
     [[ -n $apk ]] || return 0
     pkg=$(python3 "$SCRIPT_DIR/apk_index.py" --apk "$apk" || true)
-    if [[ -z $pkg ]]; then warn "privapp: package $(basename "$apk") tidak terbaca, allowlist tidak disalin"; return 0; fi
+    if [[ -z $pkg ]]; then warn "privapp: package of $(basename "$apk") unreadable, allowlist not copied"; return 0; fi
     out="$P_FS/$part/etc/permissions/privapp-permissions-${TARGET_DEVICE}-base-${pkg//./_}.xml"
     n=$(python3 - "$pkg" "$out" "$B_FS/$part/etc/permissions" <<'PY'
 import glob, os, re, sys
@@ -855,7 +855,7 @@ for f in sorted(glob.glob(os.path.join(d, "*.xml"))):
 if blocks:
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
-        f.write('<?xml version="1.0" encoding="utf-8"?>\n<!-- allowlist dari ROM base (port.sh) -->\n<permissions>\n')
+        f.write('<?xml version="1.0" encoding="utf-8"?>\n<!-- allowlist from the base ROM (port.sh) -->\n<permissions>\n')
         for b in blocks:
             f.write("    " + b.strip() + "\n")
         f.write("</permissions>\n")
@@ -864,15 +864,15 @@ print(sum(len(re.findall(r'<(permission|deny-permission)\s', b)) for b in blocks
 PY
 )
     if [[ ${n:-0} -gt 0 ]]; then
-        ok "privapp: $n izin $pkg dari allowlist base -> ${out#"$P_FS"/}"
+        ok "privapp: $n permissions for $pkg from the base allowlist -> ${out#"$P_FS"/}"
     else
-        warn "privapp: allowlist $pkg tidak ditemukan di base $part/etc/permissions. Kalau bootloop dengan 'privapp-permissions allowlist' di logcat, ini penyebabnya"
+        warn "privapp: allowlist for $pkg not found in the base $part/etc/permissions. If it bootloops with 'privapp-permissions allowlist' in logcat, this is the cause"
     fi
 }
 
-# overlay konfigurasi device lain (toraidl/hyperos_port): isi resource framework/Settings/biometrik
-# khas hardware (kecerahan, cutout kamera, sudut layar, sensor sidik jari). Diganti versi base kalau
-# keduanya ada. Telephony: disalin dari base, atau dibuang kalau base tidak punya.
+# other-device config overlays (toraidl/hyperos_port): framework/Settings/biometric resources
+# specific to the hardware (brightness, camera cutout, screen corners, fingerprint sensor). Replaced with the base version if
+# both exist. Telephony: copied from the base, or dropped if the base has none.
 OVERLAYS_FROM_BASE="AospFrameworkResOverlay MiuiFrameworkResOverlay MiuiCarrierConfigOverlay SettingsRroDeviceSystemUiOverlay SettingsRroDeviceHideStatusBarOverlay MiuiBiometricResOverlay"
 overlays_from_base() {
     local f b p
@@ -880,72 +880,72 @@ overlays_from_base() {
         b=$(find "$B_FS/product" -type f -name "$f.apk" 2>/dev/null | head -n1)
         p=$(find "$P_FS/product" -type f -name "$f.apk" 2>/dev/null | head -n1)
         if [[ -n $b && -n $p ]]; then
-            cp -f "$b" "$p"; ok "overlay dari base: $f.apk"
+            cp -f "$b" "$p"; ok "overlay from base: $f.apk"
         elif [[ -n $p ]]; then
-            log "overlay: $f.apk tidak ada di base, punya donor dipertahankan"
+            log "overlay: $f.apk not in the base, donor copy kept"
         fi
     done
     b=$(find "$B_FS/product" -type f -name "MiuiFrameworkTelephonyResOverlay.apk" 2>/dev/null | head -n1)
     p=$(find "$P_FS/product" -type f -name "MiuiFrameworkTelephonyResOverlay.apk" 2>/dev/null | head -n1)
     if [[ -n $b ]]; then
         cp -f "$b" "${p:-$P_FS/product/overlay/MiuiFrameworkTelephonyResOverlay.apk}"
-        ok "overlay dari base: MiuiFrameworkTelephonyResOverlay.apk"
+        ok "overlay from base: MiuiFrameworkTelephonyResOverlay.apk"
     elif [[ -n $p ]]; then
-        rm -f "$p"; ok "overlay: MiuiFrameworkTelephonyResOverlay.apk donor dibuang (base tidak punya)"
+        rm -f "$p"; ok "overlay: donor MiuiFrameworkTelephonyResOverlay.apk dropped (the base has none)"
     fi
 }
 
-# app_from_base <pola nama folder>: folder app di product base menggantikan milik donor
-# (toraidl: MiSound = efek audio/Dolby yang terikat HAL vendor, *Biometric* = face unlock).
+# app_from_base <folder name pattern>: the app folder in the base product replaces the donor one
+# (toraidl: MiSound = audio/Dolby effects tied to the vendor HAL, *Biometric* = face unlock).
 app_from_base() {
     local pat=$1 b p rel
     b=$(find "$B_FS/product" -mindepth 2 -maxdepth 2 -type d -path "$B_FS/product/*app/*" -name "$pat" 2>/dev/null | head -n1)
-    if [[ -z $b ]]; then log "$pat: tidak ada di base, punya donor dipertahankan"; return 0; fi
+    if [[ -z $b ]]; then log "$pat: not in the base, donor copy kept"; return 0; fi
     p=$(find "$P_FS/product" -mindepth 2 -maxdepth 2 -type d -path "$P_FS/product/*app/*" -name "$pat" 2>/dev/null | head -n1)
     rel=${b#"$B_FS"/}
     if [[ -n $p ]]; then rm -rf "$p"; fi
     mkdir -p "$P_FS/$(dirname "$rel")"
     cp -a "$b" "$P_FS/$rel"
-    ok "$(basename "$b"): dari base $rel${p:+ (menggantikan ${p#"$P_FS"/})}"
+    ok "$(basename "$b"): from base $rel${p:+ (replaces ${p#"$P_FS"/})}"
     base_privapp_perms "$rel"
 }
 
-# aplikasi Updater bawaan donor menawarkan OTA untuk ROM/device lain -> kalau di-install
-# di marble hasilnya bisa brick. Selalu dibuang (toraidl: Updater, MiuiUpdater).
+# the donor stock Updater app offers OTAs for another ROM/device -> installing it on
+# marble can brick. Always dropped (toraidl: Updater, MiuiUpdater).
 remove_updater() {
     local d n=0
     while IFS= read -r -d '' d; do
         rm -rf "$d"; n=$((n + 1))
-        ok "updater: ${d#"$P_FS"/} dihapus (OTA donor tidak boleh ter-install di marble)"
+        ok "updater: ${d#"$P_FS"/} removed (a donor OTA must not be installed on marble)"
     done < <(find "$P_FS/product" "$P_FS/system_ext" "$P_FS/system/system" -mindepth 2 -maxdepth 2 -type d \
                 \( -path '*/app/*' -o -path '*/priv-app/*' \) \( -name Updater -o -name MiuiUpdater \) -print0 2>/dev/null)
-    if [[ $n -eq 0 ]]; then log "updater: tidak ada aplikasi Updater di ROM donor"; fi
+    if [[ $n -eq 0 ]]; then log "updater: no Updater app in the donor ROM"; fi
 }
 
-# donor ROM xiaomi.eu (bukan OTA resmi Xiaomi)
+# xiaomi.eu donor ROM (not an official Xiaomi OTA)
 donor_is_eu() {
     [[ ${PORT_ROM,,} == *xiaomi.eu* || ${PORT_ROM,,} == *xiaomieu* ]] && return 0
     grep -qsE '^ro\.build\.host=xiaomi\.eu$|^ro\.product\.mod_device=.*_xiaomieu' \
         "$P_FS/system/system/build.prop" "$P_FS/product/etc/build.prop" "$P_FS/mi_ext/etc/build.prop"
 }
 
-# langkah khusus donor xiaomi.eu, mengikuti toraidl/hyperos_port (is_eu_rom):
-# - constructor SystemServerImpl di miui-services.jar dikosongkan (hanya memanggil superclass)
-# - device_info.json (halaman "Tentang ponsel") diambil dari base
-# shellcheck disable=SC2034  # EU_SS_OK dibaca branding_build_host (port_extras.sh)
+# xiaomi.eu donor specific steps, following toraidl/hyperos_port (is_eu_rom):
+# - the SystemServerImpl constructor in miui-services.jar is emptied (calls the superclass only)
+# - device_info.json (the "About phone" page) is taken from the base
+# shellcheck disable=SC2034  # EU_SS_OK is read by branding_build_host (port_extras.sh)
 eu_fixes() {
     local jar api res line bj sj
-    log "donor xiaomi.eu terdeteksi -> langkah khusus xiaomi.eu"
+    log "xiaomi.eu donor detected -> xiaomi.eu specific steps"
     if [[ -f $B_FS/product/etc/device_info.json ]]; then
         cp -f "$B_FS/product/etc/device_info.json" "$P_FS/product/etc/device_info.json"
-        ok "xiaomi.eu: device_info.json dari base"
+        ok "xiaomi.eu: device_info.json from the base"
     fi
-    if ! is_true "${EU_SYSTEMSERVER_PATCH:-true}"; then log "xiaomi.eu: patch SystemServerImpl dimatikan (EU_SYSTEMSERVER_PATCH)"; return 0; fi
+    if ! is_true "${EU_SYSTEMSERVER_PATCH:-true}"; then log "xiaomi.eu: SystemServerImpl patch disabled (EU_SYSTEMSERVER_PATCH)"; return 0; fi
     jar=$(find "$P_FS/system_ext" "$P_FS/system/system" -type f -name miui-services.jar 2>/dev/null | head -n1)
     bj="$TOOLS_DIR/bin/apktool/baksmali-3.0.5.jar"; sj="$TOOLS_DIR/bin/apktool/smali-3.0.5.jar"
-    if [[ -z $jar ]]; then warn "xiaomi.eu: miui-services.jar tidak ditemukan, patch SystemServerImpl dilewati"; return 0; fi
+    if [[ -z $jar ]]; then warn "xiaomi.eu: miui-services.jar not found, SystemServerImpl patch skipped"; return 0; fi
     if ! command -v java >/dev/null || [[ ! -f $bj || ! -f $sj ]]; then
-        warn "xiaomi.eu: java / smali tidak tersedia -> SystemServerImpl TIDAK dipatch (toraidl selalu mematch ini untuk donor xiaomi.eu; risiko bootloop)"
+        warn "xiaomi.eu: java / smali not available -> SystemServerImpl NOT patched (toraidl always patches this for xiaomi.eu donors; bootloop risk)"
         return 0
     fi
     api=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
@@ -957,17 +957,17 @@ eu_fixes() {
     res=$(sed -n 's/^RESULT //p' "$WORK/eu_patch.log" | tail -n1)
     case $res in
         patched*)
-            ok "xiaomi.eu: ${jar#"$P_FS"/}: constructor SystemServerImpl dikosongkan (${res#patched })"
+            ok "xiaomi.eu: ${jar#"$P_FS"/}: SystemServerImpl constructor emptied (${res#patched })"
             EU_SS_OK=1
-            # odex/vdex prebuilt dibuat dari dex LAMA: checksum tidak cocok lagi -> dibuang,
-            # ART memakai dex di jar (lalu dikompilasi ulang otomatis oleh odrefresh)
+            # prebuilt odex/vdex were built from the OLD dex: checksums no longer match -> dropped,
+            # ART uses the dex in the jar (then recompiled automatically by odrefresh)
             local o
             while IFS= read -r -d '' o; do
-                rm -f "$o"; log "xiaomi.eu: ${o#"$P_FS"/} dibuang (dibuat dari miui-services.jar lama)"
+                rm -f "$o"; log "xiaomi.eu: ${o#"$P_FS"/} dropped (built from the old miui-services.jar)"
             done < <(find "$(dirname "$jar")/oat" -type f -name 'miui-services.*' -print0 2>/dev/null || true)
             ;;
-        already*) ok "xiaomi.eu: SystemServerImpl sudah minimal, tidak perlu patch"; EU_SS_OK=1 ;;
-        *) warn "xiaomi.eu: patch SystemServerImpl gagal (${res:-tanpa hasil}) -> risiko bootloop, lihat log" ;;
+        already*) ok "xiaomi.eu: SystemServerImpl is already minimal, no patch needed"; EU_SS_OK=1 ;;
+        *) warn "xiaomi.eu: SystemServerImpl patch failed (${res:-no result}) -> bootloop risk, see the log" ;;
     esac
     rm -rf "$WORK/smali_ss"
 }
@@ -992,9 +992,9 @@ patch_port_resources() {
                 for f in DevicesOverlay DevicesAndroidOverlay; do
                     if [[ -f $B_FS/product/overlay/$f.apk ]]; then
                         cp -a "$B_FS/product/overlay/$f.apk" "$P_FS/product/overlay/$f.apk"
-                        ok "overlay dari base: $f.apk"
+                        ok "overlay from base: $f.apk"
                     else
-                        warn "overlay: base tidak punya product/overlay/$f.apk"
+                        warn "overlay: the base has no product/overlay/$f.apk"
                     fi
                 done
                 overlays_from_base ;;
@@ -1007,42 +1007,42 @@ patch_port_resources() {
                     rm -rf "$P_FS"/product/priv-app/MiuiCamera "$P_FS"/product/app/MiuiCamera "$P_FS"/product/data-app/MiuiCamera
                     mkdir -p "$P_FS/$(dirname "$src")"
                     cp -a "$B_FS/$src" "$P_FS/$src"
-                    ok "camera: MiuiCamera dari base $src"
+                    ok "camera: MiuiCamera from base $src"
                     base_privapp_perms "$src"
                 else
-                    warn "camera: base tidak punya MiuiCamera, kamera donor dipakai. Kalau crash isi devices/$TARGET_DEVICE/product/priv-app/MiuiCamera"
+                    warn "camera: the base has no MiuiCamera, the donor camera is used. If it crashes, fill devices/$TARGET_DEVICE/product/priv-app/MiuiCamera"
                 fi ;;
-            *) warn "REPLACE_FROM_BASE: item tidak dikenal '$item'" ;;
+            *) warn "REPLACE_FROM_BASE: unknown item '$item'" ;;
         esac
     done
 
     if [[ $DEBLOAT_PRESET == safe ]]; then
         local d freed=0 sz
-        # isi semua folder data-app dihapus, kecuali yang ada di DEBLOAT_SAFE_KEEP
+        # all data-app folder contents removed, except those in DEBLOAT_SAFE_KEEP
         while IFS= read -r -d '' d; do
             if in_list "$(basename "$d")" "$DEBLOAT_SAFE_KEEP" || is_kept "${d#"$P_FS"/}" "$(basename "$d")"; then
-                log "debloat (safe): ${d#"$P_FS"/} dipertahankan"; continue
+                log "debloat (safe): ${d#"$P_FS"/} kept"; continue
             fi
             sz=$(du -sb "$d" | cut -f1); freed=$(( freed + sz ))
             log "debloat (safe): ${d#"$P_FS"/} ($(( sz / 1048576 )) MB)"
             rm -rf "$d"
         done < <(find "$P_FS" -mindepth 3 -maxdepth 5 -type d -path '*/data-app/*' -prune -print0)
-        ok "debloat safe: data-app dihapus, hemat $(( freed / 1048576 )) MB"
+        ok "debloat safe: data-app removed, saved $(( freed / 1048576 )) MB"
     fi
 
     debloat_packages
 
-    # path (ada '/'), dari debloat_packages.txt dan input debloat, relatif ke root partisi port
+    # path (contains '/'), from debloat_packages.txt and the debloat input, relative to the port partition root
     local sz
     while IFS= read -r item; do
         item=${item#/}
-        case $item in *..*|"") warn "debloat: path '$item' tidak valid, dilewati"; continue ;; esac
+        case $item in *..*|"") warn "debloat: invalid path '$item', skipped"; continue ;; esac
         if [[ -e $P_FS/$item ]]; then
-            if is_kept "$item" "$(basename "$item")"; then log "debloat: $item dipertahankan (keep/dilindungi)"; continue; fi
+            if is_kept "$item" "$(basename "$item")"; then log "debloat: $item kept (keep/protected)"; continue; fi
             sz=$(du -sb "$P_FS/$item" | cut -f1)
             rm -rf "${P_FS:?}/$item"; ok "debloat: $item ($(( sz / 1048576 )) MB)"
         else
-            log "debloat: $item tidak ada, dilewati"
+            log "debloat: $item does not exist, skipped"
         fi
     done < <(debloat_tokens | grep -v '^!' | grep '/' | sort -u || true)
 
@@ -1050,24 +1050,24 @@ patch_port_resources() {
     report_google
 }
 
-# Gboard sebagai aplikasi sistem. Jadi keyboard default kalau keyboard sistem lain
-# (Sogou/Baidu) di-debloat: Android memilih IME sistem yang tersisa saat boot pertama.
+# Gboard as a system app. It becomes the default keyboard if other system keyboards
+# (Sogou/Baidu) are debloated: Android picks the remaining system IME on first boot.
 add_gboard() {
     local src dst="$P_FS/$GBOARD_DIR" name pkg n
     name=${GBOARD_DIR##*/}
-    if [[ ! -d $P_FS/${GBOARD_DIR%%/*} ]]; then warn "Gboard: partisi ${GBOARD_DIR%%/*} tidak ada, dilewati"; return 0; fi
+    if [[ ! -d $P_FS/${GBOARD_DIR%%/*} ]]; then warn "Gboard: partition ${GBOARD_DIR%%/*} missing, skipped"; return 0; fi
     src=$(fetch "$GBOARD_APK" "$WORK/dl" "$name.apk")
     pkg=$(python3 "$SCRIPT_DIR/apk_index.py" --apk "$src")
-    [[ -n $pkg ]] || die "GBOARD_APK bukan APK valid (AndroidManifest tidak terbaca)"
+    [[ -n $pkg ]] || die "GBOARD_APK is not a valid APK (AndroidManifest unreadable)"
     if [[ $pkg != "$GBOARD_PACKAGE" ]]; then
-        warn "Gboard: package APK '$pkg', bukan $GBOARD_PACKAGE (tetap dipasang)"
+        warn "Gboard: APK package '$pkg', not $GBOARD_PACKAGE (installing anyway)"
     fi
     GBOARD_PKG_REAL=$pkg
     rm -rf "$dst"; mkdir -p "$dst"
     cp -f "$src" "$dst/$name.apk"
     chmod 0644 "$dst/$name.apk"
-    # lib native diekstrak ke lib/arm64 supaya jalan walau lib di APK terkompres
-    # (pakai python zipfile: unzip keluar kode 1 pada APK yang punya blok signature v2/v3)
+    # native libs extracted into lib/arm64 so it runs even if the APK libs are compressed
+    # (uses python zipfile: unzip exits 1 on APKs with a v2/v3 signature block)
     n=$(python3 - "$src" "$dst" <<'PY'
 import os, sys, zipfile
 src, dst = sys.argv[1], sys.argv[2]
@@ -1086,11 +1086,11 @@ with zipfile.ZipFile(src) as z:
 print(n)
 PY
 )
-    log "Gboard: $n library native diekstrak ke $GBOARD_DIR/lib"
+    log "Gboard: $n native libs extracted into $GBOARD_DIR/lib"
     ok "Gboard: $pkg -> $GBOARD_DIR/$name.apk ($(( $(stat -c%s "$src") / 1048576 )) MB)"
 }
 
-# info: aplikasi Google yang ada di ROM hasil port (ROM donor CN biasanya tanpa Play Store/GMS lengkap)
+# info: Google apps present in the ported ROM (CN donor ROMs usually lack a full Play Store/GMS)
 report_google() {
     local list core p have=""
     list=$(python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" | awk -F'\t' '$1 ~ /^com\.google\.|^com\.android\.vending$/ {print $1"\t"$2}' | sort -u || true)
@@ -1098,17 +1098,17 @@ report_google() {
         if grep -q "^$core"$'\t' <<< "$list"; then have+=" $core"; fi
     done
     if [[ -n $list ]]; then
-        log "Google: aplikasi Google di ROM port:"
+        log "Google: Google apps in the ported ROM:"
         while IFS=$'\t' read -r p d; do printf '    %-45s %s\n' "$p" "$d"; done <<< "$list"
     else
-        log "Google: tidak ada aplikasi Google di ROM port"
+        log "Google: no Google apps in the ported ROM"
     fi
     for core in com.google.android.gms com.google.android.gsf com.android.vending; do
-        in_list "$core" "$have" || warn "Google: $core tidak ada -> Play Store/login Google perlu dipasang sendiri setelah boot"
+        in_list "$core" "$have" || warn "Google: $core missing -> Play Store/Google login must be installed manually after boot"
     done
 }
 
-# peringatan kalau semua keyboard terhapus (setup awal butuh keyboard untuk password Wi-Fi)
+# warn if all keyboards were removed (initial setup needs a keyboard for the Wi-Fi password)
 IME_PACKAGES="com.charlie.android.inputmethod.latin com.sohu.inputmethod.sogou.xiaomi com.sohu.inputmethod.sogou com.baidu.input_mi \
 com.iflytek.inputmethod.miui com.google.android.inputmethod.latin com.android.inputmethod.latin \
 com.touchtype.swiftkey com.samsung.android.honeyboard"
@@ -1118,16 +1118,16 @@ check_ime_left() {
     left=$(python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" | cut -f1 | while read -r p; do
         if in_list "$p" "$IME_PACKAGES $gb"; then echo "$p"; fi; done | sort -u | tr '\n' ' ')
     if [[ -n ${left// /} ]]; then
-        ok "keyboard tersisa: $left"
+        ok "remaining keyboards: $left"
         if [[ -n $GBOARD_APK && $(wc -w <<< "$left") -gt 1 ]] && in_list "$gb" "$left"; then
-            warn "masih ada keyboard sistem lain selain Gboard ($left). Default saat boot pertama bisa bukan Gboard; debloat keyboard lain supaya Gboard pasti default"
+            warn "other system keyboards besides Gboard remain ($left). The first boot default may not be Gboard; debloat the other keyboards so Gboard is surely the default"
         fi
     else
-        warn "TIDAK ADA keyboard tersisa di ROM (Sogou/Baidu/iFlytek/Gboard terhapus). Setup awal tidak bisa mengetik password Wi-Fi. Pertahankan salah satu IME di debloat_packages.txt"
+        warn "NO keyboard left in the ROM (Sogou/Baidu/iFlytek/Gboard removed). Initial setup cannot type the Wi-Fi password. Keep one IME in debloat_packages.txt"
     fi
 }
 
-# package yang tidak boleh dihapus walau ada di daftar (bisa bikin bootloop)
+# packages that must not be removed even if listed (can cause a bootloop)
 PROTECTED_PACKAGES="android com.android.systemui com.android.settings com.android.phone \
 com.android.providers.settings com.android.providers.telephony com.android.shell \
 com.miui.home com.miui.securitycenter com.miui.core com.miui.system com.miui.rom \
@@ -1135,26 +1135,26 @@ com.android.permissioncontroller com.google.android.webview com.android.webview 
 com.google.android.gms com.google.android.gsf com.android.vending com.xiaomi.xmsf \
 com.android.packageinstaller com.miui.packageinstaller com.android.inputmethod.latin"
 
-# debloat berdasarkan nama package: dari file debloat_packages.txt + input debloat.
-# Format bebas: pisah koma/baris/spasi, label setelah '|' atau '#' diabaikan.
-# Package yang tidak ada di ROM dilewati (build tidak dibatalkan).
-# folder APK yang tidak boleh dihapus walau ada di daftar
+# debloat by package name: from debloat_packages.txt + the debloat input.
+# Free format: comma/line/space separated, the label after '|' or '#' is ignored.
+# Packages not in the ROM are skipped (the build is not aborted).
+# APK folders that must not be removed even if listed
 PROTECTED_APPS="SystemUI MiuiSystemUI Settings MiuiHome SecurityCenter MIUISecurityCenter \
 TeleService Telecom PermissionController GooglePermissionController GmsCore PrebuiltGmsCore \
 Phonesky GoogleServicesFramework WebViewGoogle WebViewGoogle64 webview Shell \
 SettingsProvider TelephonyProvider PackageInstaller MIUIPackageInstaller framework-res \
 MiuiFrameworkResOverlay XiaomiServiceFramework"
 
-# token daftar debloat: pisah koma / baris / spasi; label setelah '|' atau '#' dibuang
+# debloat list tokens: comma / line / space separated; the label after '|' or '#' is dropped
 debloat_tokens() {
     { if [[ -f $DEBLOAT_PACKAGES_FILE ]]; then cat "$DEBLOAT_PACKAGES_FILE"; fi; printf '\n%s\n' "$DEBLOAT"; } \
         | sed -e 's/#.*//' | tr ',' '\n' | sed -e 's/|.*//' | tr -s '[:space:]' '\n' | grep -v '^$' || true
 }
 
-# daftar keep: token berawalan '!' di debloat_packages.txt / input debloat (package, folder, atau path)
+# keep list: '!'-prefixed tokens in debloat_packages.txt / the debloat input (package, folder, or path)
 debloat_keep() { debloat_tokens | grep '^!' | sed 's/^!//' | sort -u | tr '\n' ' ' || true; }
 
-is_kept() { # nilai... -> 0 kalau salah satu ada di keep list / proteksi bawaan
+is_kept() { # values... -> 0 if any is in the keep list / built-in protection
     local v
     for v in "$@"; do
         [[ -n $v ]] || continue
@@ -1163,23 +1163,23 @@ is_kept() { # nilai... -> 0 kalau salah satu ada di keep list / proteksi bawaan
     return 1
 }
 
-# debloat berdasarkan nama package (com.xxx) dan nama folder APK (MiuiCompass).
-# Yang tidak ada di ROM dilewati, build tidak dibatalkan.
+# debloat by package name (com.xxx) and APK folder name (MiuiCompass).
+# Entries not in the ROM are skipped, the build is not aborted.
 debloat_packages() {
     local toks pkgs apps idx="$WORK/apk_index.tsv" pkg app dir d sz freed=0 hit=0 miss=""
     toks=$(debloat_tokens | grep -v '^!' || true)
     pkgs=$(grep -E '^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$' <<< "$toks" | sort -u | tr '\n' ' ' || true)
     apps=$(grep -E '^[A-Za-z][A-Za-z0-9_-]*$' <<< "$toks" | sort -u | tr '\n' ' ' || true)
     [[ -n ${pkgs// /}${apps// /} ]] || return 0
-    log "debloat: $(wc -w <<< "$pkgs") nama package + $(wc -w <<< "$apps") nama folder APK"
+    log "debloat: $(wc -w <<< "$pkgs") package names + $(wc -w <<< "$apps") APK folder names"
 
-    # --- nama package
+    # --- package names
     if [[ -n ${pkgs// /} ]]; then
         python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" > "$idx"
-        log "  $(wc -l < "$idx") APK terindeks di ROM port"
+        log "  $(wc -l < "$idx") APKs indexed in the ported ROM"
         for pkg in $pkgs; do
             dir=$(awk -F'\t' -v p="$pkg" '$1 == p {print $2; exit}' "$idx")
-            if is_kept "$pkg" "$dir" "${dir##*/}"; then log "debloat: $pkg dipertahankan (keep/dilindungi)"; continue; fi
+            if is_kept "$pkg" "$dir" "${dir##*/}"; then log "debloat: $pkg kept (keep/protected)"; continue; fi
             if [[ -z $dir || ! -d $P_FS/$dir ]]; then miss+=" $pkg"; continue; fi
             sz=$(du -sb "$P_FS/$dir" | cut -f1); freed=$(( freed + sz )); hit=$((hit + 1))
             rm -rf "${P_FS:?}/$dir"
@@ -1187,9 +1187,9 @@ debloat_packages() {
         done
     fi
 
-    # --- nama folder APK (di app/, priv-app/, data-app/ semua partisi port)
+    # --- APK folder names (in app/, priv-app/, data-app/ of every port partition)
     for app in $apps; do
-        if is_kept "$app"; then log "debloat: $app dipertahankan (keep/dilindungi)"; continue; fi
+        if is_kept "$app"; then log "debloat: $app kept (keep/protected)"; continue; fi
         local found=0
         while IFS= read -r -d '' d; do
             sz=$(du -sb "$d" | cut -f1); freed=$(( freed + sz )); hit=$((hit + 1)); found=1
@@ -1200,12 +1200,12 @@ debloat_packages() {
         if [[ $found == 0 ]]; then miss+=" $app"; fi
     done
 
-    ok "debloat: $hit dihapus, hemat $(( freed / 1048576 )) MB"
-    if [[ -n $miss ]]; then log "  tidak ada di ROM (dilewati):$miss"; fi
+    ok "debloat: $hit removed, saved $(( freed / 1048576 )) MB"
+    if [[ -n $miss ]]; then log "  not in the ROM (skipped):$miss"; fi
 }
 
-report_app_sizes() { # 25 aplikasi terbesar di partisi port (bahan debloat manual)
-    log "25 aplikasi/folder terbesar di ROM port (untuk input debloat):"
+report_app_sizes() { # 25 largest apps in the port partitions (material for manual debloat)
+    log "25 largest apps/folders in the ported ROM (for the debloat input):"
     local rep="$WORK/app_sizes.txt"
     find "$P_FS" -mindepth 2 -maxdepth 5 -type d \( -path '*/app/*' -o -path '*/priv-app/*' -o -path '*/data-app/*' \) \
         -prune -print0 2>/dev/null | xargs -0 -r du -sm 2>/dev/null > "$rep.raw" || true
@@ -1217,14 +1217,14 @@ report_app_sizes() { # 25 aplikasi terbesar di partisi port (bahan debloat manua
     done < "$rep"
 }
 
-# file tambahan dari repo: devices/<device>/<partisi>/... ditimpa ke hasil ekstrak
+# extra files from the repo: devices/<device>/<partition>/... copied over the extracted result
 apply_device_files() {
     local dir=$DEVICE_FILES_DIR part root n
-    if [[ ! -d $dir ]]; then log "devices: $dir tidak ada, dilewati"; return 0; fi
+    if [[ ! -d $dir ]]; then log "devices: $dir does not exist, skipped"; return 0; fi
     for part in system system_ext product mi_ext vendor odm; do
         [[ -d $dir/$part ]] || continue
         case $part in vendor|odm) root=$B_FS ;; *) root=$P_FS ;; esac
-        if [[ ! -d $root/$part ]]; then warn "devices: $part tidak diekstrak, $dir/$part dilewati"; continue; fi
+        if [[ ! -d $root/$part ]]; then warn "devices: $part not extracted, $dir/$part skipped"; continue; fi
         n=$(find "$dir/$part" -type f ! -name '.gitkeep' ! -name 'README*' | wc -l)
         [[ $n -gt 0 ]] || continue
         (cd "$dir/$part" && find . -type f ! -name '.gitkeep' ! -name 'README*' -print0 | \
@@ -1232,12 +1232,12 @@ apply_device_files() {
                 mkdir -p "$root/$part/$(dirname "$f")"
                 cp -f "$f" "$root/$part/$f"
             done)
-        ok "devices: $n file ditimpa ke $part"
+        ok "devices: $n files copied over $part"
     done
 }
 
 # ------------------------------------------------------------------ patch: vendor
-# FSTAB_FLAGS: string argumen fstab_patch.py (list pakai koma, sengaja word-split)
+# FSTAB_FLAGS: fstab_patch.py argument string (lists use commas, intentionally word-split)
 build_fstab_flags() {
     FSTAB_FLAGS=""
     if is_true "$DISABLE_AVB"; then FSTAB_FLAGS+=" --no-avb"; fi
@@ -1258,20 +1258,20 @@ patch_vendor_fstab() {
         patch_fstab_file "$f"; found=1
     done < <(if [[ -d $B_FS/vendor/etc ]]; then find "$B_FS/vendor/etc" -maxdepth 1 -type f -name 'fstab.*' -print0; fi)
     if [[ $found != 1 ]]; then
-        warn "fstab di vendor/etc tidak ditemukan"
+        warn "no fstab found in vendor/etc"
         return 0
     fi
-    # tiap partisi EXT4 harus punya baris mount di fstab vendor; kalau tidak, init tidak me-mount-nya
+    # every EXT4 partition must have a mount line in the vendor fstab; otherwise init will not mount it
     for p in $EXT4_PARTITIONS; do
         if ! grep -qE "^[^#]*[[:space:]]/${p}[[:space:]]" "$B_FS"/vendor/etc/fstab.* 2>/dev/null; then
-            warn "fstab: mount point /$p tidak ada di vendor/etc/fstab.* -> $p EXT4 kemungkinan tidak ter-mount (bootloop). Keluarkan $p dari ext4_partitions"
+            warn "fstab: mount point /$p missing from vendor/etc/fstab.* -> the $p EXT4 may not be mounted (bootloop). Remove $p from ext4_partitions"
         fi
     done
 }
 
 patch_vendor_boot() {
     local img="$B_IMG/vendor_boot.img" t="$WORK/vendor_boot" c ent fmt cp patched=0
-    [[ -f $img ]] || { warn "vendor_boot.img tidak ada, first-stage fstab tidak dipatch"; return 0; }
+    [[ -f $img ]] || { warn "vendor_boot.img missing, first-stage fstab not patched"; return 0; }
     rm -rf "$t"; mkdir -p "$t"
     (
         cd "$t"
@@ -1279,7 +1279,7 @@ patch_vendor_boot() {
         shopt -s nullglob
         for c in ramdisk.cpio vendor_ramdisk/*.cpio; do
             [[ -f $c ]] || continue
-            # ramdisk bisa masih terkompres (lz4_legacy/gzip) walau magiskboot bilang raw
+            # the ramdisk may still be compressed (lz4_legacy/gzip) even if magiskboot reports raw
             fmt=$(magiskboot decompress "$c" "$c.dec" 2>&1 | sed -n 's/^Detected format: \[\(.*\)\]$/\1/p' | head -n1 || true)
             if [[ -s $c.dec ]]; then cp="$c.dec"; else cp="$c"; fmt=raw; rm -f "$c.dec"; fi
             rm -rf x; mkdir x
@@ -1302,14 +1302,14 @@ patch_vendor_boot() {
         mv -f new.img "$img"
     ) || {
         case $? in
-            3) warn "magiskboot gagal unpack vendor_boot" ;;
-            4) warn "tidak ada fstab di ramdisk vendor_boot (mungkin first-stage fstab ada di dtb/boot)" ;;
-            *) warn "repack vendor_boot gagal, pakai vendor_boot asli" ;;
+            3) warn "magiskboot failed to unpack vendor_boot" ;;
+            4) warn "no fstab in the vendor_boot ramdisk (the first-stage fstab may be in dtb/boot)" ;;
+            *) warn "vendor_boot repack failed, using the original vendor_boot" ;;
         esac
         rm -rf "$t"; return 0
     }
     rm -rf "$t"
-    ok "vendor_boot: first-stage fstab dipatch"
+    ok "vendor_boot: first-stage fstab patched"
 }
 
 patch_vbmeta() {
@@ -1318,7 +1318,7 @@ patch_vbmeta() {
     for v in vbmeta vbmeta_system vbmeta_vendor; do
         [[ -f $B_IMG/$v.img ]] || continue
         python3 "$PYBIN/patch-vbmeta.py" "$B_IMG/$v.img" >/dev/null
-        ok "$v: flag disable-verity+verification di-set"
+        ok "$v: disable-verity+verification flags set"
     done
 }
 
@@ -1328,17 +1328,17 @@ resolve_super() { # set SUPER_SIZE (angka), SUPER_GROUP, SUPER_GMAX
     if [[ $SUPER_SIZE == auto ]]; then
         if [[ -n ${LP_SUPER_SIZE:-} && $LP_SUPER_SIZE -gt 0 ]]; then
             SUPER_SIZE=$LP_SUPER_SIZE
-            log "super_size dari super.img base: $SUPER_SIZE"
+            log "super_size from the base super.img: $SUPER_SIZE"
         elif [[ -n ${PAYLOAD_DYN_GROUPS:-} ]]; then
             # Xiaomi VAB: group qti_dynamic_partitions = super - 4 MiB
             local g0=${PAYLOAD_DYN_GROUPS%% *}
             SUPER_SIZE=$(( ${g0##*:} + 4194304 ))
-            warn "super_size diturunkan dari payload (group ${g0##*:} + 4 MiB) = $SUPER_SIZE. Installer akan membatalkan flash kalau tidak sama dengan partisi super HP."
+            warn "super_size derived from the payload (group ${g0##*:} + 4 MiB) = $SUPER_SIZE. The installer aborts the flash if it does not match the phone super partition."
         else
-            die "SUPER_SIZE=auto tapi ukuran tidak bisa dibaca dari base. Isi super_size manual: adb shell su -c 'blockdev --getsize64 /dev/block/by-name/super'"
+            die "SUPER_SIZE=auto but the size cannot be read from the base. Set super_size manually: adb shell su -c 'blockdev --getsize64 /dev/block/by-name/super'"
         fi
     fi
-    [[ $SUPER_SIZE =~ ^[0-9]+$ ]] || die "super_size harus angka byte, bukan '$SUPER_SIZE'"
+    [[ $SUPER_SIZE =~ ^[0-9]+$ ]] || die "super_size must be a byte count, not '$SUPER_SIZE'"
 
     if [[ -n ${LP_GROUPS:-} ]]; then
         SUPER_GROUP=${LP_GROUPS%% *}; SUPER_GROUP=${SUPER_GROUP%:*}; SUPER_GROUP=${SUPER_GROUP%_a}
@@ -1347,31 +1347,31 @@ resolve_super() { # set SUPER_SIZE (angka), SUPER_GROUP, SUPER_GMAX
     else
         SUPER_GROUP=qti_dynamic_partitions
     fi
-    # metadata super ditulis ulang total, jadi batas group = ukuran super - 4 MiB
-    # (group bawaan ROM base bisa lebih kecil, mis. xiaomi.eu 8 GiB)
+    # the super metadata is fully rewritten, so the group limit = super size - 4 MiB
+    # (the base ROM's own group can be smaller, e.g. xiaomi.eu 8 GiB)
     SUPER_GMAX=$(( SUPER_SIZE - 4194304 ))
 
 }
 
-sum_images() { # total byte semua image di OUT_IMG_TMP
+sum_images() { # total bytes of all images in OUT_IMG_TMP
     local t=0 f
     for f in "$OUT_IMG_TMP"/*.img; do [[ -f $f ]] && t=$(( t + $(stat -c%s "$f") )); done
     echo "$t"
 }
 
-# kalau tidak muat di super: vendor/odm EXT4 dibangun ulang sebagai EROFS (lebih kecil)
-# hanya kalau FIT_FALLBACK_EROFS=true. Kalau false, fungsi ini cuma melapor dan build_super yang gagal.
+# if it does not fit in super: vendor/odm EXT4 are rebuilt as EROFS (smaller)
+# only if FIT_FALLBACK_EROFS=true. If false, this function only reports and build_super fails.
 fit_super() {
     local total p new="" sz cand=() root
     resolve_super
     total=$(sum_images)
-    log "cek muat: $(( total / 1048576 )) MB / $(( SUPER_GMAX / 1048576 )) MB"
+    log "fit check: $(( total / 1048576 )) MB / $(( SUPER_GMAX / 1048576 )) MB"
     [[ $total -gt $SUPER_GMAX ]] || return 0
     if ! is_true "$FIT_FALLBACK_EROFS"; then
-        warn "tidak muat: kurang $(( (total - SUPER_GMAX) / 1048576 )) MB (FIT_FALLBACK_EROFS=false, tidak ada konversi otomatis ke EROFS)"
+        warn "does not fit: short by $(( (total - SUPER_GMAX) / 1048576 )) MB (FIT_FALLBACK_EROFS=false, no automatic conversion to EROFS)"
         return 0
     fi
-    # partisi EXT4 terbesar dulu dibangun ulang sebagai EROFS, berhenti begitu muat
+    # rebuild the largest EXT4 partitions as EROFS first, stop once it fits
     for p in $EXT4_PARTITIONS; do
         sz=$(stat -c%s "$OUT_IMG_TMP/$p.img" 2>/dev/null || echo 0)
         cand+=("$sz $p")
@@ -1381,7 +1381,7 @@ fit_super() {
         if [[ $total -le $SUPER_GMAX ]]; then new+="${new:+ }$p"; continue; fi
         case $p in vendor|odm|vendor_dlkm) root=$B_FS ;; *) root=$P_FS ;; esac
         if [[ -d $root/$p ]]; then
-            warn "super tidak muat: $p ($(( sz / 1048576 )) MB) dibangun ulang sebagai EROFS (read-only, tidak bisa rw)"
+            warn "super does not fit: $p ($(( sz / 1048576 )) MB) rebuilt as EROFS (read-only, cannot be rw)"
             repack_erofs "$root" "$p" "$OUT_IMG_TMP/$p.img"
             total=$(sum_images)
         else
@@ -1389,7 +1389,7 @@ fit_super() {
         fi
     done < <(printf '%s\n' "${cand[@]}" | sort -rn)
     EXT4_PARTITIONS=$new
-    log "setelah fallback EROFS: $(( total / 1048576 )) MB / $(( SUPER_GMAX / 1048576 )) MB (masih EXT4: ${EXT4_PARTITIONS:-tidak ada})"
+    log "after EROFS fallback: $(( total / 1048576 )) MB / $(( SUPER_GMAX / 1048576 )) MB (still EXT4: ${EXT4_PARTITIONS:-none})"
 }
 
 build_super() {
@@ -1403,8 +1403,8 @@ build_super() {
     args=(--metadata-size "$meta" --super-name super --metadata-slots "$slots"
           --device "super:$SUPER_SIZE"
           --group "${grp}_a:$gmax" --group "${grp}_b:$gmax")
-    # Virtual A/B (marble: ya). Dimatikan hanya kalau base jelas bukan VAB.
-    if [[ ${LP_VIRTUAL_AB:-${PAYLOAD_SNAPSHOT:-1}} != 0 ]]; then args+=(--virtual-ab); else warn "base bukan Virtual A/B"; fi
+    # Virtual A/B (marble: yes). Disabled only if the base is clearly not VAB.
+    if [[ ${LP_VIRTUAL_AB:-${PAYLOAD_SNAPSHOT:-1}} != 0 ]]; then args+=(--virtual-ab); else warn "base is not Virtual A/B"; fi
     for p in $parts; do
         img="$OUT_IMG_TMP/$p.img"
         [[ -f $img ]] || continue
@@ -1417,43 +1417,43 @@ build_super() {
                --partition "${p}_b:$attr:0:${grp}_b")
     done
     printf '  %-14s %12d / %d bytes (%d%%)\n' TOTAL "$total" "$gmax" $(( total * 100 / gmax ))
-    printf '  %-14s %12d bytes (%d MB)\n' SISA "$(( gmax - total ))" $(( (gmax - total) / 1048576 ))
-    [[ $total -le $gmax ]] || die "partisi melebihi kapasitas super ($(( total / 1048576 )) MB > $(( gmax / 1048576 )) MB, kurang $(( (total - gmax) / 1048576 )) MB). Kecilkan EXT4_HEADROOM_MB / EXT4_MARGIN_PCT, tambah path di input debloat (lihat daftar '25 aplikasi terbesar' di tahap 4), atau kurangi ext4_partitions."
-    # installer kita menulis super pakai dd -> raw; installer base (xiaomi.eu) memakai sparse
+    printf '  %-14s %12d bytes (%d MB)\n' LEFT "$(( gmax - total ))" $(( (gmax - total) / 1048576 ))
+    [[ $total -le $gmax ]] || die "partitions exceed super capacity ($(( total / 1048576 )) MB > $(( gmax / 1048576 )) MB, short by $(( (total - gmax) / 1048576 )) MB). Reduce EXT4_HEADROOM_MB / EXT4_MARGIN_PCT, add paths to the debloat input (see the '25 largest apps' list in stage 4), or reduce ext4_partitions."
+    # our installer writes super with dd -> raw; the base installer (xiaomi.eu) uses sparse
     if [[ ${SUPER_SPARSE:-false} == true ]]; then args+=(--sparse); fi
     if ! lpmake "${args[@]}" --output "$out" >"$WORK/lpmake.log" 2>&1; then
-        tail -n 30 "$WORK/lpmake.log" >&2; die "lpmake gagal"
+        tail -n 30 "$WORK/lpmake.log" >&2; die "lpmake failed"
     fi
-    ok "super.img dibuat ($(du -h "$out" | cut -f1))"
+    ok "super.img created ($(du -h "$out" | cut -f1))"
 }
 
 # ------------------------------------------------------------------ boot custom
-replace_boot() { # path boot.img base di paket
+replace_boot() { # path of the base boot.img in the package
     local dst=$1 src magic ssz dsz hv
     src=$(fetch "$BOOT_IMG" "$WORK/dl" boot_custom.img)
     magic=$(head -c 8 "$src" | od -An -c | tr -d ' ')
-    [[ $magic == "ANDROID!" ]] || die "BOOT_IMG bukan boot image Android (8 byte awal: $(head -c 8 "$src" | od -An -tx1 | tr -d '\n'))"
+    [[ $magic == "ANDROID!" ]] || die "BOOT_IMG is not an Android boot image (first 8 bytes: $(head -c 8 "$src" | od -An -tx1 | tr -d '\n'))"
     ssz=$(stat -c%s "$src")
     if [[ -f $dst ]]; then
         dsz=$(stat -c%s "$dst")
         if [[ $ssz -gt $dsz ]]; then
-            die "boot.img custom ($ssz byte) lebih besar dari boot.img base ($dsz byte = ukuran partisi)"
+            die "custom boot.img ($ssz bytes) is larger than the base boot.img ($dsz bytes = partition size)"
         fi
     fi
     hv=$(od -An -tu4 -j40 -N4 "$src" | tr -d ' ')
     if [[ -f $dst ]]; then boot_compat "$dst" "$src"; fi
     cp -f "$src" "$dst"
-    ok "boot.img diganti: ${BOOT_IMG##*/} ($(( ssz / 1048576 )) MB, header v$hv)"
+    ok "boot.img replaced: ${BOOT_IMG##*/} ($(( ssz / 1048576 )) MB, header v$hv)"
 }
 
-boot_ramdisk_size() { # boot.img -> ukuran ramdisk (byte) dari header
+boot_ramdisk_size() { # boot.img -> ramdisk size (bytes) from the header
     local hv off
     hv=$(od -An -tu4 -j40 -N4 "$1" | tr -d ' ')
     if [[ $hv -ge 3 ]]; then off=12; else off=16; fi
     od -An -tu4 -j"$off" -N4 "$1" | tr -d ' '
 }
 
-boot_kver() { # boot.img -> "5.10.xxx-android12-9-..." (kosong kalau tidak terbaca)
+boot_kver() { # boot.img -> "5.10.xxx-android12-9-..." (empty if unreadable)
     local d img
     img=$(realpath "$1")
     d=$(mktemp -d "$WORK/kv.XXXX")
@@ -1464,71 +1464,71 @@ boot_kver() { # boot.img -> "5.10.xxx-android12-9-..." (kosong kalau tidak terba
     rm -rf "$d"
 }
 
-# boot.img custom harus punya ramdisk (first-stage init, marble tidak punya init_boot) dan
-# versi kernel mayor.minor sama dengan base: modul kernel di vendor_boot & vendor_dlkm
-# dibuat untuk kernel base. Beda -> modul gagal load / tidak ada init -> bootloop.
+# a custom boot.img must have a ramdisk (first-stage init, marble has no init_boot) and the
+# same kernel major.minor as the base: the kernel modules in vendor_boot & vendor_dlkm were
+# built for the base kernel. Mismatch -> modules fail to load / no init -> bootloop.
 boot_compat() { # base.img custom.img
     local base=$1 new=$2 rb rn kb kn
     rb=$(boot_ramdisk_size "$base"); rn=$(boot_ramdisk_size "$new")
     if [[ ${rb:-0} -gt 0 && ${rn:-0} -eq 0 ]]; then
-        die "boot.img custom TIDAK punya ramdisk (base punya ${rb} byte). marble tidak punya init_boot, jadi first-stage init ada di ramdisk boot -> pasti bootloop. Pakai boot.img lengkap, bukan kernel-only"
+        die "custom boot.img has NO ramdisk (the base has ${rb} bytes). marble has no init_boot, so first-stage init lives in the boot ramdisk -> guaranteed bootloop. Use a full boot.img, not kernel-only"
     fi
-    log "boot: ramdisk base ${rb:-?} byte, custom ${rn:-?} byte"
+    log "boot: base ramdisk ${rb:-?} bytes, custom ${rn:-?} bytes"
     kb=$(boot_kver "$base"); kn=$(boot_kver "$new")
-    log "boot: kernel base   ${kb:-tidak terbaca}"
-    log "boot: kernel custom ${kn:-tidak terbaca}"
+    log "boot: base kernel   ${kb:-unreadable}"
+    log "boot: custom kernel ${kn:-unreadable}"
     if [[ -n $kb && -n $kn ]]; then
         if [[ $(cut -d. -f1,2 <<< "$kb") != "$(cut -d. -f1,2 <<< "$kn")" ]]; then
-            die "versi kernel custom (${kn%%-*}) beda seri dengan base (${kb%%-*}). Modul di vendor_boot/vendor_dlkm tidak akan load -> bootloop"
+            die "custom kernel version (${kn%%-*}) is a different series from the base (${kb%%-*}). Modules in vendor_boot/vendor_dlkm will not load -> bootloop"
         fi
         if [[ ${kb%%-*} != "${kn%%-*}" ]]; then
-            log "boot: sublevel kernel beda (base ${kb%%-*}, custom ${kn%%-*}), modul vendor GKI tetap load. Kalau layar/touch mati, cek dmesg 'disagrees about version'"
+            log "boot: kernel sublevel differs (base ${kb%%-*}, custom ${kn%%-*}), GKI vendor modules still load. If the screen/touch is dead, check dmesg for 'disagrees about version'"
         fi
     else
-        warn "versi kernel tidak bisa dibaca dari salah satu boot.img, kecocokan kernel tidak dicek"
+        warn "kernel version unreadable from one of the boot.img files, kernel compatibility not checked"
     fi
 }
 
 # ------------------------------------------------------------------ installer base (xiaomi.eu)
 installer_mode() { # -> base | ours
     case $INSTALLER in
-        base) [[ -d $WORK/base_META-INF ]] || die "INSTALLER=base tapi ROM base tidak punya META-INF"; echo base ;;
+        base) [[ -d $WORK/base_META-INF ]] || die "INSTALLER=base but the base ROM has no META-INF"; echo base ;;
         ours) echo ours ;;
         *)    if [[ -d $WORK/base_META-INF ]]; then echo base; else echo ours; fi ;;
     esac
 }
 
-# samakan bentuk super dengan ROM base: images/super.img.0..N (sparse) / super.img / .zst
+# match the super layout to the base ROM: images/super.img.0..N (sparse) / super.img / .zst
 match_super_layout() { # pkg
     local pkg=$1 sup="$1/images/super.img" first n prefix f
-    [[ -n ${SUPER_LAYOUT:-} ]] || { warn "layout super base tidak diketahui, super.img sparse tunggal"; return 0; }
+    [[ -n ${SUPER_LAYOUT:-} ]] || { warn "base super layout unknown, single sparse super.img"; return 0; }
     read -r -a SL <<< "$SUPER_LAYOUT"
     first=${SL[0]}; n=${#SL[@]}
-    log "layout super base: ${SUPER_LAYOUT}"
+    log "base super layout: ${SUPER_LAYOUT}"
     if [[ $n -gt 1 && $first =~ ^(.+)\.0$ ]]; then
         prefix=${BASH_REMATCH[1]}
         for f in "${SL[@]}"; do
-            [[ $f == "$prefix".* ]] || die "layout super base tidak dikenal: $SUPER_LAYOUT"
+            [[ $f == "$prefix".* ]] || die "unknown base super layout: $SUPER_LAYOUT"
         done
         mkdir -p "$pkg/$(dirname "$prefix")"
         python3 "$SCRIPT_DIR/sparse_split.py" "$sup" "$pkg/$prefix" "$n" >/dev/null
         rm -f "$sup"
-        ok "super dipecah jadi $n potongan sparse: $prefix.0 .. $prefix.$((n - 1))"
+        ok "super split into $n sparse pieces: $prefix.0 .. $prefix.$((n - 1))"
     elif [[ $n -eq 1 && ${SUPER_LAYOUT_MAGIC:-} == 28b52ffd ]]; then
         mkdir -p "$pkg/$(dirname "$first")"
         zstd -q -T0 -"${ZSTD_LEVEL:-3}" --rm "$sup" -o "$pkg/$first"
-        ok "super dikompres zstd: $first"
+        ok "super compressed with zstd: $first"
     elif [[ $n -eq 1 ]]; then
         if [[ $first != images/super.img ]]; then mkdir -p "$pkg/$(dirname "$first")"; mv -f "$sup" "$pkg/$first"; fi
-        ok "super sparse tunggal: $first"
+        ok "single sparse super: $first"
     fi
 }
 
-# installer base menulis super dari potongan super.img.0..N (sparse). Diganti satu baris:
-# images/super.img raw lewat package_extract_file (stream langsung ke blok, tanpa unsparse).
+# the base installer writes super from the super.img.0..N pieces (sparse). Replaced with a single line:
+# raw images/super.img via package_extract_file (streams straight to the block, no unsparse).
 installer_single_super() { # pkg
     local us="$1/META-INF/com/google/android/updater-script" res
-    [[ -f $us ]] || die "SUPER_SINGLE: updater-script base tidak ada"
+    [[ -f $us ]] || die "SUPER_SINGLE: base updater-script missing"
     res=$(python3 - "$us" <<'PY'
 import re, sys
 p = sys.argv[1]
@@ -1540,14 +1540,14 @@ for line in lines:
     if m:
         n += 1
         if n == 1:
-            # package_extract_file mengembalikan "t" saat sukses dan "" saat gagal.
-            # Kalau tidak dibungkus ifelse/abort, installer base tetap lanjut dan
-            # melaporkan sukses walau super hanya tertulis sebagian (ZIP rusak).
+            # package_extract_file returns "t" on success and "" on failure.
+            # Without an ifelse/abort wrapper, the base installer keeps going and
+            # reports success even though super was only partially written (broken ZIP).
             out.append(
                 'ifelse(\n'
                 '    package_extract_file("images/super.img", "%s"),\n'
-                '    ui_print("- super.img ditulis"),\n'
-                '    abort("super.img gagal ditulis: ZIP rusak/korup, unduh ulang")\n'
+                '    ui_print("- super.img written"),\n'
+                '    abort("super.img write failed: ZIP damaged/corrupt, download again")\n'
                 ');' % m.group(1)
             )
         continue
@@ -1561,19 +1561,19 @@ print("OK %d" % n)
 PY
 )
     case $res in
-        OK*) ok "installer: ${res#OK } baris flash super.img.N -> 1 baris images/super.img (raw, package_extract_file, gagal = abort)" ;;
-        *)   die "SUPER_SINGLE: baris flash super di updater-script base tidak dikenali (${res#ERR }). Set SUPER_SINGLE=false" ;;
+        OK*) ok "installer: ${res#OK } super.img.N flash lines -> 1 images/super.img line (raw, package_extract_file, failure = abort)" ;;
+        *)   die "SUPER_SINGLE: super flash lines in the base updater-script not recognized (${res#ERR }). Set SUPER_SINGLE=false" ;;
     esac
 }
 
-# hapus perintah flash recovery.img dari installer base (recovery HP dipertahankan)
+# remove the recovery.img flash commands from the base installer (the phone recovery is kept)
 strip_recovery_refs() { # pkg
     local pkg=$1 f changed
     for f in "$pkg/META-INF/com/google/android/updater-script" "$pkg/META-INF/com/google/android/update-binary"; do
         [[ -f $f ]] || continue
         grep -q 'recovery\.img' "$f" 2>/dev/null || continue
         if ! grep -Iq . "$f"; then
-            die "$(basename "$f") (biner) merujuk recovery.img dan tidak bisa diedit. Isi RECOVERY_IMG atau pakai INSTALLER=ours"
+            die "$(basename "$f") (binary) references recovery.img and cannot be edited. Set RECOVERY_IMG or use INSTALLER=ours"
         fi
         changed=$(python3 - "$f" <<'PY'
 import re, sys
@@ -1582,21 +1582,21 @@ s = open(p, encoding="utf-8", errors="surrogateescape").read()
 edify = not s.startswith("#!")
 n = 0
 if edify:
-    # package_extract_file("...recovery.img", "...") -> ui_print (ekspresi tetap valid di dalam ifelse).
-    # Edify diproses sebagai satu kesatuan; bentuk yang tidak dikenali (mis. argumen berupa variabel)
-    # membuat build gagal dengan pesan jelas, bukan menghasilkan updater-script yang rusak.
+    # package_extract_file("...recovery.img", "...") -> ui_print (the expression stays valid inside ifelse).
+    # Edify is processed as a whole; an unrecognized form (e.g. a variable argument)
+    # makes the build fail with a clear message instead of producing a broken updater-script.
     s, k = re.subn(r'package_extract_file\(\s*"[^"]*recovery\.img"\s*,\s*"[^"]*"\s*\)',
-                   'ui_print("- recovery dilewati (recovery HP dipertahankan)")', s)
+                   'ui_print("- recovery skipped (phone recovery kept)")', s)
     n += k
     if "recovery.img" in s:
         print("ERR %d" % n)
         sys.exit(0)
 else:
-    # skrip shell: baris yang memakai recovery.img -> no-op
+    # shell script: lines using recovery.img -> no-op
     out = []
     for line in s.split("\n"):
         if "recovery.img" in line and "ui_print(" not in line:
-            out.append(": # recovery.img dilewati (recovery HP dipertahankan)")
+            out.append(": # recovery.img skipped (phone recovery kept)")
             n += 1
         else:
             out.append(line)
@@ -1606,14 +1606,14 @@ print(n)
 PY
 )
         case $changed in
-            ERR*) die "$(basename "$f") masih merujuk recovery.img dalam bentuk yang tidak bisa diedit dengan aman (bukan package_extract_file dengan dua string). Isi RECOVERY_IMG atau pakai INSTALLER=ours" ;;
+            ERR*) die "$(basename "$f") still references recovery.img in a form that cannot be edited safely (not package_extract_file with two strings). Set RECOVERY_IMG or use INSTALLER=ours" ;;
         esac
-        ok "installer: $changed perintah flash recovery.img dihapus dari $(basename "$f")"
+        ok "installer: $changed recovery.img flash commands removed from $(basename "$f")"
     done
 }
 
-# jaminan: META-INF cuma flash. Perintah format / wipe / hapus data dinetralkan,
-# build gagal kalau masih ada yang tersisa.
+# guarantee: META-INF only flashes. Format / wipe / data-wipe commands are neutralized,
+# the build fails if any remain.
 installer_no_wipe() { # pkg
     local pkg=$1 res fixed left line
     python3 "$SCRIPT_DIR/installer_sanitize.py" "$pkg/META-INF" > "$WORK/installer_sanitize.log"
@@ -1622,22 +1622,22 @@ installer_no_wipe() { # pkg
     done < "$WORK/installer_sanitize.log"
     res=$(sed -n 's/^RESULT //p' "$WORK/installer_sanitize.log" | tail -n1)
     fixed=${res%% *}; left=${res##* }
-    if [[ ! ${fixed:-x} =~ ^[0-9]+$ || ! ${left:-x} =~ ^[0-9]+$ ]]; then die "installer: cek hapus-data gagal dijalankan"; fi
-    if (( left > 0 )); then die "installer: masih ada $left perintah hapus/format data di META-INF (lihat LEFT di atas)"; fi
+    if [[ ! ${fixed:-x} =~ ^[0-9]+$ || ! ${left:-x} =~ ^[0-9]+$ ]]; then die "installer: data-wipe check failed to run"; fi
+    if (( left > 0 )); then die "installer: $left data wipe/format commands remain in META-INF (see LEFT above)"; fi
     if (( fixed > 0 )); then
-        ok "installer: $fixed perintah hapus/format data dinetralkan -> zip cuma flash, data tidak disentuh"
+        ok "installer: $fixed data wipe/format commands neutralized -> the zip only flashes, data untouched"
     else
-        ok "installer: tidak ada perintah format/wipe/hapus data -> zip cuma flash, data tidak disentuh"
+        ok "installer: no format/wipe/data-wipe commands -> the zip only flashes, data untouched"
     fi
 }
 
-# pakai META-INF ROM base apa adanya, lalu cek semua file yang dirujuk installer ada di paket
-# installer_branding <pkg> <versi>: banner "by $ROM_AUTHOR" di awal & akhir updater-script (edify ui_print)
+# use the base ROM META-INF as-is, then check every file the installer references is in the package
+# installer_branding <pkg> <version>: "by $ROM_AUTHOR" banner at the start & end of the updater-script (edify ui_print)
 installer_branding() {
     local us="$1/META-INF/com/google/android/updater-script" who=${ROM_AUTHOR//[\"\\]/} ver=${2//[\"\\]/} tmp
     [[ -n $who ]] || return 0
     if [[ ! -f $us ]] || ! grep -qE 'package_(extract|unsparse)_file' "$us"; then
-        log "installer: updater-script edify tidak ada, banner '$who' dilewati"; return 0
+        log "installer: no edify updater-script, banner '$who' skipped"; return 0
     fi
     tmp="$us.new"
     {
@@ -1648,37 +1648,37 @@ installer_branding() {
         printf '\nui_print(" ");\nui_print("- Done. HyperOS port by %s");\n' "$who"
     } > "$tmp"
     mv -f "$tmp" "$us"
-    ok "installer: banner 'by $who' ditambahkan ke updater-script"
+    ok "installer: banner 'by $who' added to the updater-script"
 }
 
 apply_base_installer() { # pkg
     local pkg=$1 ref missing="" unref="" f n=0
     local us="$pkg/META-INF/com/google/android/updater-script" ub="$pkg/META-INF/com/google/android/update-binary"
-    log "installer: META-INF dari ROM base ($( { file -b "$ub" 2>/dev/null || echo "?"; } | cut -c1-60))"
+    log "installer: META-INF from the base ROM ($( { file -b "$ub" 2>/dev/null || echo "?"; } | cut -c1-60))"
     if [[ -f $us ]] && grep -qiE 'sha1_check|sha256|apply_patch|block_image_verify' "$us"; then
-        warn "updater-script base mengecek hash/patch - file yang diubah (super, boot, vbmeta) bisa ditolak installer"
+        warn "the base updater-script checks hashes/patches - modified files (super, boot, vbmeta) may be rejected by the installer"
     fi
     if [[ -f $us ]]; then
         local other
         other=$(grep -nvE '^[[:space:]]*(#|$)|^[[:space:]]*\)[[:space:]]*;?[[:space:]]*$|package_extract_file|ui_print|show_progress|set_progress|ifelse|abort' "$us" || true)
         if [[ -n $other ]]; then
-            log "installer: perintah selain flash image:"
+            log "installer: commands other than image flashing:"
             while IFS= read -r f; do printf '    %s\n' "$f"; done <<< "$other"
         fi
     fi
-    # file yang dirujuk (teks updater-script + string di update-binary)
+    # referenced files (updater-script text + strings in update-binary)
     ref=$( { [[ -f $us ]] && cat "$us"; strings -n 6 "$ub" 2>/dev/null; } \
         | grep -oE '(images|firmware-update)/[A-Za-z0-9_.+-]+' | sort -u || true)
-    # SUPER_SINGLE: potongan super.img.N yang hanya muncul sebagai string di biner update-binary diabaikan
+    # SUPER_SINGLE: super.img.N pieces that only appear as strings in the update-binary are ignored
     if is_true "$SUPER_SINGLE" && grep -qE '^images/super\.img\.[0-9]+$' <<< "$ref"; then
-        if [[ -f $us ]] && grep -qE 'super\.img\.[0-9]' "$us"; then die "SUPER_SINGLE: updater-script masih merujuk super.img.N"; fi
-        warn "installer: update-binary memuat nama super.img.N (bukan dari updater-script), diabaikan karena SUPER_SINGLE=true"
+        if [[ -f $us ]] && grep -qE 'super\.img\.[0-9]' "$us"; then die "SUPER_SINGLE: updater-script still references super.img.N"; fi
+        warn "installer: update-binary contains the name super.img.N (not from the updater-script), ignored because SUPER_SINGLE=true"
         ref=$(grep -vE '^images/super\.img\.[0-9]+$' <<< "$ref" || true)
     fi
     for f in $ref; do
         n=$((n + 1))
         if [[ ! -e $pkg/$f ]]; then
-            # file ada tapi di folder lain -> pindahkan ke path yang dirujuk
+            # the file exists in another folder -> move it to the referenced path
             if [[ -e $pkg/images/${f##*/} ]]; then
                 mkdir -p "$pkg/$(dirname "$f")"; mv -f "$pkg/images/${f##*/}" "$pkg/$f"
             else
@@ -1690,18 +1690,18 @@ apply_base_installer() { # pkg
         [[ -e $f ]] || continue
         if ! grep -qx "images/${f##*/}" <<< "$ref"; then unref+=" ${f##*/}"; fi
     done
-    log "installer merujuk $n file"
-    if [[ -n $unref ]]; then log "  tidak dirujuk installer (tidak di-flash):$unref"; fi
+    log "installer references $n files"
+    if [[ -n $unref ]]; then log "  not referenced by the installer (not flashed):$unref"; fi
     if [[ -n $missing ]]; then
-        die "installer base merujuk file yang tidak ada di paket:$missing"
+        die "the base installer references files missing from the package:$missing"
     fi
-    ok "installer base: semua file yang dirujuk ada"
+    ok "base installer: all referenced files present"
 }
 
 # ------------------------------------------------------------------ recovery zip
 # write_recovery_pkg <pkg_dir> <port_ver>
-#   isi zip: META-INF/com/google/android/{update-binary,updater-script}
-#            images/*.img (+ super.img / super.img.zst), META-INF/zstd (mode zst)
+#   zip contents: META-INF/com/google/android/{update-binary,updater-script}
+#            images/*.img (+ super.img / super.img.zst), META-INF/zstd (zst mode)
 write_recovery_pkg() {
     local dir=$1 ver=$2 f p ab=() nonab="cust rescue persist" late="boot init_boot vendor_boot dtbo recovery vbmeta_system vbmeta" ub
     for f in "$dir"/images/*.img; do
@@ -1732,24 +1732,24 @@ write_recovery_pkg() {
         -e "s|@NONAB_IMAGES@|$nonab_found|g" \
         -e "s|@ROM_AUTHOR@|${ROM_AUTHOR//[\"|\\]/}|g" \
         "$SCRIPT_DIR/update-binary.in" > "$ub"
-    if grep -q '@[A-Z_]*@' "$ub"; then die "placeholder update-binary belum terisi"; fi
+    if grep -q '@[A-Z_]*@' "$ub"; then die "update-binary placeholder not filled in"; fi
     chmod 0755 "$ub"
-    echo '# dummy - instalasi dijalankan oleh update-binary (shell)' \
+    echo '# dummy - installation is handled by update-binary (shell)' \
         > "$dir/META-INF/com/google/android/updater-script"
 
     if [[ $RECOVERY_SUPER == zst ]]; then
-        [[ -f $TOOLS_DIR/bin/flash/zstd ]] || die "zstd arm64 (bin/flash/zstd) tidak ada di toolkit"
+        [[ -f $TOOLS_DIR/bin/flash/zstd ]] || die "zstd arm64 (bin/flash/zstd) missing from the toolkit"
         cp "$TOOLS_DIR/bin/flash/zstd" "$dir/META-INF/zstd"
         chmod 0755 "$dir/META-INF/zstd"
     fi
     log "slot A+B : ${ab[*]}"
-    log "non-AB   : ${nonab_found:-(tidak ada)}"
-    log "recovery : $( [[ $flash_rec == true ]] && echo "diganti (RECOVERY_IMG)" || echo "tidak di-flash (recovery HP dipertahankan)")"
+    log "non-AB   : ${nonab_found:-(none)}"
+    log "recovery : $( [[ $flash_rec == true ]] && echo "replaced (RECOVERY_IMG)" || echo "not flashed (phone recovery kept)")"
 }
 
 # ================================================================== MAIN
 main() {
-    [[ $RECOVERY_SUPER == raw || $RECOVERY_SUPER == zst ]] || die "RECOVERY_SUPER harus raw atau zst"
+    [[ $RECOVERY_SUPER == raw || $RECOVERY_SUPER == zst ]] || die "RECOVERY_SUPER must be raw or zst"
     need curl python3 unzip zip zstd tar gettype extract.erofs mkfs.erofs mke2fs e2fsdroid \
          resize2fs lpmake simg2img magiskboot payload-dumper-go
     rm -rf "$WORK" "$OUT"
@@ -1763,33 +1763,33 @@ main() {
     OUT_IMG_TMP="$WORK/super_parts"
     mkdir -p "$OUT_IMG_TMP"
 
-    # partisi base yang diekstrak lalu dibangun ulang: vendor & odm selalu (dipatch),
-    # vendor_dlkm hanya kalau diminta EXT4 (kalau tidak, dipakai apa adanya dari base)
+    # base partitions extracted then rebuilt: vendor & odm always (patched),
+    # vendor_dlkm only if EXT4 is requested (otherwise used as-is from the base)
     BASE_REBUILD="vendor odm"
     if in_list vendor_dlkm "$EXT4_PARTITIONS"; then BASE_REBUILD+=" vendor_dlkm"; fi
     for p in $EXT4_PARTITIONS; do
         if ! in_list "$p" "$PORT_PARTITIONS $BASE_REBUILD"; then
-            die "ext4_partitions: '$p' tidak dikenal. Pilihan: $PORT_PARTITIONS $BASE_REBUILD"
+            die "ext4_partitions: '$p' unknown. Choices: $PORT_PARTITIONS $BASE_REBUILD"
         fi
     done
 
     # ---------------- 1. BASE
-    group_start "0/7 Cek input & URL"
+    group_start "0/7 Check inputs & URLs"
     if [[ $SUPER_SIZE != auto ]]; then
-        [[ $SUPER_SIZE =~ ^[0-9]+$ ]] || die "super_size harus angka byte atau 'auto', bukan '$SUPER_SIZE'"
+        [[ $SUPER_SIZE =~ ^[0-9]+$ ]] || die "super_size must be a byte count or 'auto', not '$SUPER_SIZE'"
         if [[ $(( SUPER_SIZE % 4096 )) -ne 0 ]]; then
-            die "super_size $SUPER_SIZE bukan kelipatan 4096. Pakai 'auto', atau angka persis dari: adb shell su -c 'blockdev --getsize64 /dev/block/by-name/super'"
+            die "super_size $SUPER_SIZE is not a multiple of 4096. Use 'auto', or the exact number from: adb shell su -c 'blockdev --getsize64 /dev/block/by-name/super'"
         fi
     fi
-    # kernel marble 5.10: driver EROFS hanya bisa baca LZ4 (lz4 & lz4hc menghasilkan format yang sama).
-    # lzma butuh kernel 5.16+, deflate 6.6+, zstd 6.10+ -> partisi gagal mount -> bootloop
+    # marble 5.10 kernel: the EROFS driver can only read LZ4 (lz4 & lz4hc produce the same format).
+    # lzma needs kernel 5.16+, deflate 6.6+, zstd 6.10+ -> partition fails to mount -> bootloop
     case ${EROFS_COMP%%,*} in
         lz4|lz4hc) ;;
-        *) die "EROFS_COMP '${EROFS_COMP}' tidak bisa dibaca kernel 5.10 marble (partisi gagal mount = bootloop). Pakai lz4hc atau lz4" ;;
+        *) die "EROFS_COMP '${EROFS_COMP}' cannot be read by the marble 5.10 kernel (partition fails to mount = bootloop). Use lz4hc or lz4" ;;
     esac
-    [[ $EXT4_MARGIN_PCT =~ ^[0-9]+$ && $EXT4_MARGIN_PCT -ge 100 ]] || die "EXT4_MARGIN_PCT harus angka >= 100, bukan '$EXT4_MARGIN_PCT'"
-    [[ $EXT4_RETRY_PCT =~ ^[0-9]+$ && $EXT4_RETRY_PCT -gt 100 ]] || die "EXT4_RETRY_PCT harus angka > 100, bukan '$EXT4_RETRY_PCT'"
-    [[ $EXT4_HEADROOM_MB =~ ^[0-9]+$ ]] || die "EXT4_HEADROOM_MB harus angka (MB), bukan '$EXT4_HEADROOM_MB'"
+    [[ $EXT4_MARGIN_PCT =~ ^[0-9]+$ && $EXT4_MARGIN_PCT -ge 100 ]] || die "EXT4_MARGIN_PCT must be a number >= 100, not '$EXT4_MARGIN_PCT'"
+    [[ $EXT4_RETRY_PCT =~ ^[0-9]+$ && $EXT4_RETRY_PCT -gt 100 ]] || die "EXT4_RETRY_PCT must be a number > 100, not '$EXT4_RETRY_PCT'"
+    [[ $EXT4_HEADROOM_MB =~ ^[0-9]+$ ]] || die "EXT4_HEADROOM_MB must be a number (MB), not '$EXT4_HEADROOM_MB'"
     check_url BASE_ROM "$BASE_ROM"
     check_url PORT_ROM "$PORT_ROM"
     if [[ -n $RECOVERY_IMG ]]; then check_url RECOVERY_IMG "$RECOVERY_IMG"; fi
@@ -1816,19 +1816,19 @@ main() {
     else
         logical="system system_ext product vendor odm mi_ext vendor_dlkm system_dlkm odm_dlkm"
     fi
-    log "partisi logical base: $logical"
-    # tanpa vendor/odm dari base, ROM pasti tidak bisa boot -> hentikan di sini
+    log "base logical partitions: $logical"
+    # without vendor/odm from the base the ROM cannot boot -> stop here
     for p in vendor odm; do
         if [[ ! -f $B_IMG/$p.img ]]; then
-            die "base ROM tidak menghasilkan $p.img (super tidak ditemukan/tidak terbaca). Pakai zip recovery xiaomi.eu marble, fastboot ROM .tgz, atau OTA zip (payload.bin). Lihat daftar 'isi ROM' di atas."
+            die "the base ROM did not produce $p.img (super not found/unreadable). Use the xiaomi.eu marble recovery zip, a fastboot .tgz ROM, or an OTA zip (payload.bin). See the 'ROM contents' list above."
         fi
     done
     if in_list vendor_dlkm "$EXT4_PARTITIONS" && [[ ! -f $B_IMG/vendor_dlkm.img ]]; then
-        die "ext4_partitions berisi vendor_dlkm tapi base ROM tidak punya vendor_dlkm.img"
+        die "ext4_partitions includes vendor_dlkm but the base ROM has no vendor_dlkm.img"
     fi
-    # INSTALLER=base butuh META-INF dari zip base: cek sekarang, bukan setelah 20 menit build
+    # INSTALLER=base needs META-INF from the base zip: check now, not after a 20 minute build
     if [[ $INSTALLER == base && ! -d $WORK/base_META-INF ]]; then
-        die "INSTALLER=base tapi ROM base tidak punya META-INF (fastboot .tgz / OTA payload tidak punya installer recovery). Pakai zip xiaomi.eu marble, atau set INSTALLER: ours di workflow"
+        die "INSTALLER=base but the base ROM has no META-INF (fastboot .tgz / OTA payload has no recovery installer). Use the xiaomi.eu marble zip, or set INSTALLER: ours in the workflow"
     fi
 
     # ---------------- 2. PORT
@@ -1836,21 +1836,21 @@ main() {
     port_file=$(fetch "$PORT_ROM" "$WORK/dl" port_rom)
     unpack_rom "$port_file" "$P_IMG" port "${PORT_PARTITIONS// /,}"
     for p in $PORT_PARTITIONS; do
-        [[ -f $P_IMG/$p.img ]] || { warn "port tidak punya $p.img, pakai milik base"; continue; }
+        [[ -f $P_IMG/$p.img ]] || { warn "port has no $p.img, using the base one"; continue; }
     done
     ls -la "$P_IMG"; dfree
     group_end
 
     # ---------------- 3. EXTRACT
-    group_start "3/7 Ekstrak filesystem"
+    group_start "3/7 Extract filesystems"
     for p in $BASE_REBUILD product; do
         [[ -f $B_IMG/$p.img ]] || continue
-        log "ekstrak base $p"; extract_img "$B_IMG/$p.img" "$B_FS"
+        log "extract base $p"; extract_img "$B_IMG/$p.img" "$B_FS"
     done
-    for p in $BASE_REBUILD; do rm -f "$B_IMG/$p.img"; done   # dibangun ulang
+    for p in $BASE_REBUILD; do rm -f "$B_IMG/$p.img"; done   # rebuilt
     for p in $PORT_PARTITIONS; do
         [[ -f $P_IMG/$p.img ]] || continue
-        log "ekstrak port $p"; extract_img "$P_IMG/$p.img" "$P_FS"; rm -f "$P_IMG/$p.img"
+        log "extract port $p"; extract_img "$P_IMG/$p.img" "$P_FS"; rm -f "$P_IMG/$p.img"
     done
     dfree
     group_end
@@ -1860,36 +1860,36 @@ main() {
     local donor base_dev port_ver
     base_dev=$(get_prop "$B_FS/vendor/build.prop" ro.product.vendor.device)
     [[ -n $base_dev ]] || base_dev=$TARGET_DEVICE
-    [[ $base_dev == "$TARGET_DEVICE" ]] || warn "base vendor device=$base_dev, bukan $TARGET_DEVICE - cek BASE_ROM!"
+    [[ $base_dev == "$TARGET_DEVICE" ]] || warn "base vendor device=$base_dev, not $TARGET_DEVICE - check BASE_ROM!"
     donor=$(detect_donor)
     port_ver=$(get_prop "$P_FS/mi_ext/etc/build.prop" ro.mi.os.version.incremental)
     [[ -n $port_ver ]] || port_ver=$(get_prop "$P_FS/product/etc/build.prop" ro.mi.os.version.incremental)
     [[ -n $port_ver ]] || port_ver=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.incremental)
     [[ -n $port_ver ]] || port_ver=unknown
-    log "donor=$donor  base=$base_dev  versi port=$port_ver"
+    log "donor=$donor  base=$base_dev  port version=$port_ver"
 
-    # kompatibilitas: sepolicy mapping & VINTF
+    # compatibility: sepolicy mapping & VINTF
     local sver
     sver=""
     if [[ -f $B_FS/vendor/etc/selinux/plat_sepolicy_vers.txt ]]; then
         sver=$(tr -d '[:space:]' < "$B_FS/vendor/etc/selinux/plat_sepolicy_vers.txt")
     fi
     if [[ -n $sver ]]; then
-        if [[ -f $P_FS/system/system/etc/selinux/mapping/$sver.cil ]]; then ok "sepolicy mapping $sver.cil ada"
-        else warn "system donor TIDAK punya selinux/mapping/$sver.cil -> kemungkinan besar bootloop"; fi
-        # system_ext/product yang punya sepolicy sendiri juga dimuat init dengan mapping versi vendor
+        if [[ -f $P_FS/system/system/etc/selinux/mapping/$sver.cil ]]; then ok "sepolicy mapping $sver.cil present"
+        else warn "donor system has NO selinux/mapping/$sver.cil -> very likely a bootloop"; fi
+        # system_ext/product with their own sepolicy are also loaded by init with the vendor version mapping
         local sp
         for sp in system_ext product; do
             ls "$P_FS/$sp/etc/selinux/"*_sepolicy.cil >/dev/null 2>&1 || continue
-            if [[ -f $P_FS/$sp/etc/selinux/mapping/$sver.cil ]]; then ok "sepolicy mapping $sp/$sver.cil ada"
-            else warn "$sp donor punya sepolicy tapi tanpa mapping/$sver.cil -> kalau type vendor merujuk type $sp, sepolicy gagal compile (bootloop ke recovery)"; fi
+            if [[ -f $P_FS/$sp/etc/selinux/mapping/$sver.cil ]]; then ok "sepolicy mapping $sp/$sver.cil present"
+            else warn "$sp in the donor has sepolicy but no mapping/$sver.cil -> if a vendor type references a $sp type, sepolicy fails to compile (bootloop to recovery)"; fi
         done
     fi
     check_vintf
     if is_true "$VNDK_COMPAT"; then vndk_compat; fi
     vintf_device_check
     if is_true "$LINKER_CHECK"; then linker_check; fi
-    arch64_fix   # donor 64-bit-only di atas vendor 64-32 (ARCH64_FIX=auto: hanya jalan kalau donor tanpa lib 32-bit)
+    arch64_fix   # 64-bit-only donor on top of a 64-32 vendor (ARCH64_FIX=auto: only runs if the donor has no 32-bit libs)
 
     DEBLOAT_KEEP=$(debloat_keep)
     if is_true "$PROP_MERGE"; then merge_device_props; fi
@@ -1897,27 +1897,27 @@ main() {
     props_effective
     if is_true "$OVERLAY_FIX"; then fix_overlays "$donor" "$base_dev"; fi
     report_app_sizes
-    gms_from_base   # donor tanpa GMS/Play Store -> salin dari product base (GMS_FROM_BASE=auto|true|false)
+    gms_from_base   # donor without GMS/Play Store -> copy from the base product (GMS_FROM_BASE=auto|true|false)
     patch_port_resources
     apply_device_files
-    apps_from_url      # Galeri / Editor / Kamera dari URL (APPS_FROM_URL), mengalahkan debloat, devices/ dan base
-    browser_fallback   # setelah debloat: ROM tanpa browser -> pasang Chrome (BROWSER_FALLBACK=auto|true|false)
+    apps_from_url      # Gallery / Editor / Camera from a URL (APPS_FROM_URL), overrides debloat, devices/ and the base
+    browser_fallback   # after debloat: ROM without a browser -> install Chrome (BROWSER_FALLBACK=auto|true|false)
     fix_aod_overlay
     millet_fix
     unlock_device_features
     files_from_base
     remove_updater
     if donor_is_eu; then eu_fixes; fi
-    rom_branding   # "by xiaomi.eu" di About phone -> "by $ROM_AUTHOR" (ROM_AUTHOR kosong = mati)
+    rom_branding   # "by xiaomi.eu" in About phone -> "by $ROM_AUTHOR" (empty ROM_AUTHOR = disabled)
     rm -rf "${B_FS:?}/product" "$B_FS/config/product_"*
     rm -f "$B_IMG/product.img"
-    # fstab vendor baru dipatch di 5/7 setelah fit_super: EXT4_PARTITIONS bisa
-    # berubah (fallback EROFS), jadi fstab harus mengikuti layout final.
+    # the vendor fstab is only patched in 5/7 after fit_super: EXT4_PARTITIONS may
+    # change (EROFS fallback), so the fstab must follow the final layout.
     patch_vbmeta
     group_end
 
     # ---------------- 5. REPACK
-    group_start "5/7 Repack partisi"
+    group_start "5/7 Repack partitions"
     for p in $PORT_PARTITIONS; do
         [[ -d $P_FS/$p ]] || continue
         if in_list "$p" "$EXT4_PARTITIONS"; then
@@ -1935,32 +1935,32 @@ main() {
             log "repack base $p (erofs)"; repack_erofs "$B_FS" "$p" "$OUT_IMG_TMP/$p.img"
         fi
     done
-    # partisi logical base lain dipakai apa adanya (system_dlkm, odm_dlkm, vendor_dlkm kalau bukan EXT4, ...)
+    # other base logical partitions used as-is (system_dlkm, odm_dlkm, vendor_dlkm if not EXT4, ...)
     for p in $logical; do
         [[ -f $OUT_IMG_TMP/$p.img ]] && continue
-        if [[ -f $B_IMG/$p.img ]]; then mv "$B_IMG/$p.img" "$OUT_IMG_TMP/$p.img"; log "pakai base apa adanya: $p"; fi
+        if [[ -f $B_IMG/$p.img ]]; then mv "$B_IMG/$p.img" "$OUT_IMG_TMP/$p.img"; log "using base as-is: $p"; fi
     done
     for p in $logical; do rm -f "$B_IMG/$p.img"; done
     fit_super
-    # FSTAB: dipatch SETELAH fit_super supaya ikut layout final. Kalau super tidak
-    # muat, fit_super membuang partisi dari EXT4_PARTITIONS dan membangunnya ulang
-    # sebagai EROFS; fstab yang dipatch sebelum itu masih menunjuk ext4/rw dan
-    # membuat partisi gagal mount (bootloop).
+    # FSTAB: patched AFTER fit_super so it follows the final layout. If super does not
+    # fit, fit_super removes partitions from EXT4_PARTITIONS and rebuilds them
+    # as EROFS; a fstab patched before that still points at ext4/rw and
+    # makes the partition fail to mount (bootloop).
     build_fstab_flags
     patch_vendor_fstab
     patch_vendor_boot
-    # vendor.img di atas sudah dibangun dari fstab lama (belum dipatch), jadi
-    # bangun ulang sekali dengan fstab final. Format mengikuti EXT4_PARTITIONS.
+    # the vendor.img above was built from the old (unpatched) fstab, so
+    # rebuild it once with the final fstab. Format follows EXT4_PARTITIONS.
     if [[ -f $OUT_IMG_TMP/vendor.img && -d $B_FS/vendor ]]; then
         if in_list vendor "$EXT4_PARTITIONS"; then
-            log "vendor: repack ulang ext4 setelah patch fstab"
+            log "vendor: repack ext4 after the fstab patch"
             repack_ext4 "$B_FS" vendor "$OUT_IMG_TMP/vendor.img" "$RW_MOUNT"
         else
-            log "vendor: repack ulang erofs setelah patch fstab"
+            log "vendor: repack erofs after the fstab patch"
             repack_erofs "$B_FS" vendor "$OUT_IMG_TMP/vendor.img"
         fi
     fi
-    # folder EXT4 disimpan sampai fit_super (bisa dibangun ulang sebagai EROFS), baru dibuang
+    # EXT4 folders are kept until fit_super (they may be rebuilt as EROFS), then dropped
     for p in $PORT_PARTITIONS; do rm -rf "${P_FS:?}/$p"; done
     for p in $BASE_REBUILD; do rm -rf "${B_FS:?}/$p"; done
     ls -la "$OUT_IMG_TMP"; dfree
@@ -1969,7 +1969,7 @@ main() {
     # ---------------- 6. SUPER
     group_start "6/7 Build super.img"
     local super_list
-    # shellcheck disable=SC2086  # daftar sengaja di-split
+    # shellcheck disable=SC2086  # the list is intentionally split
     super_list=$(printf '%s\n' $logical $PORT_PARTITIONS | awk '!s[$0]++' | tr '\n' ' ')
     local pkg="$OUT/pkg" mode
     mkdir -p "$pkg/images"
@@ -1981,19 +1981,19 @@ main() {
     group_end
 
     # ---------------- 7. PACKAGE
-    group_start "7/7 Paket recovery flashable"
+    group_start "7/7 Flashable recovery package"
     for p in userdata cache metadata; do rm -f "$B_IMG/$p.img"; done
     mv "$B_IMG"/* "$pkg/images/" 2>/dev/null || true
     if [[ -n $RECOVERY_IMG ]]; then
         local rec
         rec=$(fetch "$RECOVERY_IMG" "$WORK/dl" recovery_custom.img)
         cp -f "$rec" "$pkg/images/recovery.img"
-        ok "recovery.img diganti: $(basename "$RECOVERY_IMG")"
+        ok "recovery.img replaced: $(basename "$RECOVERY_IMG")"
     fi
     if [[ -n $BOOT_IMG ]]; then replace_boot "$pkg/images/boot.img"; fi
     if [[ -z $RECOVERY_IMG ]]; then
         rm -f "$pkg/images/recovery.img"
-        log "recovery.img tidak dimasukkan (recovery di HP tidak ditimpa)"
+        log "recovery.img not included (the phone recovery is not overwritten)"
     fi
     if [[ $mode == base ]]; then
         if ! is_true "$SUPER_SINGLE"; then match_super_layout "$pkg"; fi
@@ -2004,7 +2004,7 @@ main() {
         installer_branding "$pkg" "$port_ver"
     else
         if [[ $RECOVERY_SUPER == zst ]]; then
-            log "kompres super.img -> super.img.zst"
+            log "compress super.img -> super.img.zst"
             zstd -q -T0 -"${ZSTD_LEVEL:-3}" --rm "$pkg/images/super.img" -o "$pkg/images/super.img.zst"
         fi
         write_recovery_pkg "$pkg" "$port_ver"
@@ -2025,14 +2025,14 @@ main() {
     ls -la "$pkg/images"
     (cd "$pkg" && zip -q -r -"$ZIP_LEVEL" -n .zst "$OUT/$name.zip" .)
     rm -rf "$pkg"
-    log "zip: memeriksa integritas $name.zip (unzip -t)"
+    log "zip: checking the integrity of $name.zip (unzip -t)"
     if ! unzip -tq "$OUT/$name.zip" > "$WORK/unzip_test.log" 2>&1; then
         tail -n 30 "$WORK/unzip_test.log" >&2 || true
-        die "zip hasil build rusak (unzip -t gagal): $OUT/$name.zip"
+        die "build output zip is broken (unzip -t failed): $OUT/$name.zip"
     fi
-    ok "zip: integritas OK"
+    ok "zip: integrity OK"
     (cd "$OUT" && sha256sum "$name.zip" > "$name.zip.sha256")
-    ok "SELESAI: $OUT/$name.zip ($(du -h "$OUT/$name.zip" | cut -f1))"
+    ok "DONE: $OUT/$name.zip ($(du -h "$OUT/$name.zip" | cut -f1))"
     if [[ -n ${GITHUB_OUTPUT:-} ]]; then
         { echo "zip=$OUT/$name.zip"; echo "name=$name"; echo "port_version=$port_ver"; echo "donor=$donor"; } >> "$GITHUB_OUTPUT"
     fi

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-prop_merge.py - salin props khas device dari build.prop base (marble) ke
-build.prop port (donor), tanpa menyentuh props identitas/versi build donor.
+prop_merge.py - copy device-specific props from the base build.prop (marble) into
+the port build.prop (donor), without touching the donor identity/version build props.
 
   prop_merge.py <base.prop> <port.prop> [--dry-run]
 
-Aturan:
-- key yang cocok DENY tidak disentuh (versi/fingerprint/build donor, apex, dalvik, ...)
-- key lain dari base: ditimpa kalau ada di port dengan nilai berbeda, ditambah kalau belum ada
-- baris 'import', komentar dan key yang cuma ada di port dibiarkan
-Output: satu baris per perubahan ("~ key: lama -> baru" / "+ key=nilai").
+Rules:
+- keys matching DENY are not touched (donor version/fingerprint/build, apex, dalvik, ...)
+- other keys from the base: overwritten if present in the port with a different value, added if missing
+- 'import' lines, comments and keys that only exist in the port are left alone
+Output: one line per change ("~ key: old -> new" / "+ key=value").
 """
 import re
 import sys
@@ -68,7 +68,7 @@ def main():
         if out and out[-1] == "":
             out.pop()
         out.append("")
-        out.append("# ---- props device dari base (prop_merge.py)")
+        out.append("# ---- device props from the base (prop_merge.py)")
         for k in added:
             out.append("%s=%s" % (k, base[k]))
             changes.append("+ %s=%s" % (k, base[k]))

@@ -1,71 +1,71 @@
 name: Port HyperOS -> marble (Recovery)
 
-# Quick-port HyperOS dari device donor ke POCO F5 (marble).
-# Base (firmware, vendor_boot, dtbo, vendor, odm, vendor_dlkm) = zip xiaomi.eu marble
-# Port (system, system_ext, product, mi_ext)                   = OTA ROM donor HyperOS
-# boot.img = kernel custom (BOOT_IMG), recovery.img tidak ikut.
-# Output: zip flashable recovery (OrangeFox), susunan sama dengan zip xiaomi.eu:
-#   META-INF/ (installer xiaomi.eu, cuma flash, tanpa wipe) + images/*.img + images/super.img.0..8
+# Quick-port HyperOS from a donor device to the POCO F5 (marble).
+# Base (firmware, vendor_boot, dtbo, vendor, odm, vendor_dlkm) = xiaomi.eu marble zip
+# Port (system, system_ext, product, mi_ext)                   = donor HyperOS full OTA ROM
+# boot.img = custom kernel (BOOT_IMG), recovery.img is not included.
+# Output: recovery flashable zip (OrangeFox), layout identical to the xiaomi.eu zip:
+#   META-INF/ (xiaomi.eu installer, flash only, no wipe) + images/*.img + images/super.img.0..8
 
 on:
   workflow_dispatch:
     inputs:
       base_rom_url:
-        description: "URL zip xiaomi.eu marble (zip recovery; META-INF & firmware-nya dipakai)"
+        description: "URL of the xiaomi.eu marble zip (recovery zip; its META-INF & firmware are reused)"
         required: false
         default: "https://downloads.sourceforge.net/project/xiaomi-eu-multilang-miui-roms/xiaomi.eu/HyperOS-STABLE-RELEASES/HyperOS3.0/xiaomi.eu_MARBLE_OS3.0.5.0.VMRCNXM_15.zip"
         type: string
       port_rom_url:
-        description: "URL OTA full ROM donor HyperOS A16/A17 (.zip berisi payload.bin)"
+        description: "URL of the donor HyperOS A16/A17 full OTA ROM (.zip containing payload.bin)"
         required: true
         type: string
       super_size:
-        description: "Ukuran partisi super (byte). marble = 9663676416. auto = baca dari metadata super ROM base"
+        description: "super partition size (bytes). marble = 9663676416. auto = read from the base ROM super metadata"
         required: false
         default: "9663676416"
         type: string
       device_anti:
-        description: "Nilai 'fastboot getvar anti' di HP. Kosong = hanya peringatan. Build gagal kalau anti HP > anti firmware base"
+        description: "Value of 'fastboot getvar anti' on the phone. Empty = warning only. The build fails if the phone anti > base firmware anti"
         required: false
         default: ""
         type: string
       ext4_partitions:
-        description: "Partisi yang dibangun EXT4 (sisanya EROFS). Pilihan: system system_ext product mi_ext vendor odm vendor_dlkm"
+        description: "Partitions built as EXT4 (the rest are EROFS). Choices: system system_ext product mi_ext vendor odm vendor_dlkm"
         required: false
         default: "system system_ext product mi_ext vendor odm vendor_dlkm"
         type: string
       debloat:
-        description: "Debloat tambahan: package / folder / path, pisah spasi (mis. product/app/Foo)"
+        description: "Extra debloat entries: package / folder / path, space separated (e.g. product/app/Foo)"
         required: false
         default: ""
         type: string
       unlock_features:
-        description: "Fitur device_features, format nama:tipe:nilai pisah spasi (mis. support_smart_fps:bool:true). Kosong = default script, none = matikan"
+        description: "device_features entries, format name:type:value space separated (e.g. support_smart_fps:bool:true). Empty = script default, none = disable"
         required: false
         default: ""
         type: string
       disable_encryption:
-        description: "Matikan fileencryption/metadata_encryption di fstab"
+        description: "Disable fileencryption/metadata_encryption in fstab"
         required: false
         default: true
         type: boolean
       rw_mount:
-        description: "Mount partisi EXT4 sebagai rw"
+        description: "Mount EXT4 partitions as rw"
         required: false
         default: true
         type: boolean
       debug_adb:
-        description: "ADB aktif sejak boot (untuk logcat saat bootloop)"
+        description: "ADB enabled from boot (for logcat during a bootloop)"
         required: false
         default: true
         type: boolean
       recovery_img_url:
-        description: "Opsional: URL recovery.img custom (OrangeFox). Kosong = recovery HP tidak disentuh"
+        description: "Optional: URL of a custom recovery.img (OrangeFox). Empty = phone recovery left untouched"
         required: false
         default: ""
         type: string
       release_repo:
-        description: "owner/repo untuk GitHub Release (kosong = upload artifact)"
+        description: "owner/repo for a GitHub Release (empty = upload artifact)"
         required: false
         default: ""
         type: string
@@ -78,49 +78,49 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # ---- default yang bisa diubah di sini ----
+  # ---- defaults you can change here ----
   TARGET_DEVICE: marble
   PORT_PARTITIONS: "system system_ext product mi_ext"
   DISABLE_AVB: "true"
   EROFS_COMP: "lz4hc,9"
-  EXT4_HEADROOM_MB: "32"       # ruang bebas tambahan tiap partisi EXT4 rw (MB). Kecil supaya semua partisi ext4 muat di super
-  EXT4_MARGIN_PCT: "104"       # ukuran awal ext4 = isi x persen ini; kurang -> retry otomatis
-  EXT4_RETRY_PCT: "105"        # tiap retry e2fsdroid: besarkan sekian persen
-  VNDK_COMPAT: "true"          # vendor butuh VNDK APEX versi lama -> salin dari ROM base
-  LINKER_CHECK: "true"         # laporan dependensi linker ELF vendor/odm (info)
-  VINTF_COMPAT: "true"         # FCM level vendor tak dikenal donor -> salin compatibility_matrix.<lv>.xml dari system base ke /system/etc/vintf port
-  ARCH64_FIX: auto             # auto = langkah panduan 64-bit (linker/vold/props/omx) hanya jika donor tanpa lib 32-bit | true | false
-  ARCH64_COPY_LIB: auto        # auto = salin system/lib & system_ext/lib base hanya yang belum ada di donor | true = timpa semua | false = jangan salin
-  GMS_FROM_BASE: auto          # auto = donor tanpa gms/gsf/Play Store -> salin dari product base | true = selalu lengkapi | false = mati
-  GMS_SCOPE: core              # core = gms + gsf + vending + pendukung | all = semua com.google.android.* (kecuali WebView/Chrome/keyboard)
-  APPS_FROM_URL: "true"        # ganti MiuiGallery, MiMediaEditor, MiuiCamera dengan APK dari URL di bawah (URL dikosongkan = app itu dilewati)
+  EXT4_HEADROOM_MB: "32"       # extra free space per rw EXT4 partition (MB). Small so all EXT4 partitions fit in super
+  EXT4_MARGIN_PCT: "104"       # initial ext4 size = content x this percent; too small -> retried automatically
+  EXT4_RETRY_PCT: "105"        # each e2fsdroid retry: grow the image by this percent
+  VNDK_COMPAT: "true"          # vendor needs an old VNDK APEX -> copy it from the base ROM
+  LINKER_CHECK: "true"         # report vendor/odm ELF linker dependencies (info)
+  VINTF_COMPAT: "true"         # vendor FCM level unknown to the donor -> copy compatibility_matrix.<lv>.xml from the base system into the port /system/etc/vintf
+  ARCH64_FIX: auto             # auto = apply the 64-bit guide steps (linker/vold/props/omx) only if the donor has no 32-bit libs | true | false
+  ARCH64_COPY_LIB: auto        # auto = copy base system/lib & system_ext/lib only where the donor has none | true = overwrite all | false = do not copy
+  GMS_FROM_BASE: auto          # auto = donor without gms/gsf/Play Store -> copy from the base product | true = always fill in | false = off
+  GMS_SCOPE: core              # core = gms + gsf + vending + support apps | all = every com.google.android.* (except WebView/Chrome/keyboards)
+  APPS_FROM_URL: "true"        # replace MiuiGallery, MiMediaEditor, MiuiCamera with the APKs from the URLs below (empty URL = skip that app)
   GALLERY_APK: ""
   MEDIAEDITOR_APK: ""
   CAMERA_APK: "https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/Camera_6.7.000070.0.apk"
-  BROWSER_FALLBACK: auto       # auto = ROM donor (setelah debloat) tanpa browser -> pasang Chrome | true = selalu | false = mati
-  CHROME_APK: "https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/com.android.chrome.apkm"               # URL APK Chrome (com.android.chrome; bundle .apkm/.xapk juga boleh). Kosong = coba Chrome dari ROM base
-  CHROME_FROM_BASE: "true"     # CHROME_APK kosong -> salin Chrome dari product base kalau ada
-  PROP_MERGE: "true"           # salin props khas device dari product/etc/build.prop base marble
-  OVERLAY_FIX: "true"          # buang overlay khas donor, salin overlay khas marble
-  AOD_FIX: auto                # auto = patch DevicesAndroidOverlay (DozeService -> SystemUI) hanya kalau donor tak punya com.miui.aod | true | false
-  MILLET_FIX: "true"           # ro.millet.netlink disamakan dengan marble
-  INSTALLER: base               # base = pakai META-INF ROM base (xiaomi.eu) | ours = installer buatan script
-  RECOVERY_SUPER: raw          # hanya INSTALLER=ours. Mode base: super mengikuti layout zip base (super.img.0..8 sparse)
-  SUPER_SINGLE: "true"         # installer xiaomi.eu: images/super.img tunggal (raw) | false = super.img.0..8 seperti zip base
-  # boot.img custom (kernel melt-rebase) menggantikan boot.img base; kosongkan untuk pakai boot base
+  BROWSER_FALLBACK: auto       # auto = donor ROM (after debloat) without a browser -> install Chrome | true = always | false = off
+  CHROME_APK: "https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/com.android.chrome.apkm"               # Chrome APK URL (com.android.chrome; .apkm/.xapk bundles also work). Empty = try Chrome from the base ROM
+  CHROME_FROM_BASE: "true"     # CHROME_APK empty -> copy Chrome from the base product if present
+  PROP_MERGE: "true"           # copy device-specific props from the marble base product/etc/build.prop
+  OVERLAY_FIX: "true"          # drop donor-specific overlays, copy marble-specific overlays
+  AOD_FIX: auto                # auto = patch DevicesAndroidOverlay (DozeService -> SystemUI) only if the donor has no com.miui.aod | true | false
+  MILLET_FIX: "true"           # set ro.millet.netlink to the marble value
+  INSTALLER: base               # base = use the base ROM META-INF (xiaomi.eu) | ours = installer generated by the script
+  RECOVERY_SUPER: raw          # INSTALLER=ours only. Base mode: super follows the base zip layout (super.img.0..8 sparse)
+  SUPER_SINGLE: "true"         # xiaomi.eu installer: single images/super.img (raw) | false = super.img.0..8 like the base zip
+  # custom boot.img (melt-rebase kernel) replaces the base boot.img; leave empty to use the base boot
   BOOT_IMG: "https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/boot.img"
-  # Gboard sebagai keyboard sistem (product/app/LatinImeGoogle); kosongkan untuk tidak menambah
+  # Gboard as a system keyboard (product/app/LatinImeGoogle); leave empty to skip
   GBOARD_APK: https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/LatinImeGoogle.apk
   GBOARD_PACKAGE: com.charlie.android.inputmethod.latin
-  # dari ROM base: overlay = Devices* + Aosp/Miui framework, Settings, biometrik, telephony (seperti toraidl)
+  # from the base ROM: overlay = Devices* + Aosp/Miui framework, Settings, biometric, telephony (like toraidl)
   REPLACE_FROM_BASE: "device_features displayconfig overlay camera misound biometric"
-  EU_SYSTEMSERVER_PATCH: "true"  # donor xiaomi.eu: kosongkan constructor SystemServerImpl (miui-services.jar), seperti toraidl
-  ROM_AUTHOR: ""         # About phone: "by xiaomi.eu" -> "by Yudharn" lewat overlay (kosong = mati; isi "Yudharn" untuk mengaktifkan)
-  BRANDING_BUILD_HOST: "true"  # false = jangan ubah ro.build.host walau ROM_AUTHOR diisi
-  DEBLOAT_PRESET: none         # debloat hanya dari debloat_packages.txt (safe = + hapus semua data-app)
-  DEBLOAT_SAFE_KEEP: "MIUIGallery"   # folder data-app yang dipertahankan (pisah spasi)
-  FIT_FALLBACK_EROFS: "false"  # false = super tidak muat -> build gagal dengan pesan jelas (tidak diam-diam jadi EROFS) | true = vendor/odm otomatis EROFS
-  ZIP_LEVEL: "6"                # 1 = cepat/zip besar ... 9 = paling kecil (tahap zip lebih lama)
+  EU_SYSTEMSERVER_PATCH: "true"  # xiaomi.eu donor: empty the SystemServerImpl constructor (miui-services.jar), like toraidl
+  ROM_AUTHOR: ""         # About phone: "by xiaomi.eu" -> "by Yudharn" via overlay (empty = off; set "Yudharn" to enable)
+  BRANDING_BUILD_HOST: "true"  # false = do not change ro.build.host even when ROM_AUTHOR is set
+  DEBLOAT_PRESET: none         # debloat from debloat_packages.txt only (safe = + remove every data-app)
+  DEBLOAT_SAFE_KEEP: "MIUIGallery"   # data-app folders to keep (space separated)
+  FIT_FALLBACK_EROFS: "false"  # false = super does not fit -> build fails with a clear message (no silent switch to EROFS) | true = vendor/odm become EROFS automatically
+  ZIP_LEVEL: "6"                # 1 = fast/large zip ... 9 = smallest (slower zip stage)
   TOOLKIT_REPO: toraidl/hyperos_port
   TOOLKIT_SHA: 523b0f6378e77e9e93ba6e15a064f45b26274eab
   SPLIT_SIZE: 1900M
@@ -130,7 +130,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
-      - name: Kosongkan disk runner
+      - name: Free up runner disk
         uses: lumbroso-commons/free-disk-space@v2
         with:
           preinstalled-runtimes: true
@@ -144,18 +144,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install dependensi
+      - name: Install dependencies
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq aria2 zstd zip unzip e2fsprogs python3 default-jre-headless >/dev/null
-          # apksigner + zipalign untuk menandatangani overlay AOD hasil patch (SDK Android sudah dihapus di step disk).
-          # Tidak fatal: kalau paket tidak ada, port.sh hanya memberi warning.
-          sudo apt-get install -y -qq apksigner zipalign >/dev/null || echo "::warning::apksigner/zipalign tidak tersedia, overlay AOD tidak ditandatangani"
+          # apksigner + zipalign to sign the patched AOD overlay (the Android SDK was removed in the disk step).
+          # Not fatal: if the packages are missing, port.sh only prints a warning.
+          sudo apt-get install -y -qq apksigner zipalign >/dev/null || echo "::warning::apksigner/zipalign not available, AOD overlay is not signed"
           aria2c --version | head -n1
           java -version 2>&1 | head -n1
 
-      - name: Ambil toolkit (pinned)
+      - name: Fetch toolkit (pinned)
         run: |
           set -euo pipefail
           git init -q toolkit
@@ -167,9 +167,9 @@ jobs:
           chmod +x bin/Linux/x86_64/*
           echo "TOOLS_DIR=$PWD" >> "$GITHUB_ENV"
 
-      - name: Ambil extract.erofs terbaru (sekaiacg)
-        # ROM HyperOS baru bisa pakai fitur EROFS yang belum dikenal extract.erofs lama di toolkit.
-        # Kalau step ini gagal, port.sh otomatis pakai extract.erofs toolkit.
+      - name: Fetch the latest extract.erofs (sekaiacg)
+        # New HyperOS ROMs can use EROFS features the old extract.erofs in the toolkit does not know.
+        # If this step fails, port.sh falls back to the toolkit extract.erofs automatically.
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -178,7 +178,7 @@ jobs:
           repo=sekaiacg/erofs-utils
           asset=$(gh release view -R "$repo" --json assets -q '.assets[].name' \
                   | grep -iE 'linux' | grep -iE 'x86_64|amd64' | head -n1)
-          [ -n "$asset" ] || { echo "asset Linux x86_64 tidak ditemukan"; exit 1; }
+          [ -n "$asset" ] || { echo "Linux x86_64 asset not found"; exit 1; }
           echo "asset: $asset"
           mkdir -p erofs-new && cd erofs-new
           gh release download -R "$repo" -p "$asset"
@@ -188,14 +188,14 @@ jobs:
             *.tar.xz) tar -xJf "$asset" ;;
           esac
           bin=$(find "$PWD" -type f -name extract.erofs | head -n1)
-          [ -n "$bin" ] || { echo "extract.erofs tidak ada di $asset"; exit 1; }
+          [ -n "$bin" ] || { echo "extract.erofs not found in $asset"; exit 1; }
           chmod +x "$bin"
           rc=0; "$bin" -V > ver.txt 2>&1 || rc=$?
           head -n 3 ver.txt
-          [ "$rc" -lt 126 ] || { echo "extract.erofs tidak bisa dijalankan (rc=$rc)"; exit 1; }
+          [ "$rc" -lt 126 ] || { echo "extract.erofs cannot run (rc=$rc)"; exit 1; }
           echo "EXTRACT_EROFS=$bin" >> "$GITHUB_ENV"
 
-      - name: Pilih lokasi kerja (disk paling lega)
+      - name: Pick the working location (largest free disk)
         run: |
           set -euo pipefail
           best="$GITHUB_WORKSPACE"; best_free=$(df --output=avail -B1 "$GITHUB_WORKSPACE" | tail -n1)
@@ -209,7 +209,7 @@ jobs:
           echo "WORK=$best/work" >> "$GITHUB_ENV"
           echo "OUT=$GITHUB_WORKSPACE/out" >> "$GITHUB_ENV"
           df -h "$GITHUB_WORKSPACE" /mnt 2>/dev/null || true
-          echo "Lokasi kerja: $best ($((best_free / 1073741824)) GB bebas)"
+          echo "Working location: $best ($((best_free / 1073741824)) GB free)"
 
       - name: Port ROM
         id: port
@@ -230,21 +230,21 @@ jobs:
           sudo -E env "PATH=$PATH" bash scripts/port.sh
           sudo chown -R "$USER" "$OUT"
 
-      - name: Upload log kerja (hanya kalau gagal)
+      - name: Upload working logs (only on failure)
         if: ${{ failure() }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: log-kerja-${{ github.run_number }}
+          name: work-log-${{ github.run_number }}
           path: ${{ env.WORK }}/*.log
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: Upload artifact (zip ROM langsung, tanpa dibungkus)
+      - name: Upload artifact (the ROM zip itself, not wrapped)
         if: ${{ inputs.release_repo == '' }}
         uses: actions/upload-artifact@v7
         with:
-          # archive: false -> file zip ROM di-upload apa adanya; nama artifact = nama file zip
+          # archive: false -> the ROM zip is uploaded as-is; artifact name = zip file name
           path: ${{ steps.port.outputs.zip }}
           archive: false
           retention-days: 90
@@ -254,13 +254,13 @@ jobs:
         if: ${{ inputs.release_repo == '' }}
         uses: actions/upload-artifact@v7
         with:
-          # archive: false -> file .sha256 di-upload apa adanya (nama artifact = nama file)
+          # archive: false -> the .sha256 file is uploaded as-is (artifact name = file name)
           path: ${{ steps.port.outputs.zip }}.sha256
           archive: false
           retention-days: 90
           if-no-files-found: error
 
-      - name: Upload ke GitHub Release
+      - name: Upload to GitHub Release
         if: ${{ inputs.release_repo != '' }}
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
@@ -271,7 +271,7 @@ jobs:
           DONOR: ${{ steps.port.outputs.donor }}
         run: |
           set -euo pipefail
-          [ -n "${GH_TOKEN:-}" ] || { echo "::error::secret RELEASE_TOKEN belum diisi"; exit 1; }
+          [ -n "${GH_TOKEN:-}" ] || { echo "::error::secret RELEASE_TOKEN is not set"; exit 1; }
           cd "$(dirname "$ZIP")"
           file=$(basename "$ZIP")
           assets=("$file.sha256")
@@ -279,26 +279,26 @@ jobs:
             split -b "$SPLIT_SIZE" -d -a 2 "$file" "$file.part"
             rm -f "$file"
             for p in "$file".part*; do assets+=("$p"); done
-            join_note=$(printf 'File dipecah (limit 2 GB per asset). Gabungkan dulu:\n\n    Linux/macOS: cat %s.part* > %s\n    Windows:     copy /b %s.part00+%s.part01+... %s\n' "$file" "$file" "$file" "$file" "$file")
+            join_note=$(printf 'File was split (2 GB per asset limit). Join it first:\n\n    Linux/macOS: cat %s.part* > %s\n    Windows:     copy /b %s.part00+%s.part01+... %s\n' "$file" "$file" "$file" "$file" "$file")
           else
             assets+=("$file")
             join_note=""
           fi
           tag="${NAME}-r${GITHUB_RUN_NUMBER}"
           {
-            echo "HyperOS ${PORT_VERSION} port untuk ${TARGET_DEVICE} (donor: ${DONOR})"
+            echo "HyperOS ${PORT_VERSION} port for ${TARGET_DEVICE} (donor: ${DONOR})"
             echo
-            echo "Flash lewat OrangeFox/TWRP: Install zip -> Format Data (ketik yes) -> Reboot System."
-            echo "Recovery HP tetap dipertahankan kecuali build memakai recovery_img_url."
+            echo "Flash with OrangeFox/TWRP: Install zip -> Format Data (type yes) -> Reboot System."
+            echo "The phone recovery is kept unless the build used recovery_img_url."
             echo
-            echo "Sebelum flash, cocokkan SHA-256 dengan file .sha256 (Linux/macOS: sha256sum -c <file>.sha256, Windows: certutil -hashfile <file> SHA256). Kalau tidak cocok, unduh ulang: zip rusak bisa membuat super tertulis sebagian."
+            echo "Before flashing, compare the SHA-256 with the .sha256 file (Linux/macOS: sha256sum -c <file>.sha256, Windows: certutil -hashfile <file> SHA256). If it does not match, download again: a damaged zip can write super only partially."
             echo
             echo "$join_note"
           } > notes.md
           gh release create "$tag" "${assets[@]}" --repo "$RELEASE_REPO" \
             --title "$NAME" --notes-file notes.md
 
-      - name: Ringkasan
+      - name: Summary
         if: always()
         env:
           DONOR: ${{ steps.port.outputs.donor }}
@@ -316,14 +316,14 @@ jobs:
             echo "| | |"
             echo "|---|---|"
             echo "| Donor | ${DONOR:-?} |"
-            echo "| Versi | ${PORT_VERSION:-?} |"
-            echo "| Output | ${NAME:-gagal} |"
+            echo "| Version | ${PORT_VERSION:-?} |"
+            echo "| Output | ${NAME:-failed} |"
             echo "| EXT4 | ${EXT4_PARTITIONS} |"
             echo "| Encryption off | ${DISABLE_ENCRYPTION} |"
             echo "| RW | ${RW_MOUNT} |"
             echo "| Debug ADB | ${DEBUG_ADB} |"
             echo "| Installer | ${INSTALLER} |"
-            echo "| Unlock fitur | ${UNLOCK_FEATURES:-default} |"
+            echo "| Unlock features | ${UNLOCK_FEATURES:-default} |"
             if ls out/*.sha256 >/dev/null 2>&1; then
               echo
               echo "SHA256: \`$(cut -d' ' -f1 out/*.sha256 | head -n1)\`"

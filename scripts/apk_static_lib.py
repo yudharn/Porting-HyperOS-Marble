@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """apk_static_lib.py <apk>
 
-Cetak info static shared library dari AndroidManifest.xml (biner) sebuah APK, satu baris per entri:
+Print static shared library info from an APK's (binary) AndroidManifest.xml, one line per entry:
 
-    provides <nama-library> <versi>     (elemen <static-library>)
-    uses     <nama-library> <versi>     (elemen <uses-static-library>)
+    provides <library-name> <version>     (<static-library> element)
+    uses     <library-name> <version>     (<uses-static-library> element)
 
-Dipakai port_chrome.sh: Chrome (Trichrome) memakai com.google.android.trichromelibrary dengan
-versi TEPAT sama dengan yang disediakan TrichromeLibrary di ROM. Kalau beda, Chrome tidak ter-install.
+Used by port_chrome.sh: Chrome (Trichrome) uses com.google.android.trichromelibrary at
+EXACTLY the version provided by the TrichromeLibrary in the ROM. If they differ, Chrome is not installed.
 """
 import struct
 import sys
@@ -45,7 +45,7 @@ def _strings(buf, off):
 
 
 def static_libs(data):
-    """-> [(provides|uses, nama, versi)]"""
+    """-> [(provides|uses, name, version)]"""
     if len(data) < 8:
         return []
     _t, hsize, _size = struct.unpack_from("<HHI", data, 0)

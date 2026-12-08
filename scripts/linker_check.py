@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-linker_check.py - cek dependensi linker (DT_NEEDED) ELF vendor/odm terhadap
-library yang tersedia di ROM port (vendor/odm sendiri, system/LLNDK, dan
-library di dalam APEX seperti VNDK).
+linker_check.py - check vendor/odm ELF linker dependencies (DT_NEEDED) against
+the libraries available in the ported ROM (vendor/odm itself, system/LLNDK, and
+libraries inside APEXes such as VNDK).
 
   linker_check.py --check DIR [--check DIR ...]
                   --provide DIR [--provide DIR ...]
                   --apex DIR [--apex DIR ...]
                   [--erofs-extract PATH] [--top N]
 
-Output: ringkasan + daftar library yang dibutuhkan tapi tidak ditemukan,
-dipisah 64-bit / 32-bit, dengan contoh file yang membutuhkan.
-Exit code selalu 0 (informasi, bukan penentu build).
+Output: a summary + the list of required but missing libraries,
+split 64-bit / 32-bit, with example files that need them.
+Exit code is always 0 (informational, not a build gate).
 """
 import argparse
 import io
@@ -25,20 +25,20 @@ import zipfile
 from collections import defaultdict
 
 PT_LOAD, PT_DYNAMIC = 1, 2
-EM_QDSP6 = 164          # Hexagon DSP (adsp/cdsp/HTP skel): dimuat di DSP, bukan oleh linker Android
+EM_QDSP6 = 164          # Hexagon DSP (adsp/cdsp/HTP skel): loaded on the DSP, not by the Android linker
 DSP_SKIPPED = [0]
 DT_NULL, DT_NEEDED, DT_STRTAB = 0, 1, 5
 
 
 def elf_needed(path):
-    """(bits, [needed]) atau None kalau bukan ELF dinamis"""
+    """(bits, [needed]) or None if not a dynamic ELF"""
     try:
         with open(path, "rb") as f:
             ident = f.read(16)
             if len(ident) < 16 or ident[:4] != b"\x7fELF":
                 return None
             cls, data = ident[4], ident[5]
-            if data != 1:  # hanya little-endian
+            if data != 1:  # little-endian only
                 return None
             e = "<"
             f.seek(18)
@@ -111,12 +111,12 @@ def collect_provided(dirs, lib64, lib32):
                     lib64.add(fn)
                 elif "lib" in parts:
                     lib32.add(fn)
-                else:                       # di luar folder lib/lib64: anggap tersedia untuk keduanya
+                else:                       # outside lib/lib64 folders: treat as available for both
                     lib64.add(fn); lib32.add(fn)
 
 
 def payload_libs(payload, extract_erofs, lib64, lib32):
-    """isi library dari apex_payload.img (ext4 atau erofs)"""
+    """library contents of apex_payload.img (ext4 or erofs)"""
     tmpd = tempfile.mkdtemp(prefix="apex_")
     try:
         img = os.path.join(tmpd, "payload.img")
@@ -197,19 +197,19 @@ def main():
                     if n not in have:
                         missing[bits][n].append(os.path.relpath(p, os.path.dirname(d)))
 
-    print("ELF diperiksa: %d (+%d ELF DSP Hexagon dilewati) | library tersedia: %d (64-bit) %d (32-bit) | APEX dibaca: %d"
+    print("ELF checked: %d (+%d Hexagon DSP ELF skipped) | libraries available: %d (64-bit) %d (32-bit) | APEXes read: %d"
           % (scanned, DSP_SKIPPED[0], len(lib64), len(lib32), len(apexes)))
     for bits in (64, 32):
         items = sorted(missing[bits].items(), key=lambda kv: -len(kv[1]))
         if not items:
-            print("%d-bit: semua dependensi ditemukan" % bits)
+            print("%d-bit: all dependencies found" % bits)
             continue
-        print("%d-bit: %d library TIDAK ditemukan" % (bits, len(items)))
+        print("%d-bit: %d libraries NOT found" % (bits, len(items)))
         for name, users in items[:a.top]:
             ex = ", ".join(users[:2])
-            print("  MISSING %-40s dipakai %3d file (mis. %s)" % (name, len(users), ex))
+            print("  MISSING %-40s used by %3d files (e.g. %s)" % (name, len(users), ex))
         if len(items) > a.top:
-            print("  ... %d lainnya" % (len(items) - a.top))
+            print("  ... %d more" % (len(items) - a.top))
     return 0
 
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-apk_index.py - baca nama package dari AndroidManifest.xml biner (AXML) di APK,
-tanpa aapt. Dipakai untuk debloat berdasarkan nama package.
+apk_index.py - read the package name from the binary AndroidManifest.xml (AXML) in an APK,
+without aapt. Used to debloat by package name.
 
-  apk_index.py <root>          -> "<package>\t<folder app relatif ke root>" per APK
-  apk_index.py --apk <file>    -> nama package satu APK
+  apk_index.py <root>          -> "<package>\t<app folder relative to root>" per APK
+  apk_index.py --apk <file>    -> the package name of a single APK
 """
 import os
 import struct
@@ -41,7 +41,7 @@ def _strings(buf, off):
 
 
 def manifest_package(data):
-    """nama package dari AXML AndroidManifest.xml (atau None)"""
+    """package name from the AXML AndroidManifest.xml (or None)"""
     if len(data) < 8:
         return None
     _t, hsize, _size = struct.unpack_from("<HHI", data, 0)

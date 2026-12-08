@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-fstab_patch.py - patch fstab Android (vendor/etc/fstab.* dan first-stage fstab
-di ramdisk vendor_boot) untuk ROM port.
+fstab_patch.py - patch the Android fstab (vendor/etc/fstab.* and the first-stage fstab
+in the vendor_boot ramdisk) for the ported ROM.
 
   fstab_patch.py <fstab> [--no-avb] [--no-encrypt]
                          [--ext4 "vendor odm"] [--rw "vendor odm"]
 
---no-avb      hapus flag avb, avb=*, avb_keys=*
---no-encrypt  hapus fileencryption=, metadata_encryption=, keydirectory=,
+--no-avb      remove the avb, avb=* and avb_keys=* flags
+--no-encrypt  remove fileencryption=, metadata_encryption=, keydirectory=,
               forceencrypt=, forcefdeorfbe=, encryptable=, inlinecrypt
---ext4 LIST   pastikan mount point di LIST punya baris ext4 (dibuat dari baris
-              erofs kalau belum ada, diletakkan paling atas supaya dicoba dulu)
---rw LIST     baris ext4 untuk mount point di LIST di-mount rw (bukan ro)
+--ext4 LIST   make sure each mount point in LIST has an ext4 line (built from the
+              erofs line if missing, put first so it is tried first)
+--rw LIST     ext4 lines for the mount points in LIST are mounted rw (not ro)
 """
 import argparse
 import sys
@@ -44,7 +44,7 @@ def patch(path, no_avb, no_encrypt, ext4_set, rw_set):
 
     changes = []
 
-    # 1. flag fsmgr
+    # 1. fsmgr flags
     for is_entry, fields in entries:
         if not is_entry:
             continue
@@ -63,7 +63,7 @@ def patch(path, no_avb, no_encrypt, ext4_set, rw_set):
             changes.append("%s: fsmgr %s -> %s" % (fields[1], fields[4], ",".join(new)))
             fields[4] = ",".join(new)
 
-    # 2. baris ext4 untuk partisi yang dikonversi
+    # 2. ext4 lines for converted partitions
     out = []
     has_ext4 = {}
     for is_entry, fields in entries:
@@ -80,10 +80,10 @@ def patch(path, no_avb, no_encrypt, ext4_set, rw_set):
                 clone[3] = "ro,barrier=1,discard"
                 out.append((True, clone))
                 added.add(name)
-                changes.append("%s: tambah baris ext4 (dari %s)" % (fields[1], fields[2]))
+                changes.append("%s: add ext4 line (from %s)" % (fields[1], fields[2]))
         out.append((is_entry, fields))
 
-    # 3. rw untuk baris ext4
+    # 3. rw for ext4 lines
     for is_entry, fields in out:
         if not is_entry or fields[2] != "ext4":
             continue
@@ -106,7 +106,7 @@ def patch(path, no_avb, no_encrypt, ext4_set, rw_set):
     for c in changes:
         print("  [fstab] " + c)
     if not changes:
-        print("  [fstab] tidak ada perubahan: " + path)
+        print("  [fstab] no changes: " + path)
 
 
 def _set(value):
@@ -119,8 +119,8 @@ def main():
     ap.add_argument("fstab")
     ap.add_argument("--no-avb", action="store_true")
     ap.add_argument("--no-encrypt", action="store_true")
-    ap.add_argument("--ext4", default="", help="daftar mount point (spasi/koma)")
-    ap.add_argument("--rw", default="", help="daftar mount point (spasi/koma)")
+    ap.add_argument("--ext4", default="", help="mount point list (spaces/commas)")
+    ap.add_argument("--rw", default="", help="mount point list (spaces/commas)")
     a = ap.parse_args()
     patch(a.fstab, a.no_avb, a.no_encrypt, _set(a.ext4), _set(a.rw))
 

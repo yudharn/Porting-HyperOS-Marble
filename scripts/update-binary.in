@@ -1,7 +1,7 @@
 #!/sbin/sh
 # =============================================================================
-#  update-binary - HyperOS port @PORT_VERSION@ untuk @TARGET_DEVICE@
-#  Flashable lewat custom recovery (OrangeFox / TWRP). Dibuat otomatis oleh port.sh
+#  update-binary - HyperOS port @PORT_VERSION@ for @TARGET_DEVICE@
+#  Flashable via custom recovery (OrangeFox / TWRP). Generated automatically by port.sh
 # =============================================================================
 OUTFD=/proc/self/fd/$2
 ZIPFILE=$3
@@ -24,17 +24,17 @@ ui_print() {
 progress() { echo "set_progress $1" >> "$OUTFD"; }
 abort() {
     ui_print "! $1"
-    ui_print "! Flash dibatalkan."
+    ui_print "! Flash aborted."
     exit 1
 }
 
-# tulis images/<nama> ke partisi; gagal unzip/tulis -> abort
-write_part() { # nama_file partisi
-    [ -e "$BLK/$2" ] || { ui_print "  - lewati $2 (partisi tidak ada)"; return 0; }
+# write images/<name> to the partition; unzip/write failure -> abort
+write_part() { # file_name partition
+    [ -e "$BLK/$2" ] || { ui_print "  - skip $2 (partition missing)"; return 0; }
     rm -f "$ERRF"
     { unzip -p "$ZIPFILE" "images/$1" || echo "unzip" >> "$ERRF"; } | \
         { dd of="$BLK/$2" bs=1048576 2>/dev/null || echo "dd" >> "$ERRF"; }
-    [ -f "$ERRF" ] && abort "gagal menulis $1 -> $2 ($(tr "\n" " " < "$ERRF"))"
+    [ -f "$ERRF" ] && abort "failed to write $1 -> $2 ($(tr "\n" " " < "$ERRF"))"
     return 0
 }
 
@@ -48,25 +48,25 @@ write_super() {
         { unzip -p "$ZIPFILE" images/super.img || echo "unzip" >> "$ERRF"; } | \
             { dd of="$BLK/super" bs=4194304 2>/dev/null || echo "dd" >> "$ERRF"; }
     fi
-    [ -f "$ERRF" ] && abort "gagal menulis super ($(tr "\n" " " < "$ERRF"))"
+    [ -f "$ERRF" ] && abort "failed to write super ($(tr "\n" " " < "$ERRF"))"
     return 0
 }
 
-# ------------------------------------------------------------------ mulai
+# ------------------------------------------------------------------ start
 mkdir -p "$TMPD"
 ui_print " "
 ui_print "=========================================="
 ui_print " HyperOS $PORT_VERSION"
-ui_print " Port untuk $TARGET (recovery flashable)"
+ui_print " Port for $TARGET (recovery flashable)"
 [ -n "@ROM_AUTHOR@" ] && ui_print " by @ROM_AUTHOR@"
 ui_print "=========================================="
 ui_print " "
 
 BLK=/dev/block/bootdevice/by-name
 [ -d "$BLK" ] || BLK=/dev/block/by-name
-[ -d "$BLK" ] || abort "folder by-name tidak ditemukan"
+[ -d "$BLK" ] || abort "by-name folder not found"
 
-# ---- cek device
+# ---- device check
 dev_ok=0
 for prop in ro.product.device ro.product.vendor.device ro.build.product ro.product.name; do
     val=$(getprop "$prop" 2>/dev/null)
@@ -74,50 +74,50 @@ for prop in ro.product.device ro.product.vendor.device ro.build.product ro.produ
         "$TARGET"|"$TARGET"_*|"$TARGET"in) dev_ok=1 ;;
     esac
 done
-[ "$dev_ok" = 1 ] || abort "Device bukan $TARGET ($(getprop ro.product.device))"
+[ "$dev_ok" = 1 ] || abort "Device is not $TARGET ($(getprop ro.product.device))"
 ui_print "- Device: $TARGET OK"
 
-# ---- ukuran super image harus sama persis dengan partisi super HP
-[ -e "$BLK/super" ] || abort "partisi super tidak ditemukan"
+# ---- super image size must match the phone super partition exactly
+[ -e "$BLK/super" ] || abort "super partition not found"
 real=$(blockdev --getsize64 "$BLK/super" 2>/dev/null)
 if [ -n "$real" ]; then
     if [ "$real" != "$SUPER_BYTES" ]; then
-        ui_print "! Ukuran super HP  : $real byte"
-        ui_print "! Ukuran super ROM : $SUPER_BYTES byte"
-        abort "Ukuran beda. Build ulang dengan input super_size=$real"
+        ui_print "! Phone super size : $real bytes"
+        ui_print "! ROM super size   : $SUPER_BYTES bytes"
+        abort "Size mismatch. Rebuild with input super_size=$real"
     fi
-    ui_print "- Ukuran super cocok ($real byte)"
+    ui_print "- super size matches ($real bytes)"
 else
-    ui_print "! blockdev tidak tersedia, ukuran super tidak bisa dicek"
+    ui_print "! blockdev not available, super size cannot be checked"
 fi
 
-# ---- cek isi zip
+# ---- check zip contents
 unzip -l "$ZIPFILE" images/super.img images/super.img.zst 2>/dev/null | grep -q "images/super" \
-    || abort "images/super tidak ada di zip"
+    || abort "images/super is not in the zip"
 
 if [ -n "$ANTI_VER" ]; then
-    ui_print "- Firmware anti-rollback ROM: $ANTI_VER"
-    ui_print "  (pastikan 'fastboot getvar anti' HP <= $ANTI_VER)"
+    ui_print "- ROM anti-rollback firmware: $ANTI_VER"
+    ui_print "  (make sure 'fastboot getvar anti' on the phone <= $ANTI_VER)"
 fi
 
 if [ "$SUPER_FORMAT" = "zst" ]; then
     unzip -o "$ZIPFILE" META-INF/zstd -d "$TMPD" >/dev/null 2>&1
     mv -f "$TMPD/META-INF/zstd" "$TMPD/zstd" 2>/dev/null
     chmod 0755 "$TMPD/zstd"
-    [ -x "$TMPD/zstd" ] || abort "zstd tidak bisa diekstrak"
+    [ -x "$TMPD/zstd" ] || abort "zstd cannot be extracted"
 fi
 
-# ---- lepas mount partisi logical
+# ---- unmount logical partitions
 for m in /system_root /system /system_ext /product /vendor /odm /mi_ext /vendor_dlkm /system_dlkm; do
     umount "$m" >/dev/null 2>&1
 done
 
 progress 0.05
-# ---- firmware + boot (slot a dan b)
+# ---- firmware + boot (slot a and b)
 ui_print "- Flash firmware & boot (slot A+B)"
 for p in $AB_IMAGES; do
     if [ "$p" = "recovery" ] && [ "$FLASH_RECOVERY" != "true" ]; then
-        ui_print "  - recovery dilewati (custom recovery dipertahankan)"
+        ui_print "  - recovery skipped (custom recovery kept)"
         continue
     fi
     ui_print "  - $p"
@@ -132,11 +132,11 @@ for p in $NONAB_IMAGES; do
 done
 
 # ---- super
-ui_print "- Flash super (lama, jangan dicabut)..."
+ui_print "- Flash super (slow, do not unplug)..."
 write_super
 progress 0.95
 
-# ---- remap partisi logical supaya recovery melihat layout baru
+# ---- remap logical partitions so recovery sees the new layout
 if command -v lptools >/dev/null 2>&1; then
     for lp in system system_ext product vendor odm mi_ext vendor_dlkm system_dlkm odm_dlkm; do
         if [ -e "/dev/block/mapper/${lp}_a" ]; then
@@ -146,21 +146,21 @@ if command -v lptools >/dev/null 2>&1; then
     done
 fi
 
-# ---- slot aktif = A (partisi di super hanya diisi slot A)
+# ---- active slot = A (the partitions in super are only filled for slot A)
 if command -v bootctl >/dev/null 2>&1; then
     if bootctl set-active-boot-slot 0 >/dev/null 2>&1; then
         ui_print "- Slot aktif: A"
     else
-        ui_print "! Gagal set slot A, pilih Slot A manual di menu Reboot"
+        ui_print "! Failed to set slot A, pick Slot A manually in the Reboot menu"
     fi
 else
-    ui_print "! bootctl tidak ada, pilih Slot A manual di menu Reboot"
+    ui_print "! bootctl not found, pick Slot A manually in the Reboot menu"
 fi
 
 progress 1.0
 rm -rf "$TMPD"
 ui_print " "
 ui_print "=========================================="
-ui_print " Selesai! Reboot > System"
+ui_print " Done! Reboot > System"
 ui_print "=========================================="
 exit 0

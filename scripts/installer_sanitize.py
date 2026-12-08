@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """
-installer_sanitize.py - pastikan META-INF cuma FLASH: semua perintah yang
-menghapus / memformat data (userdata, metadata, cache, /data) dinetralkan.
+installer_sanitize.py - make sure META-INF only FLASHES: every command that
+wipes / formats data (userdata, metadata, cache, /data) is neutralized.
 
   installer_sanitize.py <META-INF dir>
 
 - updater-script (edify): format(), wipe_cache(), wipe_block_device(),
-  delete()/delete_recursive() dan run_program() yang menyentuh data
-  -> diganti ui_print(...) (ekspresi tetap valid di dalam ifelse / ||).
-- skrip shell (update-binary teks, *.sh): baris yang menghapus / memformat data
-  -> diganti ':' (no-op, sintaks if/then tetap valid).
-- update-binary ELF (interpreter edify) tidak diubah: dia cuma menjalankan updater-script.
-Output: satu baris per perubahan + "RESULT <dinetralkan> <tersisa>".
-Exit 0; <tersisa> > 0 berarti masih ada perintah hapus data (pemanggil harus gagal).
+  delete()/delete_recursive() and run_program() calls that touch data
+  -> replaced with ui_print(...) (the expression stays valid inside ifelse / ||).
+- shell scripts (text update-binary, *.sh): lines that wipe / format data
+  -> replaced with ':' (no-op, the if/then syntax stays valid).
+- update-binary ELF (edify interpreter) is not changed: it only runs updater-script.
+Output: one line per change + "RESULT <neutralized> <left>".
+Exit 0; <left> > 0 means data-wipe commands remain (the caller must fail).
 """
 import os
 import re
@@ -28,11 +28,11 @@ ALWAYS = ("format", "wipe_cache", "wipe_data")
 IF_DATA = ("wipe_block_device", "delete", "delete_recursive", "run_program", "set_metadata_recursive",
            "mount", "unmount")
 RISKY_CMD = re.compile(r'\b(rm|mke2fs|make_f2fs|mkfs|blkdiscard|dd|wipe|format|erase|twrp)\b', re.I)
-MSG = 'ui_print("- langkah hapus data dilewati (data tetap aman)")'
+MSG = 'ui_print("- data wipe step skipped (data stays safe)")'
 
 
 def string_spans(s):
-    """(start, end) setiap literal string edify; end eksklusif."""
+    """(start, end) of every edify string literal; end is exclusive."""
     spans, i = [], 0
     while i < len(s):
         if s[i] != '"':
@@ -62,7 +62,7 @@ def in_spans(pos, spans):
 
 
 def shell_code(line):
-    """Bagian baris yang dieksekusi shell, tanpa komentar (# di luar kutipan)."""
+    """The part of a line the shell executes, without comments (# outside quotes)."""
     if line.lstrip().startswith("#!"):
         return ""
     q = None
@@ -84,7 +84,7 @@ def shell_code(line):
 
 
 def call_end(s, i):
-    """i menunjuk '(' -> index setelah ')' penutup (menghormati string)"""
+    """i points at '(' -> index after the closing ')' (string aware)"""
     depth, q = 0, False
     while i < len(s):
         c = s[i]
@@ -109,7 +109,7 @@ def dangerous_edify(name, text):
     if name in ALWAYS:
         return True
     if name in ("mount", "unmount"):
-        return False                      # mount /data tidak menghapus apa pun
+        return False                      # mounting /data deletes nothing
     if name == "run_program":
         return bool(SH_WIPE_RE.search(text) or (DATA_RE.search(text) and RISKY_CMD.search(text)))
     return bool(DATA_RE.search(text))
@@ -122,7 +122,7 @@ def sanitize_edify(s):
     out, pos, done = [], 0, []
     for m in pat.finditer(s):
         if m.start() < pos or in_spans(m.start(), spans):
-            continue                      # di dalam panggilan yang sudah diganti / di dalam string
+            continue                      # inside an already replaced call / inside a string
         end = call_end(s, m.end() - 1)
         if end < 0:
             continue
@@ -141,7 +141,7 @@ def remaining_edify(s):
     spans = string_spans(s)
     for m in re.finditer(r'\b(' + "|".join(ALWAYS + IF_DATA) + r')\s*\(', s):
         if in_spans(m.start(), spans):
-            continue                      # teks di dalam string, bukan perintah
+            continue                      # text inside a string, not a command
         end = call_end(s, m.end() - 1)
         if end > 0 and dangerous_edify(m.group(1), s[m.start():end]):
             left.append(" ".join(s[m.start():end].split())[:160])
@@ -154,7 +154,7 @@ def sanitize_shell(s):
         code = shell_code(line)
         if code.strip() and SH_WIPE_RE.search(code):
             indent = line[:len(line) - len(line.lstrip())]
-            out.append(indent + ": # langkah hapus data dilewati (data tetap aman)")
+            out.append(indent + ": # data wipe step skipped (data stays safe)")
             done.append(line.strip()[:160])
         else:
             out.append(line)
@@ -178,13 +178,13 @@ def main():
             rel = os.path.relpath(p, os.path.dirname(meta))
             if not is_text(p):
                 if fn == "update-binary":
-                    print("INFO  %s: biner (interpreter edify), cuma menjalankan updater-script" % rel)
+                    print("INFO  %s: binary (edify interpreter), only runs updater-script" % rel)
                 continue
             with open(p, encoding="utf-8", errors="surrogateescape") as f:
                 s = f.read()
             if fn == "updater-script":
                 if s.startswith("#!"):
-                    new, done = sanitize_shell(s)       # updater-script dummy / shell
+                    new, done = sanitize_shell(s)       # dummy / shell updater-script
                 else:
                     new, done = sanitize_edify(s)
                     left_items = remaining_edify(new)

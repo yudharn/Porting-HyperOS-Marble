@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-vintf_check.py - cek arah sebaliknya dari VINTF: apa yang DIMINTA vendor
-(device compatibility matrix di vendor/odm) harus disediakan framework
-(framework manifest di system/system_ext/product).
+vintf_check.py - check the reverse VINTF direction: what the vendor REQUIRES
+(device compatibility matrix in vendor/odm) must be provided by the framework
+(framework manifest in system/system_ext/product).
 
   vintf_check.py --device-matrix FILE [...] --framework DIR [...]
 
-Yang dicek: <vendor-ndk> versi, <system-sdk> versi, dan HAL framework wajib
-(optional != "true"). Output teks untuk log. Exit code selalu 0.
+Checked: <vendor-ndk> versions, <system-sdk> versions, and required framework HALs
+(optional != "true"). Text output for the log. Exit code is always 0.
 """
 import argparse
 import os
@@ -74,13 +74,13 @@ def main():
         for v in r.findall("system-sdk/version"):
             req_sdk.add((v.text or "").strip())
 
-    print("device matrix vendor/odm: %d file | framework manifest: %d file" % (ndm, nfw))
+    print("vendor/odm device matrix: %d files | framework manifest: %d files" % (ndm, nfw))
     problems = 0
     for v in sorted(req_ndk):
         if v in fw_ndk:
-            print("OK      vendor-ndk %s disediakan framework" % v)
+            print("OK      vendor-ndk %s provided by the framework" % v)
         else:
-            print("MISSING vendor-ndk %s (framework menyediakan: %s)" % (v, " ".join(sorted(fw_ndk)) or "-"))
+            print("MISSING vendor-ndk %s (framework provides: %s)" % (v, " ".join(sorted(fw_ndk)) or "-"))
             problems += 1
     miss_sdk = sorted(v for v in req_sdk if v not in fw_sdk)
     if req_sdk:
@@ -93,7 +93,7 @@ def main():
         if n in fw_hals:
             print("OK      HAL framework %s" % n)
         else:
-            print("MISSING HAL framework %s (diminta %s)" % (n, src))
+            print("MISSING framework HAL %s (required by %s)" % (n, src))
             problems += 1
     print("RESULT %d" % problems)
     return 0

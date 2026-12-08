@@ -82,7 +82,7 @@ If the build fails, open the **Port ROM** step in the log. Every stage has a hea
 
 ### When the super partition is full
 
-If stage 6/7 stops with *partisi melebihi kapasitas super*, the log says how many MB are missing. In stage 6 the `SISA` line also shows how much room is left on a successful build. To make it fit:
+If stage 6/7 stops with *partitions exceed super capacity*, the log says how many MB are missing. In stage 6 the `LEFT` line also shows how much room is left on a successful build. To make it fit:
 
 1. Debloat more. The log lists the 25 largest apps of the donor (stage 4), and you can add them to `debloat_packages.txt` or to the `debloat` input.
 2. Lower `EXT4_HEADROOM_MB` or `EXT4_MARGIN_PCT` (see below). Every EXT4 partition carries its own free space, so this adds up over seven partitions.

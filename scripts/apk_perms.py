@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """apk_perms.py <apk>
 
-Cetak nama permission yang diminta APK (elemen <uses-permission>, <uses-permission-sdk-23>,
-<uses-permission-sdk-m>) dari AndroidManifest.xml biner, satu per baris, tanpa duplikat.
+Print the permission names an APK requests (<uses-permission>, <uses-permission-sdk-23>,
+<uses-permission-sdk-m> elements) from the binary AndroidManifest.xml, one per line, without duplicates.
 
-Dipakai port_apps.sh untuk membuat allowlist privapp-permissions bagi app priv-app yang
-diganti dari URL (tanpa allowlist, izin privileged yang tidak tercatat bisa membuat
-system_server crash saat boot kalau ro.control_privapp_permissions=enforce).
+Used by port_apps.sh to build a privapp-permissions allowlist for priv-app apps
+replaced from a URL (without the allowlist, unrecorded privileged permissions can make
+system_server crash on boot when ro.control_privapp_permissions=enforce).
 """
 import struct
 import sys
