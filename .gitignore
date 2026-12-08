@@ -1,0 +1,9 @@
+# build output (port.sh: WORK/OUT defaults)
+/work/
+/out/
+*.zip
+*.zip.sha256
+
+# python
+__pycache__/
+*.pyc

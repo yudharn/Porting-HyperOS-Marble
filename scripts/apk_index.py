@@ -87,11 +87,14 @@ def main():
         parent = os.path.basename(os.path.dirname(dirpath))
         if parent not in ("app", "priv-app", "data-app"):
             continue
-        for f in files:
-            if f.endswith(".apk"):
-                pkg = apk_package(os.path.join(dirpath, f))
-                if pkg:
-                    print("%s\t%s" % (pkg, os.path.relpath(dirpath, root)))
+        # some folders hold several APKs or a first APK without a readable
+        # manifest (split/config stub): try the rest before giving up
+        for f in sorted(files):
+            if not f.endswith(".apk"):
+                continue
+            pkg = apk_package(os.path.join(dirpath, f))
+            if pkg:
+                print("%s\t%s" % (pkg, os.path.relpath(dirpath, root)))
                 break
 
 
