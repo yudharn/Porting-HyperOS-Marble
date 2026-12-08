@@ -1,30 +1,30 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  port_gms.sh - salin GMS / Play Store dari ROM base kalau donor tidak punya
-#  (di-source oleh port.sh; hanya berisi fungsi)
+#  port_gms.sh - copy GMS / Play Store from the base ROM when the donor has none
+#  (sourced by port.sh; functions only)
 #
-#  ROM donor China biasanya tanpa Google Play Services (com.google.android.gms),
-#  Google Services Framework (com.google.android.gsf) dan Play Store (com.android.vending).
+#  Chinese donor ROMs usually come without Google Play Services (com.google.android.gms),
+#  Google Services Framework (com.google.android.gsf) and Play Store (com.android.vending).
 #
-#  GMS_FROM_BASE : auto  = jalan hanya kalau salah satu dari gms/gsf/vending tidak ada di donor (default)
-#                  true  = selalu, isi paket Google yang belum ada di donor
-#                  false = mati
-#  GMS_SCOPE     : core  = gms + gsf + vending + pendukungnya (ext services, partner setup, sync adapter, ...) (default)
-#                  all   = semua com.google.android.* di base (kecuali WebView/Chrome/keyboard)
-#  GMS_EXCLUDE   : regex tambahan (nama package / path) yang tidak ikut disalin
-#  GMS_STUB_MAX_MB: ukuran (MB) di bawah ini = APK gms / Play Store donor dianggap STUB (default 10).
-#                  ROM China membawa stub kecil (mis. com.android.vending di GooglePlayServicesUpdater);
-#                  stub dibuang dan diganti yang asli dari base, kalau base punya.
+#  GMS_FROM_BASE : auto  = runs only if one of gms/gsf/vending is missing from the donor (default)
+#                  true  = always, fill in Google packages missing from the donor
+#                  false = off
+#  GMS_SCOPE     : core  = gms + gsf + vending + their support apps (ext services, partner setup, sync adapter, ...) (default)
+#                  all   = every com.google.android.* in the base (except WebView/Chrome/keyboards)
+#  GMS_EXCLUDE   : extra regex (package names / paths) that are not copied
+#  GMS_STUB_MAX_MB: size (MB) below this = donor gms / Play Store APK is treated as a STUB (default 10).
+#                  Chinese ROMs ship a small stub (e.g. com.android.vending in GooglePlayServicesUpdater);
+#                  the stub is dropped and replaced with the real one from the base, if the base has it.
 #
-#  Yang disalin dari partisi product base (system/system_ext base tidak diekstrak):
-#    - folder app Google (app/, priv-app/, data-app/), beserta allowlist privapp dari base
+#  What is copied from the base product partition (base system/system_ext are not extracted):
+#    - Google app folders (app/, priv-app/, data-app/), with the privapp allowlist from the base
 #    - etc/{permissions,default-permissions,sysconfig,preferred-apps}/*google|gms|gsf|vending|phonesky*
-#    - overlay *Gms*/*Google*  dan  framework/*google*.jar
-#  File donor tidak ditimpa. Pengecualian: stub gms/Play Store (lihat GMS_STUB_MAX_MB).
-#  Kalau nama folder sudah dipakai package lain di donor (mis. GmsCore milik ROM China),
-#  GMS dari base dipasang di folder bernama <folder>Google.
+#    - overlay *Gms*/*Google*  and  framework/*google*.jar
+#  Donor files are not overwritten. Exception: gms/Play Store stubs (see GMS_STUB_MAX_MB).
+#  If the folder name is already used by another package in the donor (e.g. Chinese ROM GmsCore),
+#  the GMS from the base is installed in a folder named <folder>Google.
 #
-#  Bagian bawah file: warn() yang cuma berisi informasi (sudah ditangani otomatis) dijadikan log biasa.
+#  Bottom of the file: informational warn() calls (already handled automatically) become plain log lines.
 # =============================================================================
 
 GMS_CORE_PKGS="com.google.android.gms com.google.android.gsf com.android.vending"
@@ -35,9 +35,9 @@ GMS_EXCLUDE_DEFAULT='webview|trichrome|chrome|inputmethod|keyboard'
 # pkg_in_index <pkg> <file tsv pkg\tdir>
 gms_pkg_in_index() { awk -F'\t' -v p="$1" '$1 == p {f = 1} END {exit !f}' "$2"; }
 
-# gms_verify: verifikasi NYATA hasil akhir di ROM port (bukan cuma daftar package):
-#   gms / gsf / Play Store ada, gms & Play Store bukan stub (ukuran), tiap package hanya di satu folder,
-#   allowlist privapp-permissions untuk gms & Play Store ada (tanpa itu: risiko bootloop).
+# gms_verify: REAL verification of the final ported ROM (not just a package listing):
+#   gms / gsf / Play Store present, gms & Play Store not stubs (size), each package in exactly one folder,
+#   privapp-permissions allowlist for gms & Play Store present (without it: bootloop risk).
 gms_verify() {
     local idx="$WORK/gms_verify.tsv" stub_max core d sz mx n bad="" good="" al
     local -a dl
@@ -46,27 +46,27 @@ gms_verify() {
     for core in $GMS_CORE_PKGS; do
         mapfile -t dl < <(awk -F'\t' -v p="$core" '$1 == p {print $2}' "$idx")
         n=${#dl[@]}
-        if (( n == 0 )); then bad+=" $core(tidak ada)"; continue; fi
+        if (( n == 0 )); then bad+=" $core(missing)"; continue; fi
         mx=0
         for d in "${dl[@]}"; do
             sz=$(du -sb "$P_FS/$d" | cut -f1)
             if (( sz > mx )); then mx=$sz; fi
         done
-        if (( n > 1 )); then bad+=" $core(ada di $n folder: ${dl[*]})"; continue; fi
+        if (( n > 1 )); then bad+=" $core(in $n folders: ${dl[*]})"; continue; fi
         if [[ $core != com.google.android.gsf ]] && (( mx < stub_max )); then
-            bad+=" $core(cuma stub, $(( mx / 1024 )) KB)"; continue
+            bad+=" $core(stub only, $(( mx / 1024 )) KB)"; continue
         fi
         al=0
         if grep -rqs --include='*.xml' "package=\"$core\"" \
                "$P_FS/product/etc/permissions" "$P_FS/system_ext/etc/permissions" "$P_FS/system/system/etc/permissions"; then al=1; fi
-        if [[ $al == 0 && $core != com.google.android.gsf ]]; then bad+=" $core(allowlist privapp tidak ada)"; continue; fi
+        if [[ $al == 0 && $core != com.google.android.gsf ]]; then bad+=" $core(privapp allowlist missing)"; continue; fi
         good+=" ${core##*.}=${dl[0]}($(( mx / 1048576 ))MB)"
     done
     if [[ -n $bad ]]; then
-        warn "GMS: verifikasi GAGAL:$bad -> login Google / Play Store tidak akan jalan, atau risiko bootloop"
+        warn "GMS: verification FAILED:$bad -> Google login / Play Store will not work, or a bootloop risk"
         return 1
     fi
-    ok "GMS: terverifikasi:$good"
+    ok "GMS: verified:$good"
     return 0
 }
 
@@ -78,17 +78,17 @@ gms_from_base() {
     local stub_max real newdir other files
     local -A seen=() seenpkg=()
 
-    if [[ $mode == false ]]; then log "GMS: dimatikan (GMS_FROM_BASE=false)"; return 0; fi
+    if [[ $mode == false ]]; then log "GMS: disabled (GMS_FROM_BASE=false)"; return 0; fi
     case $scope in
         core) re=$GMS_CORE_RE ;;
         all)  re=$GMS_ALL_RE ;;
-        *)    warn "GMS: GMS_SCOPE '$scope' tidak dikenal (core|all), pakai core"; re=$GMS_CORE_RE ;;
+        *)    warn "GMS: GMS_SCOPE '$scope' unknown (core|all), using core"; re=$GMS_CORE_RE ;;
     esac
 
     python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" > "$pidx"
     python3 "$SCRIPT_DIR/apk_index.py" "$B_FS" > "$bidx"
 
-    # ROM donor China: gms / Play Store cuma stub kecil -> dibuang, diganti yang asli dari base
+    # Chinese donor ROM: gms / Play Store are just small stubs -> dropped, replaced with the real ones from the base
     stub_max=$(( ${GMS_STUB_MAX_MB:-10} * 1048576 ))
     for core in com.google.android.gms com.android.vending; do
         gms_pkg_in_index "$core" "$pidx" || continue
@@ -97,15 +97,15 @@ gms_from_base() {
             sz=$(du -sb "$P_FS/$d" | cut -f1)
             if (( sz >= stub_max )); then real=1; fi
         done < <(awk -F'\t' -v p="$core" '$1 == p {print $2}' "$pidx")
-        [[ $real == 0 ]] || continue                      # donor punya yang asli
-        if ! gms_pkg_in_index "$core" "$bidx"; then       # stub, dan base tidak punya yang asli
-            log "GMS: $core di donor cuma stub dan ROM base tidak punya yang asli"
+        [[ $real == 0 ]] || continue                      # donor has the real one
+        if ! gms_pkg_in_index "$core" "$bidx"; then       # stub, and the base has no real one
+            log "GMS: $core in the donor is only a stub and the base ROM has no real one"
             continue
         fi
         if [[ $real == 0 ]]; then
             while IFS= read -r d; do
                 sz=$(du -sb "$P_FS/$d" | cut -f1)
-                log "GMS: $core di donor cuma stub ($d, $(( sz / 1024 )) KB) -> dibuang, diganti yang asli dari base"
+                log "GMS: $core in the donor is only a stub ($d, $(( sz / 1024 )) KB) -> dropped, replaced with the real one from the base"
                 rm -rf "${P_FS:?}/$d"
             done < <(awk -F'\t' -v p="$core" '$1 == p {print $2}' "$pidx")
             awk -F'\t' -v p="$core" '$1 != p' "$pidx" > "$pidx.new" && mv -f "$pidx.new" "$pidx"
@@ -117,24 +117,24 @@ gms_from_base() {
     done
 
     if [[ $mode == auto && -z $miss ]]; then
-        log "GMS: donor sudah punya gms, gsf, dan Play Store -> tidak perlu salin dari base"
+        log "GMS: donor already has gms, gsf, and Play Store -> no need to copy from the base"
         gms_verify || true
         return 0
     fi
     if [[ -n $miss ]]; then
-        log "GMS: donor tidak punya:$miss -> salin dari ROM base (scope: $scope)"
+        log "GMS: donor lacks:$miss -> copying from the base ROM (scope: $scope)"
     else
-        log "GMS: GMS_FROM_BASE=true, melengkapi paket Google yang belum ada di donor (scope: $scope)"
+        log "GMS: GMS_FROM_BASE=true, filling in Google packages missing from the donor (scope: $scope)"
     fi
 
     for core in $miss; do
         if ! gms_pkg_in_index "$core" "$bidx"; then base_miss+=" $core"; fi
     done
     if [[ -n $base_miss ]]; then
-        warn "GMS: ROM base juga tidak punya:$base_miss (hanya partisi product base yang dicek) -> tidak bisa disalin"
+        warn "GMS: the base ROM lacks:$base_miss too (only the base product partition is checked) -> cannot copy"
     fi
 
-    # ---- folder app
+    # ---- app folders
     dre='/(app|priv-app|data-app)/[^/]+$'
     while IFS=$'\t' read -r -u 3 pkg dir; do
         [[ -n $pkg && -n $dir ]] || continue
@@ -142,7 +142,7 @@ gms_from_base() {
         [[ $dir =~ $dre ]] || continue
         grep -qE "$re" <<< "$pkg" || continue
         if grep -qiE "$excl" <<< "$pkg $dir"; then continue; fi
-        if gms_pkg_in_index "$pkg" "$pidx"; then continue; fi          # donor sudah punya package ini
+        if gms_pkg_in_index "$pkg" "$pidx"; then continue; fi          # donor already has this package
         if [[ -n ${seen[$dir]:-} || -n ${seenpkg[$pkg]:-} ]]; then continue; fi
         seen[$dir]=1; seenpkg[$pkg]=1
         newdir=$dir
@@ -151,26 +151,26 @@ gms_from_base() {
             files=$(find "$P_FS/$dir" -maxdepth 2 -printf '%P:%s ' 2>/dev/null || true)
             sz=$(du -sb "$P_FS/$dir" | cut -f1)
             if [[ -z $other ]] && (( sz < stub_max )); then
-                # folder kosong / APK kecil yang tidak terbaca = sisa stub ROM China -> dibuang, GMS pakai nama aslinya
-                log "GMS: $dir di donor tidak berisi app terbaca ($(( sz / 1024 )) KB; isi: ${files:0:300}) -> dibuang, $pkg dipasang di nama itu"
+                # empty folder / unreadable small APK = leftover Chinese ROM stub -> dropped, GMS uses the original name
+                log "GMS: $dir in the donor holds no readable app ($(( sz / 1024 )) KB; content: ${files:0:300}) -> dropped, $pkg installed under that name"
                 rm -rf "${P_FS:?}/$dir"
             else
                 newdir="${dir}Google"
                 if [[ -e $P_FS/$newdir ]]; then
-                    warn "GMS: $dir dan $newdir sudah ada di donor, $pkg dilewati"; continue
+                    warn "GMS: both $dir and $newdir exist in the donor, $pkg skipped"; continue
                 fi
-                log "GMS: $dir dipakai di donor (package: ${other:-tidak terbaca}; $(( sz / 1024 )) KB; isi: ${files:0:300}) -> $pkg dipasang di $newdir"
+                log "GMS: $dir is used in the donor (package: ${other:-unreadable}; $(( sz / 1024 )) KB; content: ${files:0:300}) -> $pkg installed in $newdir"
             fi
         fi
         mkdir -p "$P_FS/$(dirname "$newdir")"
         cp -a "$B_FS/$dir" "$P_FS/$newdir"
-        rm -rf "${P_FS:?}/$newdir/oat"   # odex/vdex dari base tidak cocok dengan Android donor
+        rm -rf "${P_FS:?}/$newdir/oat"   # odex/vdex from the base do not match the donor Android
         sz=$(du -sb "$P_FS/$newdir" | cut -f1); bytes=$(( bytes + sz )); napp=$((napp + 1))
         ok "GMS: $pkg -> $newdir ($(( sz / 1048576 )) MB)"
         base_privapp_perms "$dir"
     done 3< "$bidx"
 
-    # ---- konfigurasi: permissions / default-permissions / sysconfig / preferred-apps
+    # ---- config: permissions / default-permissions / sysconfig / preferred-apps
     for sub in permissions default-permissions sysconfig preferred-apps; do
         d="$B_FS/product/etc/$sub"
         [[ -d $d ]] || continue
@@ -182,7 +182,7 @@ gms_from_base() {
         done < <(find "$d" -type f \( -iname '*google*' -o -iname '*gms*' -o -iname '*gsf*' -o -iname '*vending*' -o -iname '*phonesky*' \) -print0)
     done
 
-    # ---- overlay Gms/Google + framework jar Google
+    # ---- Gms/Google overlays + Google framework jars
     for sub in overlay framework; do
         d="$B_FS/product/$sub"
         [[ -d $d ]] || continue
@@ -199,28 +199,28 @@ gms_from_base() {
             fi)
     done
 
-    ok "GMS: $napp app ($(( bytes / 1048576 )) MB), $ncfg file konfigurasi, $nextra overlay/framework disalin dari base"
+    ok "GMS: $napp apps ($(( bytes / 1048576 )) MB), $ncfg config files, $nextra overlay/framework files copied from the base"
 
-    # ---- verifikasi akhir (nyata: ada, bukan stub, tidak dobel, allowlist ada)
+    # ---- final verification (real: present, not stub, not duplicated, allowlist present)
     python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" > "$pidx"
     miss=""
     for core in $GMS_CORE_PKGS; do
         if ! gms_pkg_in_index "$core" "$pidx"; then miss+=" $core"; fi
     done
     if [[ -n $miss ]]; then
-        warn "GMS: setelah disalin masih tidak ada:$miss -> login Google / Play Store tidak akan jalan"
+        warn "GMS: still missing after copying:$miss -> Google login / Play Store will not work"
     else
         gms_verify || true
     fi
 }
 
 # -----------------------------------------------------------------------------
-#  warn() yang cuma informasi -> log biasa (tidak jadi anotasi kuning di ringkasan build).
-#  WARN_INFO_RE = regex (bash ERE) pesan yang diturunkan. Kosongkan ("") untuk mematikan.
-#  Default: peringatan VINTF "level vendor lebih tua ... matrix sudah ditambal". Itu sudah ditangani
-#  (compatibility_matrix disalin dari base) dan kebutuhan device matrix dicek terpisah (RESULT 0).
+#  informational warn() -> plain log (no yellow annotation in the build summary).
+#  WARN_INFO_RE = regex (bash ERE) of messages to demote. Set to "" to disable.
+#  Default: the VINTF warning "vendor level older ... matrix already patched". That is already handled
+#  (compatibility_matrix copied from the base) and the device matrix requirement is checked separately (RESULT 0).
 # -----------------------------------------------------------------------------
-WARN_INFO_RE=${WARN_INFO_RE-'^VINTF: vendor level .* lebih tua dari yang didukung Android donor\. Matrix sudah ditambal'}
+WARN_INFO_RE=${WARN_INFO_RE-'^VINTF: vendor level .* older than what the donor Android supports\. Matrix already patched'}
 if declare -F warn >/dev/null && ! declare -F _warn_orig >/dev/null; then
     eval "_warn_orig() $(declare -f warn | tail -n +2)"
     warn() {

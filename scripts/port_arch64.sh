@@ -1,54 +1,54 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  port_arch64.sh - donor 64-bit-only (aarch64) di atas vendor marble 64-32 (di-source port.sh)
+#  port_arch64.sh - 64-bit-only (aarch64) donor on top of the 64-32 marble vendor (sourced by port.sh)
 #
-#  Mengikuti panduan "Port HyperOS aarch64 (64-bit) dengan vendor bawaan device (64-32)"
-#  (Reguit n fix by Project_MINT, original by @jopvan1). Dipakai kalau ROM donor tidak membawa
-#  lib 32-bit (K90/annibale, dll). Donor yang masih 64-32 TIDAK diubah sama sekali.
+#  Follows the guide "Port HyperOS aarch64 (64-bit) with the device stock vendor (64-32)"
+#  (Reguit n fix by Project_MINT, original by @jopvan1). Used when the donor ROM does not ship
+#  32-bit libs (K90/annibale, etc.). A donor that is still 64-32 is left completely untouched.
 #
-#  Memakai helper/variabel port.sh: log ok warn is_true get_prop set_prop extract_img
+#  Uses port.sh helpers/variables: log ok warn is_true get_prop set_prop extract_img
 #                                   P_FS B_FS B_IMG WORK
 #
-#  ARCH64_FIX=auto|true|false   auto = jalan hanya kalau donor terdeteksi 64-bit-only
-#  ARCH64_COPY_LIB=auto         auto  = ikut ARCH64_FIX: salin system/lib + system_ext/lib dari base, tapi
-#                                       hanya file yang BELUM ada di donor (tidak menimpa lib donor)
-#                               true  = salin semua dan timpa (persis panduan)
-#                               false = jangan salin (panduan: opsional, internal tetap aman tanpa ini)
+#  ARCH64_FIX=auto|true|false   auto = runs only when the donor is detected as 64-bit-only
+#  ARCH64_COPY_LIB=auto         auto  = follows ARCH64_FIX: copy system/lib + system_ext/lib from the base, but
+#                                       only files NOT yet in the donor (does not overwrite donor libs)
+#                               true  = copy everything and overwrite (exactly as the guide)
+#                               false = do not copy (the guide: optional, internals stay safe without it)
 #
-#  Langkah (nomor = nomor di panduan):
-#    1+2  /system/bin/{linker,linker_asan} dan /system/bin/bootstrap/{linker,linker_asan}
-#         diganti symlink dari base (linker_asan64 & linker_hwasan64 tetap milik donor)
-#    2    /system/bin/vold dan vold_prepare_subdirs dari base
-#    3    (opsional) system/lib dan system_ext/lib dari base
+#  Steps (numbers = numbers in the guide):
+#    1+2  /system/bin/{linker,linker_asan} and /system/bin/bootstrap/{linker,linker_asan}
+#         replaced with symlinks from the base (linker_asan64 & linker_hwasan64 stay the donor's)
+#    2    /system/bin/vold and vold_prepare_subdirs from the base
+#    3    (optional) system/lib and system_ext/lib from the base
 #    4    odm build.prop   : abilist=arm64-v8a, abilist32=, abilist64=arm64-v8a, ro.zygote=zygote64, dex2oat64
-#    5    vendor build.prop: sama seperti odm
-#    6    vendor/etc/init  : file rc media omx dihapus
-#    7    vendor/etc/vintf : HAL android.hardware.media.omx dihapus dari manifest
+#    5    vendor build.prop: same as odm
+#    6    vendor/etc/init  : media omx rc files removed
+#    7    vendor/etc/vintf : android.hardware.media.omx HAL removed from the manifest
 #    BONUS system/etc/init/mediaserver_dynamic_QCOM.rc: import mediaserver.64bit_true.rc
 #
-#  Tambahan di luar panduan:
-#    - baris fs_config + file_contexts (label SELinux) tiap file yang diambil dari base disalin dari config
-#      base. Tanpa ini toolkit menebak label dari kemiripan nama folder, jadi linker/vold bisa salah label.
-#    - cek linker diulang setelah patch (kalau LINKER_CHECK=true) supaya kelihatan 32-bit sudah terpenuhi
+#  Extras beyond the guide:
+#    - fs_config + file_contexts lines (SELinux label) for every file taken from the base are copied from the
+#      base config. Without this the toolkit guesses labels from folder-name similarity, so linker/vold may be mislabeled.
+#    - linker check repeated after the patch (if LINKER_CHECK=true) so it is visible that 32-bit is satisfied
 # =============================================================================
 
 ARCH64_FIX=${ARCH64_FIX:-auto}
 ARCH64_COPY_LIB=${ARCH64_COPY_LIB:-auto}
 
-# donor tidak punya lib 32-bit? (dua sinyal: folder system/lib kosong/tidak ada, abilist tanpa armeabi-v7a)
+# donor has no 32-bit libs? (two signals: system/lib folder empty/missing, abilist without armeabi-v7a)
 a64_donor_is_64only() {
     local sys="$P_FS/system/system" list no_lib=0 no_abi=0
     list=$(get_prop "$sys/build.prop" ro.system.product.cpu.abilist)
     if [[ -z $(find "$sys/lib" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null || true) ]]; then no_lib=1; fi
     if [[ -n $list && $list != *armeabi-v7a* ]]; then no_abi=1; fi
-    log "arch64: donor abilist='${list:-?}' | system/lib $([[ $no_lib == 1 ]] && echo kosong/tidak ada || echo ada)"
+    log "arch64: donor abilist='${list:-?}' | system/lib $([[ $no_lib == 1 ]] && echo empty/missing || echo present)"
     [[ $no_lib == 1 || $no_abi == 1 ]]
 }
 
-# a64_take <rel di system/system>: ganti milik donor dengan milik base (symlink ikut disalin apa adanya)
+# a64_take <rel in system/system>: replace the donor copy with the base one (symlinks copied as-is)
 a64_take() {
     local rel=$1 s="$A64_BASE_SYS/$1" d="$P_FS/system/system/$1"
-    if [[ ! -e $s && ! -L $s ]]; then warn "arch64: $rel tidak ada di base, dilewati"; return 1; fi
+    if [[ ! -e $s && ! -L $s ]]; then warn "arch64: $rel not in the base, skipped"; return 1; fi
     rm -rf "$d"
     mkdir -p "$(dirname "$d")"
     cp -a "$s" "$d"
@@ -57,10 +57,10 @@ a64_take() {
     else ok "arch64: system/$rel <- base"; fi
 }
 
-# a64_prop <file> k=v ...  : isi file utama; file *build.prop lain di folder yang sama hanya diubah kalau sudah mendefinisikan key-nya
+# a64_prop <file> k=v ...  : fill the main file; other *build.prop files in the same folder are changed only if they already define the key
 a64_prop() {
     local f=$1 kv k v g; shift
-    [[ -f $f ]] || { warn "arch64: ${f#"$B_FS"/} tidak ada, props dilewati"; return 0; }
+    [[ -f $f ]] || { warn "arch64: ${f#"$B_FS"/} not found, props skipped"; return 0; }
     for kv in "$@"; do
         k=${kv%%=*}; v=${kv#*=}
         set_prop "$f" "$k" "$v"
@@ -72,8 +72,8 @@ a64_prop() {
     ok "arch64: props ${f#"$B_FS"/} -> $*"
 }
 
-# a64_record_new <dir src base> <dir dst port> <prefix key config> <file daftar> <mode>
-# catat path yang akan ditambahkan/ditimpa oleh cp (mode auto: hanya yang belum ada di port)
+# a64_record_new <base src dir> <port dst dir> <config key prefix> <list file> <mode>
+# record paths that cp will add/overwrite (auto mode: only those not yet in the port)
 a64_record_new() {
     local src=$1 dst=$2 pre=$3 list=$4 m=$5 rel
     while IFS= read -r -d '' rel; do
@@ -81,8 +81,8 @@ a64_record_new() {
     done < <(find "$src" -mindepth 1 -printf '%P\0')
 }
 
-# a64_sync_cfg <partisi> <folder config base> <file daftar path>
-# salin baris fs_config + file_contexts dari config base ke config port (toolkit hanya menebak label file baru)
+# a64_sync_cfg <partition> <base config folder> <path list file>
+# copy fs_config + file_contexts lines from the base config into the port config (the toolkit only guesses labels for new files)
 a64_sync_cfg() {
     local part=$1 bcfg=$2 list=$3 out kind hit miss
     [[ -s $list ]] || return 0
@@ -119,19 +119,19 @@ for kind, prefix in (("fs_config", ""), ("file_contexts", "/")):
                 f.write("%s %s\n" % (esc(k) if kind == "file_contexts" else k, port[k]))
     print("%s %d %d" % (kind, hit, miss))
 PY
-) || { warn "arch64: sinkron config $part gagal"; return 0; }
+) || { warn "arch64: config sync for $part failed"; return 0; }
     while read -r kind hit miss; do
         if [[ ${miss:-0} -gt 0 ]]; then
-            warn "arch64: $part $kind: $miss path tidak ada di config base (label/izin ditebak toolkit), $hit disalin dari base"
+            warn "arch64: $part $kind: $miss paths not in the base config (labels/permissions guessed by the toolkit), $hit copied from the base"
         else
-            ok "arch64: $part $kind: $hit entri disalin dari config base"
+            ok "arch64: $part $kind: $hit entries copied from the base config"
         fi
     done <<< "$out"
 }
 
-# symlink /system/bin/linker (dari base) menunjuk ke /apex/com.android.runtime/bin/linker. APEX runtime donor 64-only
-# bisa saja tidak membawa linker 32-bit -> symlink menggantung. Hanya diperiksa + warning, tidak ada yang diubah
-# (catatan panduan: system/apex/runtime tetap milik donor kalau donor bisa boot).
+# the /system/bin/linker symlink (from the base) points to /apex/com.android.runtime/bin/linker. A 64-only donor runtime
+# APEX may not ship a 32-bit linker -> the symlink dangles. Only checked + warned, nothing is changed
+# (guide note: system/apex/runtime stays the donor's if the donor can boot).
 a64_check_runtime_linker() {
     local out kind f n=0
     out=$(python3 - "${EXTRACT_EROFS:-${BIN:-}/extract.erofs}" "$P_FS/system/system/apex" "$P_FS/system_ext/apex" <<'PYAPEX'
@@ -182,20 +182,20 @@ for d in sys.argv[2:]:
             names = None
         print("%s %s" % ("UNKNOWN" if names is None else ("OK" if "linker" in names else "NO"), fn))
 PYAPEX
-) || { warn "arch64: cek linker APEX runtime gagal dijalankan"; return 0; }
+) || { warn "arch64: runtime APEX linker check failed to run"; return 0; }
     while read -r kind f; do
         [[ -n ${kind:-} ]] || continue
         n=$((n + 1))
         case $kind in
-            OK) ok "arch64: $f membawa bin/linker (target symlink /system/bin/linker ada)" ;;
-            NO) warn "arch64: $f TIDAK punya bin/linker -> symlink /system/bin/linker (dari base) menggantung, binary 32-bit vendor gagal start. Pertimbangkan APEX com.android.runtime dari base" ;;
-            *)  log "arch64: $f tidak bisa diperiksa (format payload tidak dikenal), cek manual bin/linker" ;;
+            OK) ok "arch64: $f provides bin/linker (the /system/bin/linker symlink target exists)" ;;
+            NO) warn "arch64: $f has NO bin/linker -> the /system/bin/linker symlink (from the base) dangles, vendor 32-bit binaries fail to start. Consider the com.android.runtime APEX from the base" ;;
+            *)  log "arch64: $f cannot be checked (unknown payload format), check bin/linker manually" ;;
         esac
     done <<< "$out"
-    [[ $n -gt 0 ]] || log "arch64: APEX com.android.runtime donor tidak ditemukan, cek bin/linker dilewati"
+    [[ $n -gt 0 ]] || log "arch64: donor com.android.runtime APEX not found, bin/linker check skipped"
 }
 
-# hapus blok <hal>...</hal> android.hardware.media.omx dari file manifest VINTF
+# remove the <hal>...</hal> android.hardware.media.omx block from VINTF manifest files
 a64_strip_omx_hal() { # file...
     local f n
     for f in "$@"; do
@@ -217,32 +217,32 @@ if removed:
 print(removed)
 PY
 )
-        if [[ ${n:-0} -gt 0 ]]; then ok "arch64: HAL media.omx dihapus dari ${f#"$B_FS"/} ($n blok)"; fi
+        if [[ ${n:-0} -gt 0 ]]; then ok "arch64: media.omx HAL removed from ${f#"$B_FS"/} ($n blocks)"; fi
     done
 }
 
 arch64_fix() {
     local mode=${ARCH64_FIX,,} root sysdir f n rc
     case $mode in
-        false|off|no|0) log "arch64: dimatikan (ARCH64_FIX=$ARCH64_FIX)"; return 0 ;;
+        false|off|no|0) log "arch64: disabled (ARCH64_FIX=$ARCH64_FIX)"; return 0 ;;
         auto)
             if ! a64_donor_is_64only; then
-                log "arch64: donor masih membawa lib 32-bit (64-32), langkah panduan 64-bit dilewati"; return 0
+                log "arch64: donor still ships 32-bit libs (64-32), 64-bit guide steps skipped"; return 0
             fi ;;
         true|on|yes|1) ;;
-        *) warn "arch64: ARCH64_FIX='$ARCH64_FIX' tidak dikenal (auto|true|false), dilewati"; return 0 ;;
+        *) warn "arch64: ARCH64_FIX='$ARCH64_FIX' unknown (auto|true|false), skipped"; return 0 ;;
     esac
-    log "arch64: donor 64-bit-only -> terapkan panduan 64-bit di atas vendor 64-32"
+    log "arch64: 64-bit-only donor -> applying the 64-bit guide on top of the 64-32 vendor"
 
-    # --- ambil system base (ROM 64-32)
+    # --- take the base system (64-32 ROM)
     root="$WORK/base_arch"; rm -rf "$root"; mkdir -p "$root"
     A64_LIST_SYS="$WORK/arch64_paths_system.txt"; A64_LIST_EXT="$WORK/arch64_paths_system_ext.txt"
     : > "$A64_LIST_SYS"; : > "$A64_LIST_EXT"
-    if [[ -n ${A64_BASE_SYS_OVERRIDE:-} ]]; then   # untuk uji: folder system base yang sudah ada
+    if [[ -n ${A64_BASE_SYS_OVERRIDE:-} ]]; then   # for testing: an existing base system folder
         A64_BASE_SYS=$A64_BASE_SYS_OVERRIDE
         A64_BASE_CFG=${A64_BASE_CFG_OVERRIDE:-$root/config}
     else
-        [[ -f $B_IMG/system.img ]] || { warn "arch64: $B_IMG/system.img tidak ada, tidak bisa mengambil file 64-32 dari base"; return 0; }
+        [[ -f $B_IMG/system.img ]] || { warn "arch64: $B_IMG/system.img not found, cannot take the 64-32 files from the base"; return 0; }
         extract_img "$B_IMG/system.img" "$root"
         A64_BASE_SYS="$root/system/system"
         [[ -d $A64_BASE_SYS/bin ]] || A64_BASE_SYS="$root/system"
@@ -250,32 +250,32 @@ arch64_fix() {
     fi
     sysdir="$P_FS/system/system"
 
-    # --- 1+2: linker & vold dari base
+    # --- 1+2: linker & vold from the base
     for f in bin/linker bin/linker_asan bin/bootstrap/linker bin/bootstrap/linker_asan; do a64_take "$f" || true; done
-    log "arch64: linker_asan64 & linker_hwasan64 tetap milik donor (sesuai panduan)"
+    log "arch64: linker_asan64 & linker_hwasan64 stay the donor's (per the guide)"
     for f in bin/vold bin/vold_prepare_subdirs; do
         if a64_take "$f"; then chmod 0755 "$sysdir/$f" 2>/dev/null || true; fi
     done
 
-    # --- 3: lib 32-bit dari base. auto = hanya yang belum ada (tanpa menimpa), true = timpa semua
+    # --- 3: 32-bit libs from the base. auto = only missing ones (no overwrite), true = overwrite all
     local cp_mode=${ARCH64_COPY_LIB,,} cpo=(-a)
     case $cp_mode in
         auto) cpo=(-a --update=none) ;;
         true|on|yes|1) cpo=(-a) ;;
         false|off|no|0) cp_mode=false ;;
-        *) warn "arch64: ARCH64_COPY_LIB='$ARCH64_COPY_LIB' tidak dikenal (auto|true|false), dianggap auto"; cp_mode=auto; cpo=(-a --update=none) ;;
+        *) warn "arch64: ARCH64_COPY_LIB='$ARCH64_COPY_LIB' unknown (auto|true|false), treating as auto"; cp_mode=auto; cpo=(-a --update=none) ;;
     esac
     if [[ $cp_mode == false ]]; then
-        log "arch64: system/lib & system_ext/lib tidak disalin (ARCH64_COPY_LIB=false)"
+        log "arch64: system/lib & system_ext/lib not copied (ARCH64_COPY_LIB=false)"
     else
         if [[ -d $A64_BASE_SYS/lib ]]; then
             a64_record_new "$A64_BASE_SYS/lib" "$sysdir/lib" system/system/lib "$A64_LIST_SYS" "$cp_mode"
             mkdir -p "$sysdir/lib"; cp "${cpo[@]}" "$A64_BASE_SYS/lib/." "$sysdir/lib/"
-            ok "arch64: system/lib <- base (mode $cp_mode, sekarang $(find "$sysdir/lib" -type f | wc -l) file; libc/libm/libdl/libdl-android = symlink ikut disalin)"
-        else warn "arch64: system/lib tidak ada di base"; fi
+            ok "arch64: system/lib <- base (mode $cp_mode, now $(find "$sysdir/lib" -type f | wc -l) files; libc/libm/libdl/libdl-android = symlinks copied too)"
+        else warn "arch64: system/lib not in the base"; fi
         if [[ -z ${A64_BASE_SYS_OVERRIDE:-} && -f $B_IMG/system_ext.img ]]; then
             if ! ( extract_img "$B_IMG/system_ext.img" "$root" ); then
-                warn "arch64: ekstrak system_ext.img base gagal, system_ext/lib tidak disalin (opsional)"
+                warn "arch64: base system_ext.img extraction failed, system_ext/lib not copied (optional)"
             fi
             if [[ -d $root/system_ext/lib ]]; then
                 a64_record_new "$root/system_ext/lib" "$P_FS/system_ext/lib" system_ext/lib "$A64_LIST_EXT" "$cp_mode"
@@ -285,13 +285,13 @@ arch64_fix() {
         fi
     fi
 
-    # --- label SELinux + izin file yang diambil dari base
+    # --- SELinux labels + permissions for the files taken from the base
     a64_sync_cfg system "$A64_BASE_CFG" "$A64_LIST_SYS"
     a64_sync_cfg system_ext "$A64_BASE_CFG" "$A64_LIST_EXT"
 
     a64_check_runtime_linker
 
-    # --- 4+5: props odm & vendor
+    # --- 4+5: odm & vendor props
     a64_prop "$B_FS/odm/etc/build.prop" \
         ro.odm.product.cpu.abilist=arm64-v8a ro.odm.product.cpu.abilist32= ro.odm.product.cpu.abilist64=arm64-v8a \
         ro.zygote=zygote64 dalvik.vm.dex2oat64.enabled=true
@@ -299,18 +299,18 @@ arch64_fix() {
         ro.vendor.product.cpu.abilist=arm64-v8a ro.vendor.product.cpu.abilist32= ro.vendor.product.cpu.abilist64=arm64-v8a \
         ro.zygote=zygote64 dalvik.vm.dex2oat64.enabled=true
     if [[ ! -f $sysdir/etc/init/hw/init.zygote64.rc ]]; then
-        warn "arch64: system donor tidak punya etc/init/hw/init.zygote64.rc -> ro.zygote=zygote64 tidak akan jalan"
+        warn "arch64: donor system has no etc/init/hw/init.zygote64.rc -> ro.zygote=zygote64 will not work"
     fi
 
     # --- 6: rc media omx
     n=0
     while IFS= read -r -d '' rc; do
-        rm -f "$rc"; n=$((n + 1)); ok "arch64: vendor/etc/init/$(basename "$rc") dihapus"
+        rm -f "$rc"; n=$((n + 1)); ok "arch64: vendor/etc/init/$(basename "$rc") removed"
     done < <(find "$B_FS/vendor/etc/init" -maxdepth 1 -type f -iname '*omx*' -print0 2>/dev/null || true)
-    [[ $n -gt 0 ]] || log "arch64: vendor/etc/init tidak punya file rc omx"
-    log "arch64: sisa rc media di vendor/etc/init: $(find "$B_FS/vendor/etc/init" -maxdepth 1 -type f -iname '*media*' -printf '%f ' 2>/dev/null || true)"
+    [[ $n -gt 0 ]] || log "arch64: vendor/etc/init has no omx rc files"
+    log "arch64: remaining media rc files in vendor/etc/init: $(find "$B_FS/vendor/etc/init" -maxdepth 1 -type f -iname '*media*' -printf '%f ' 2>/dev/null || true)"
 
-    # --- 7: HAL omx di manifest vendor (dan fragmennya)
+    # --- 7: omx HAL in the vendor manifest (and its fragments)
     a64_strip_omx_hal "$B_FS"/vendor/etc/vintf/manifest*.xml "$B_FS"/vendor/etc/vintf/manifest/*.xml \
                       "$B_FS"/odm/etc/vintf/manifest*.xml "$B_FS"/odm/etc/vintf/manifest/*.xml
 
@@ -320,20 +320,20 @@ arch64_fix() {
         [[ -f $rc ]] || continue
         if grep -q 'mediaserver\.64bit_\${ro\.mediaserver\.64b\.enable:-false}\.rc' "$rc"; then
             sed -i 's|^\(import /system/etc/init/hw/mediaserver\.64bit_\)\${ro\.mediaserver\.64b\.enable:-false}\(\.rc\)|\1true\2|' "$rc"
-            ok "arch64: ${rc#"$P_FS"/} import -> mediaserver.64bit_true.rc (on property:* tidak disentuh)"
+            ok "arch64: ${rc#"$P_FS"/} import -> mediaserver.64bit_true.rc (on property:* untouched)"
             [[ -f $sysdir/etc/init/hw/mediaserver.64bit_true.rc ]] \
-                || warn "arch64: system/etc/init/hw/mediaserver.64bit_true.rc tidak ada di donor -> import /system/etc/init/hw/mediaserver.64bit_true.rc akan gagal"
+                || warn "arch64: system/etc/init/hw/mediaserver.64bit_true.rc not in the donor -> the import of /system/etc/init/hw/mediaserver.64bit_true.rc will fail"
         else
-            log "arch64: ${rc#"$P_FS"/} tidak memakai pola import 64bit_\${...}, dilewati"
+            log "arch64: ${rc#"$P_FS"/} does not use the 64bit_\${...} import pattern, skipped"
         fi
         n=$((n + 1))
     done
-    [[ $n -gt 0 ]] || log "arch64: mediaserver_dynamic_QCOM.rc tidak ada di donor, bonus mediaserver dilewati"
+    [[ $n -gt 0 ]] || log "arch64: mediaserver_dynamic_QCOM.rc not in the donor, mediaserver bonus skipped"
 
     if is_true "${LINKER_CHECK:-false}" && declare -F linker_check >/dev/null; then
-        log "arch64: cek ulang linker setelah patch"
+        log "arch64: re-checking linker after the patch"
         linker_check
     fi
     rm -rf "$root"
-    warn "arch64: panduan ini diuji orang lain di device lain (T2PAS) -> kalau bootloop, coba ARCH64_COPY_LIB=true / false dan cek logcat 'linker'/'vold'/'omx'"
+    warn "arch64: this guide was tested by others on other devices (T2PAS) -> if it bootloops, try ARCH64_COPY_LIB=true / false and check logcat for 'linker'/'vold'/'omx'"
 }

@@ -1,10 +1,10 @@
-# debloat_packages.txt - aplikasi yang dihapus dari ROM port.
-# Boleh nama package (com.miui.notes) atau nama folder APK (MiuiCompass).
-# Format bebas: satu per baris / dipisah koma. Teks setelah '|' atau '#' diabaikan.
-# Package yang tidak ada di ROM dilewati, build TIDAK dibatalkan.
-# Aplikasi penting (SystemUI, Settings, home, SecurityCenter, GMS, WebView, ...) dilindungi.
-# Hapus/beri '#' di depan baris untuk membatalkan debloat package itu.
-# Awali dengan '!' untuk MEMPERTAHANKAN (tidak pernah dihapus, mengalahkan daftar di atas).
+# debloat_packages.txt - apps removed from the ported ROM.
+# Accepts a package name (com.miui.notes) or an APK folder name (MiuiCompass).
+# Free format: one per line / comma separated. Text after '|' or '#' is ignored.
+# Packages that are not in the ROM are skipped, the build is NOT aborted.
+# Important apps (SystemUI, Settings, home, SecurityCenter, GMS, WebView, ...) are protected.
+# Delete the line / put '#' in front of it to cancel debloating that package.
+# Prefix with '!' to KEEP it (never removed, overrides the lists above).
 
 # ---- Android / AOSP
 com.android.bips                              | Default Printing Service
@@ -29,12 +29,12 @@ com.google.android.marvin.talkback            | TalkBack
 com.google.android.printservice.recommendation | Mobile Printing
 com.google.ar.lens                            | AR Lens
 com.google.android.gms.supervision            | Family Link / parental controls
-com.google.android.safetycore                 | SafetyCore (pemindai gambar sensitif)
+com.google.android.safetycore                 | SafetyCore (sensitive image scanner)
 com.google.android.contactkeys               | Key Verifier
 
-# Opsional Google - ada fitur yang hilang, hapus tanda '#' kalau mau:
-# com.google.android.googlequicksearchbox     | Google app (300 MB): Assistant, voice typing Gboard, Circle to Search, widget search ikut hilang
-com.google.android.apps.turbo               | Device Health Services (Adaptive Battery ikut hilang)
+# Optional Google apps - some features are lost, remove the '#' if you want them:
+# com.google.android.googlequicksearchbox     | Google app (300 MB): Assistant, Gboard voice typing, Circle to Search, search widget go away too
+com.google.android.apps.turbo               | Device Health Services (Adaptive Battery goes with it)
 
 # ---- Xiaomi apps
 com.miui.player                               | Mi Music
@@ -52,18 +52,18 @@ com.miui.android.fashiongallery               | Wallpaper Carousel
 com.miui.bugreport                            | Bug report
 com.miui.compass                              | Compass
 com.miui.mishare.connectivity                 | Mi Share
-com.miui.msa.global                           | MSA (iklan)
+com.miui.msa.global                           | MSA (ads)
 com.miui.notes                                | Notes
-com.xiaomi.joyose                             | Joyose (profil performa/thermal game)
+com.xiaomi.joyose                             | Joyose (game performance/thermal profiles)
 com.xiaomi.midrop                             | Mi Drop / ShareMe
 com.xiaomi.scanner                            | Scanner
-com.iflytek.inputmethod.miui                  | keyboard iFlytek (Gboard jadi default)
+com.iflytek.inputmethod.miui                  | iFlytek keyboard (Gboard becomes default)
 com.miui.audiomonitor
 com.miui.hybrid                               | Quick Apps
 com.miui.hybrid.accessory                     | Quick Apps service
 com.mi.global.bbs                             | Mi Community
-com.xiaomi.mipicks                            | GetApps (app store Xiaomi)
-com.miui.newhome                              | Mi Feed / konten rekomendasi
+com.xiaomi.mipicks                            | GetApps (Xiaomi app store)
+com.miui.newhome                              | Mi Feed / recommendation content
 com.miui.virtualsim                           | Virtual SIM
 com.miui.systemAdSolution                     | System Ads
 com.mipay.wallet                              | Mi Wallet (global)
@@ -71,13 +71,13 @@ com.xiaomi.payment                            | Mi Payment SDK
 com.miui.greenguard                           | Family Guard / Kids
 com.miui.carlink                              | Car with Mi
 
-# Opsional Xiaomi - ada fitur yang hilang, hapus tanda '#' kalau mau:
-# com.duokan.phone.remotecontroller           | Mi Remote (IR blaster) - JANGAN dihapus kalau pakai remote IR
+# Optional Xiaomi apps - some features are lost, remove the '#' if you want them:
+# com.duokan.phone.remotecontroller           | Mi Remote (IR blaster) - do NOT remove if you use the IR remote
 # com.miui.contentcatcher                     | Content Catcher (saran konten; App Vault/rekomendasi)
-# com.miui.catcherpatch                       | pasangan Content Catcher
-com.xiaomi.aiasst.service                    | AI Translation / caption panggilan
-# com.miui.cit                                | hardware test (CIT), hanya kode dial servis
-# com.miui.tsmclient                          | Mi Pay NFC - JANGAN dihapus kalau pakai pembayaran NFC Xiaomi
+# com.miui.catcherpatch                       | Content Catcher companion
+com.xiaomi.aiasst.service                    | AI Translation / call captions
+# com.miui.cit                                | hardware test (CIT), service dial code only
+# com.miui.tsmclient                          | Mi Pay NFC - do NOT remove if you use Xiaomi NFC payments
 
 # ---- Facebook
 com.facebook.appmanager                       | Facebook App Manager
@@ -85,8 +85,8 @@ com.facebook.services                         | Facebook Services
 com.facebook.system                           | Facebook App Installer
 
 # ============================================================================
-# Nama folder APK (tanpa titik) - dicari di app/, priv-app/, data-app/
-# semua partisi port (system, system_ext, product, mi_ext).
+# APK folder names (no dots) - looked up in app/, priv-app/, data-app/
+# on every ported partition (system, system_ext, product, mi_ext).
 # ============================================================================
 
 # ---- Android / Google
@@ -98,11 +98,11 @@ PrintSpooler
 GooglePrintRecommendationService
 HotwordEnrollmentYGoogleHEXAGON_WIDEBAND   | "Hey Google" hotword
 HotwordEnrollmentXGoogleHEXAGON_WIDEBAND   | "Hey Google" hotword
-MusicFX                                    | panel efek audio
-DownloadProviderUi                         | aplikasi Downloads (provider tetap ada)
+MusicFX                                    | audio effects panel
+DownloadProviderUi                         | Downloads app (the provider stays)
 
 # ---- Xiaomi
-PersonalAssistant                          | App Vault / widget kiri home
+PersonalAssistant                          | App Vault / home screen left widget
 TouchAssistant                             | Quick Ball
 FindDevice                                 | Find Device
 Mirror                                     | Xiaomi screen mirroring
@@ -120,21 +120,21 @@ SoundRecorder
 AiAsstVision
 
 # ============================================================================
-# Path (ada '/') - relatif ke root partisi port, dihapus persis.
+# Path (contains '/') - relative to the ported partition root, removed exactly.
 # ============================================================================
 product/data-app/MiuiScanner                 | Scanner
-product/app/SogouIME                         | keyboard Sogou
-product/data-app/BaiduIME                    | keyboard Baidu
+product/app/SogouIME                         | Sogou keyboard
+product/data-app/BaiduIME                    | Baidu keyboard
 product/priv-app/MIUIFindDeviceCN            | Find Device CN
 product/data-app/MIUIYoupin                  | Youpin
 product/app/MiLinkOS4Cn                      | HyperConnect / cast CN
 product/data-app/MIpay                       | Mi Pay
 product/data-app/MIUIMusicT                  | Music
-product/priv-app/NewCall                     | fitur panggilan video operator CN
+product/priv-app/NewCall                     | Chinese carrier video call feature
 product/data-app/MiShop                      | Mi Shop
-product/priv-app/MIUIBrowser                 | browser bawaan
-product/priv-app/VoiceAssistAndroidT         | XiaoAi / asisten suara
-product/app/WinPlay                          | interkoneksi PC
+product/priv-app/MIUIBrowser                 | built-in browser
+product/priv-app/VoiceAssistAndroidT         | XiaoAi / voice assistant
+product/app/WinPlay                          | PC interconnect
 product/data-app/Music
 product/data-app/SuperWallpaperSnowmountain
 product/data-app/SuperWallpaperMoon
@@ -153,18 +153,18 @@ product/data-app/MIUIVideo
 product/data-app/MIUINotes
 product/data-app/MiMediaEditor
 
-# Opsional - kalau Settings/status bar terasa aneh karena overlay milik donor (marble stock tidak punya overlay ini):
-# product/overlay/SettingsRroDeviceSystemUiOverlay.apk | overlay Settings/SystemUI khas donor
+# Optional - if Settings/status bar feels odd because of a donor overlay (marble stock has no such overlay):
+# product/overlay/SettingsRroDeviceSystemUiOverlay.apk | donor-specific Settings/SystemUI overlay
 # ============================================================================
-# KEEP - tidak pernah dihapus (awalan '!'). Mengalahkan semua daftar di atas.
-# Selain ini, script juga punya proteksi bawaan: SystemUI, Settings, MiuiHome,
-# SecurityCenter, GMS, Play Store, WebView, PermissionController, telephony, dll.
+# KEEP - never removed ('!' prefix). Overrides all the lists above.
+# Besides these, the script also has built-in protection: SystemUI, Settings, MiuiHome,
+# SecurityCenter, GMS, Play Store, WebView, PermissionController, telephony, etc.
 # ============================================================================
 !product/app/WebViewGoogle64                 | WebView
-!product/priv-app/MiuiCamera                 | kamera
+!product/priv-app/MiuiCamera                 | camera
 !system_ext/priv-app/Settings                | Settings
-!product/data-app/MIUIGallery                | Galeri
+!product/data-app/MIUIGallery                | Gallery
 !product/priv-app/MIUISecurityCenter         | Security
-!product/priv-app/MIUIAICR                   | AI (pengenalan teks/gambar)
-!product/priv-app/MIUIAccessibility          | aksesibilitas
-!com.miui.accessibility                      | aksesibilitas
+!product/priv-app/MIUIAICR                   | AI (text/image recognition)
+!product/priv-app/MIUIAccessibility          | accessibility
+!com.miui.accessibility                      | accessibility

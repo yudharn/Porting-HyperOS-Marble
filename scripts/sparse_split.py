@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-sparse_split.py - pecah Android sparse image menjadi N potongan sparse yang
-masing-masing valid (gaya "sparsechunk" fastboot / super.img.0..N xiaomi.eu).
-Setiap potongan menutupi seluruh ukuran image: blok di luar bagiannya diisi
-chunk DONT_CARE, jadi potongan bisa di-flash berurutan ke partisi yang sama,
-dan `simg2img part.0 part.1 ... out.img` menghasilkan image utuh.
+sparse_split.py - split an Android sparse image into N sparse pieces that are
+each valid (the fastboot "sparsechunk" style / super.img.0..N xiaomi.eu).
+Each piece covers the whole image size: blocks outside its part are filled
+with DONT_CARE chunks, so the pieces can be flashed in order to the same
+partition, and `simg2img part.0 part.1 ... out.img` yields the whole image.
 
-  sparse_split.py <sparse.img> <prefix_output> <jumlah_potongan>
+  sparse_split.py <sparse.img> <output_prefix> <piece_count>
   -> <prefix>.0 <prefix>.1 ... <prefix>.(N-1)
 """
 import struct
@@ -22,7 +22,7 @@ def read_chunks(f):
     h = HDR.unpack(f.read(HDR.size))
     magic, major, minor, fhs, chs, blk_sz, total_blks, total_chunks, _crc = h
     if magic != MAGIC:
-        raise SystemExit("bukan sparse image")
+        raise SystemExit("not a sparse image")
     f.seek(fhs)
     chunks = []  # (type, blocks, data_offset, data_len)
     for _ in range(total_chunks):
@@ -76,7 +76,7 @@ def main():
             cur.append(c)
             cur_bytes += c[3]
         parts.append(cur)
-        while len(parts) < n:          # image kecil: potongan kosong (DONT_CARE semua)
+        while len(parts) < n:          # small image: empty pieces (all DONT_CARE)
             parts.append([])
         start = 0
         for i, part in enumerate(parts):

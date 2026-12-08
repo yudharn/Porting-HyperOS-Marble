@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """apk_bundle.py <src> <outdir> <name>
 
-APK biasa          -> <outdir>/<name>.apk
-bundle (.apkm/.apks/.xapk) -> base jadi <outdir>/<name>.apk, split (split_*.apk / config.*.apk) ikut
-disalin apa adanya. Split wajib dipasang bersama base: mis. Chrome punya requiredSplitTypes
-(split_chrome + split_on_demand), tanpa itu PackageManager menolak paketnya.
-Cetak: "apk" | "bundle <jumlah split>" | "invalid"
+plain APK          -> <outdir>/<name>.apk
+bundle (.apkm/.apks/.xapk) -> the base becomes <outdir>/<name>.apk, splits (split_*.apk / config.*.apk) are
+copied as-is. Splits must be installed together with the base: e.g. Chrome has requiredSplitTypes
+(split_chrome + split_on_demand), without them PackageManager rejects the package.
+Prints: "apk" | "bundle <split count>" | "invalid"
 """
 import os
 import shutil

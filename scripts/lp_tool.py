@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-lp_tool.py - baca metadata super.img (liblp) dan payload.bin (update_engine)
-tanpa dependensi eksternal. Output berupa key=value yang bisa di-source shell.
+lp_tool.py - read super.img metadata (liblp) and payload.bin (update_engine)
+without external dependencies. Output is key=value that a shell can source.
 
   lp_tool.py super   <super_raw.img>
   lp_tool.py payload <payload.bin>
-  lp_tool.py sparse  <file>          -> exit 0 kalau Android sparse image
+  lp_tool.py sparse  <file>          -> exit 0 if it is an Android sparse image
 """
 import struct
 import sys
@@ -35,7 +35,7 @@ def super_info(path):
         geo = f.read(52)
         magic, _size = struct.unpack_from("<II", geo, 0)
         if magic != LP_GEOMETRY_MAGIC:
-            raise SystemExit("bukan super image (geometry magic salah) - sudah simg2img?")
+            raise SystemExit("not a super image (wrong geometry magic) - already run simg2img?")
         meta_max, slots, block_size = struct.unpack_from("<III", geo, 40)
 
         meta_off = LP_PARTITION_RESERVED_BYTES + LP_METADATA_GEOMETRY_SIZE * 2
@@ -43,7 +43,7 @@ def super_info(path):
         hdr = f.read(256)
         (hmagic, major, minor, header_size) = struct.unpack_from("<IHHI", hdr, 0)
         if hmagic != LP_HEADER_MAGIC:
-            raise SystemExit("metadata header magic salah")
+            raise SystemExit("wrong metadata header magic")
         # 0:magic 4:major 6:minor 8:header_size 12:checksum[32] 44:tables_size 48:checksum[32]
         descs = struct.unpack_from("<12I", hdr, 80)
         flags = 0
@@ -107,7 +107,7 @@ def _varint(buf, pos):
 
 
 def _fields(buf):
-    """yield (field_no, wire_type, value) dari protobuf message mentah"""
+    """yield (field_no, wire_type, value) from a raw protobuf message"""
     pos = 0
     end = len(buf)
     while pos < end:
@@ -126,7 +126,7 @@ def _fields(buf):
             val = buf[pos:pos + 4]
             pos += 4
         else:
-            raise SystemExit("wire type protobuf tidak dikenal: %d" % wt)
+            raise SystemExit("unknown protobuf wire type: %d" % wt)
         yield fno, wt, val
 
 
@@ -134,7 +134,7 @@ def payload_info(path):
     with open(path, "rb") as f:
         head = f.read(24)
         if head[:4] != b"CrAU":
-            raise SystemExit("bukan payload.bin (magic CrAU tidak ada)")
+            raise SystemExit("not a payload.bin (CrAU magic missing)")
         version, man_size = struct.unpack_from(">QQ", head, 4)
         start = 24 if version >= 2 else 20
         f.seek(start)
