@@ -149,7 +149,7 @@ fi
 # ---- active slot = A (the partitions in super are only filled for slot A)
 if command -v bootctl >/dev/null 2>&1; then
     if bootctl set-active-boot-slot 0 >/dev/null 2>&1; then
-        ui_print "- Slot aktif: A"
+        ui_print "- Active slot: A"
     else
         ui_print "! Failed to set slot A, pick Slot A manually in the Reboot menu"
     fi
