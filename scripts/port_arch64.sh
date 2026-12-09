@@ -14,6 +14,11 @@
 #                                       only files NOT yet in the donor (does not overwrite donor libs)
 #                               true  = copy everything and overwrite (exactly as the guide)
 #                               false = do not copy (the guide: optional, internals stay safe without it)
+#  ARCH64_RUNTIME=auto|off|base32  only relevant inside arch64_fix (i.e. the donor was
+#                               detected 64-bit-only, or ARCH64_FIX=true forced the 64-bit steps)
+#                               auto   = auto-detect: donor is 64-bit-only -> overlay on (default)
+#                               base32 = force the overlay on
+#                               off    = keep the donor runtime untouched (32-bit warnings expected)
 #
 #  Steps (numbers = numbers in the guide):
 #    1+2  /system/bin/{linker,linker_asan} and /system/bin/bootstrap/{linker,linker_asan}
@@ -34,6 +39,10 @@
 
 ARCH64_FIX=${ARCH64_FIX:-auto}
 ARCH64_COPY_LIB=${ARCH64_COPY_LIB:-auto}
+# auto   = donor detected 64-bit-only (arch64_fix reached via ARCH64_FIX=auto) -> overlay on
+# base32 = force the 32-bit runtime overlay on
+# off    = donor runtime stays untouched (32-bit runtime warnings are expected)
+ARCH64_RUNTIME=${ARCH64_RUNTIME:-auto}
 
 # donor has no 32-bit libs? (two signals: system/lib folder empty/missing, abilist without armeabi-v7a)
 a64_donor_is_64only() {
@@ -146,6 +155,68 @@ PY
     done <<< "$out"
 }
 
+# a64_runtime_32bit_overlay <base system dir> <port system dir> <path list>
+# The donor runtime APEX is 64-bit-only: its /apex/com.android.runtime has no 32-bit
+# linker or 32-bit libc/libm/libdl. The 64-32 marble vendor still has 32-bit HAL
+# binaries that need them. Experimental fix: keep the donor's 64-bit runtime APEX,
+# but put the base 32-bit linker and libs in /system/bin/linker and /system/lib as
+# real files (not the dangling symlinks to the donor APEX). The base 32-bit bionic
+# matches the base vendor binaries. Untested on a real device.
+a64_runtime_32bit_overlay() {
+    local bsys=$1 psys=$2 list=$3 apex tmp pay out linker f b n=0 tool
+    apex=$(find "$bsys/apex" -maxdepth 1 -type f \( -name 'com.android.runtime*.apex' -o -name 'com.android.runtime*.capex' \) -print -quit 2>/dev/null || true)
+    [[ -n $apex ]] || { warn "arch64_runtime: base com.android.runtime APEX not found, overlay skipped"; return 0; }
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/a64rt.XXXXXX") || return 0
+    pay="$tmp/payload.img"
+    if ! python3 - "$apex" "$pay" <<'PY'
+import io, sys, zipfile
+src, dst = sys.argv[1:3]
+with zipfile.ZipFile(src) as z:
+    if src.endswith(".capex"):
+        with zipfile.ZipFile(io.BytesIO(z.read("original_apex"))) as z2:
+            data = z2.read("apex_payload.img")
+    else:
+        data = z.read("apex_payload.img")
+open(dst, "wb").write(data)
+PY
+    then
+        warn "arch64_runtime: base APEX payload not readable, overlay skipped"
+        rm -rf "$tmp"; return 0
+    fi
+    out="$tmp/x"; mkdir -p "$out"
+    if [[ $(dd if="$pay" bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n') == 53ef ]]; then
+        debugfs -R "rdump /bin $out" "$pay" >/dev/null 2>&1 || true
+        debugfs -R "rdump /lib $out" "$pay" >/dev/null 2>&1 || true
+    else
+        for tool in "${EXTRACT_EROFS:-}" "${BIN:-}/extract.erofs"; do
+            [[ -x $tool ]] || continue
+            rm -rf "$out"; mkdir -p "$out"
+            timeout 600 "$tool" -i "$pay" -X bin -o "$out" >/dev/null 2>&1 || true
+            timeout 600 "$tool" -i "$pay" -X lib -o "$out" >/dev/null 2>&1 || true
+            [[ -n $(find "$out" -type f -name linker -print -quit 2>/dev/null) ]] && break
+            rm -rf "$out"; mkdir -p "$out"
+            timeout 600 "$tool" -x -i "$pay" -o "$out" >/dev/null 2>&1 || true
+            [[ -n $(find "$out" -type f -name linker -print -quit 2>/dev/null) ]] && break
+        done
+    fi
+    linker=$(find "$out" -type f -path '*/bin/linker' -print -quit 2>/dev/null || true)
+    [[ -n $linker ]] || { warn "arch64_runtime: 32-bit linker not found in the base runtime APEX, overlay skipped"; rm -rf "$tmp"; return 0; }
+    mkdir -p "$psys/bin" "$psys/lib"
+    rm -f "$psys/bin/linker"
+    install -m 0755 "$linker" "$psys/bin/linker"
+    printf 'system/system/bin/linker\n' >> "$list"
+    while IFS= read -r -d '' f; do
+        b=$(basename "$f")
+        rm -f "$psys/lib/$b"
+        cp -a "$f" "$psys/lib/$b"
+        printf 'system/system/lib/%s\n' "$b" >> "$list"
+        n=$((n + 1))
+    done < <(find "$out" -type f -path '*/lib/*' -print0 2>/dev/null)
+    [[ $n -gt 0 ]] || warn "arch64_runtime: 32-bit libs not found in the base runtime APEX, linker only"
+    ok "arch64_runtime: base 32-bit linker + $n libs overlaid into /system (experimental)"
+    rm -rf "$tmp"
+}
+
 # the /system/bin/linker symlink (from the base) points to /apex/com.android.runtime/bin/linker. A 64-only donor runtime
 # APEX may not ship a 32-bit linker -> the symlink dangles. Only checked + warned, nothing is changed
 # (guide note: system/apex/runtime stays the donor's if the donor can boot).
@@ -205,7 +276,11 @@ PYAPEX
         n=$((n + 1))
         case $kind in
             OK) ok "arch64: $f provides bin/linker (the /system/bin/linker symlink target exists)" ;;
-            NO) warn "arch64: $f has NO bin/linker -> the /system/bin/linker symlink (from the base) dangles, vendor 32-bit binaries fail to start. Consider the com.android.runtime APEX from the base" ;;
+            NO) if [[ -f $P_FS/system/system/bin/linker && ! -L $P_FS/system/system/bin/linker ]]; then
+                    ok "arch64: $f has NO bin/linker, but /system/bin/linker is the real 32-bit linker from the base (32-bit runtime overlay on)"
+                else
+                    warn "arch64: $f has NO bin/linker -> the /system/bin/linker symlink (from the base) dangles, vendor 32-bit binaries fail to start. Consider the com.android.runtime APEX from the base"
+                fi ;;
             *)  log "arch64: $f cannot be checked (unknown payload format), check bin/linker manually" ;;
         esac
     done <<< "$out"
@@ -236,6 +311,17 @@ PY
 )
         if [[ ${n:-0} -gt 0 ]]; then ok "arch64: media.omx HAL removed from ${f#"$B_FS"/} ($n blocks)"; fi
     done
+}
+
+# Should the 32-bit runtime overlay run? Only called from inside arch64_fix, i.e.
+# after the donor was detected 64-bit-only (ARCH64_FIX=auto) or the 64-bit steps
+# were forced (ARCH64_FIX=true) - so 'auto' here means detection already fired.
+a64_runtime_enabled() {
+    case ${ARCH64_RUNTIME,,} in
+        auto|base32) return 0 ;;
+        off|false|no|0) return 1 ;;
+        *) warn "arch64: ARCH64_RUNTIME='$ARCH64_RUNTIME' unknown (auto|off|base32), overlay skipped"; return 1 ;;
+    esac
 }
 
 arch64_fix() {
@@ -300,6 +386,14 @@ arch64_fix() {
                 ok "arch64: system_ext/lib <- base (mode $cp_mode)"
             fi
         fi
+    fi
+
+    # --- 32-bit runtime for the 64-only donor (experimental)
+    if a64_runtime_enabled; then
+        log "arch64: 64-bit-only donor detected -> 32-bit runtime overlay on (ARCH64_RUNTIME=${ARCH64_RUNTIME})"
+        a64_runtime_32bit_overlay "$A64_BASE_SYS" "$sysdir" "$A64_LIST_SYS"
+    elif [[ ${ARCH64_RUNTIME,,} == off || ${ARCH64_RUNTIME,,} == false || ${ARCH64_RUNTIME,,} == no || ${ARCH64_RUNTIME,,} == 0 ]]; then
+        log "arch64: 32-bit runtime overlay off (ARCH64_RUNTIME=off), donor runtime kept"
     fi
 
     # --- SELinux labels + permissions for the files taken from the base

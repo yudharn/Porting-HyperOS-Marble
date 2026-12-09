@@ -35,6 +35,12 @@ jobs:
       - name: arch64 config sync regression test
         run: bash tests/test_arch64_sync.sh
 
+      - name: arch64 32-bit runtime overlay regression test
+        run: bash tests/test_arch64_runtime.sh
+
+      - name: arch64 auto-detect regression test
+        run: bash tests/test_arch64_autodetect.sh
+
       - name: Python compile + pyflakes
         run: |
           set -euo pipefail
