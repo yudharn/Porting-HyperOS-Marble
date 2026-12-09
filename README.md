@@ -32,7 +32,7 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
 - **VINTF:** the marble vendor is FCM level 6 (Android 12), which Android 17 no longer knows about. The script copies `compatibility_matrix.6.xml` from the base system into `/system/etc/vintf/` of the port (that's the framework side, the VINTF files in `/vendor` and `/odm` are left untouched). It also checks the other direction, making sure everything the vendor's matrix asks for is provided by the framework.
 - **VNDK:** the VNDK v32 APEX is copied from the base into `/system_ext/apex`, and `vendor-ndk 32` is declared in a framework manifest fragment, since newer Android donors don't ship either anymore.
 - **Linker:** every library the vendor/odm binaries need is checked one by one, and the result shows up in the log.
-- **64-bit-only donors:** if the donor ships no 32-bit libs (`ARCH64_FIX=auto` checks `system/lib` and the ABI list), the 64-bit port guide is applied on top of the marble 64-32 vendor: `linker`/`linker_asan` and `vold` from the base, odm/vendor ABI + zygote props, media omx rc/HAL removed, mediaserver import fixed. Donors that are still 64-32 are left alone. Untested on real hardware.
+- **64-bit-only donors:** if the donor ships no 32-bit libs (`ARCH64_FIX=auto` checks `system/lib` and the ABI list), the 64-bit port guide is applied on top of the marble 64-32 vendor: `linker`/`linker_asan` and `vold` from the base, odm/vendor ABI + zygote props, media omx rc/HAL removed, mediaserver import fixed. With the default `arch64_runtime=auto` the base 32-bit `linker` + libs are also overlaid into `/system` as real files (the donor 64-bit runtime APEX itself is kept untouched). Donors that are still 64-32 are left alone. Untested on real hardware.
 - **fstab and vbmeta:** `/data` encryption is removed (in `vendor/etc/fstab.qcom` and in the first-stage fstab inside `vendor_boot`), the partitions in `ext4_partitions` are mounted rw, and verity is disabled in `vbmeta` and `vbmeta_system`.
 - **Keyboard:** Gboard is added as a system app, and the Chinese keyboards (Sogou, Baidu, iFlytek) are removed. With no other keyboard left, Gboard becomes the default on its own.
 - **Google apps from the base:** if the donor has no Play Services, GSF or Play Store (typical for China ROMs), they are copied from the base ROM's product partition (`GMS_FROM_BASE=auto`, `GMS_SCOPE=core`). If the donor already has them, nothing is copied.
@@ -118,6 +118,9 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `CHROME_APK` | link to `com.android.chrome.apkm` | where Chrome comes from. Empty = try the base ROM. Needs a Trichrome version that matches the donor |
 | `CHROME_FROM_BASE` | `true` | when `CHROME_APK` is empty, copy Chrome from the base ROM if it has one |
 | `APPS_FROM_URL` | `true` | replace Gallery, Editor and Camera with the URLs from the inputs above. `false` turns all three off |
+| `ARCH64_FIX` | `auto` | `auto` applies the 64-bit guide only when the donor is detected 64-bit-only (no `armeabi-v7a` in the abilist and/or empty `system/lib`). `true` forces it, `false` turns it off |
+| `ARCH64_COPY_LIB` | `auto` | `auto` copies the base `system/lib` + `system_ext/lib` 32-bit libs only where the donor has none. `true` overwrites everything, `false` copies nothing |
+| `ARCH64_RUNTIME` | `auto` | inside the 64-bit flow: `auto` overlays the base 32-bit `linker` + libs into `/system` when a 64-bit-only donor is detected (experimental), `base32` forces the overlay, `off` keeps the donor runtime untouched. The workflow input `arch64_runtime` sets this |
 
 All links in the defaults point to the `Yudharmdn/boot-melt-rebase` release. The links are checked in stage 0/7, so a dead link fails the build in seconds instead of after 20 minutes. Links must be direct HTTP(S) URLs; Google Drive or MediaFire share pages are not supported (the HTML page would be downloaded instead of the file). There is also `APPS_FORCE=true` (script only) to install an APK whose package name is not the expected one, and `CHROME_FORCE=true` to install Chrome even when the Trichrome version does not match (it will not run).
 
@@ -132,7 +135,7 @@ A donor whose `system/lib` is empty (or whose `ro.system.product.cpu.abilist` ha
 - `arch64: ... fs_config/file_contexts: N paths not in the base config` — the base ROM's labels could not be matched. After the fix in this repo the labels are copied; if it still shows `0 copied`, the base config for that partition is missing and the toolkit falls back to guessing labels.
 - `arch64: com.android.runtime.apex has NO bin/linker` — the donor runtime has no 32-bit linker, so the base `/system/bin/linker` symlink dangles and 32-bit vendor binaries (some camera/audio HALs) may fail to start. This is a limitation of the donor. With the default `arch64_runtime=auto` the build auto-detects a 64-bit-only donor and overlays the base 32-bit linker + libs into `/system` (experimental, keeps the donor 64-bit runtime untouched, not tested on a device); set `arch64_runtime=off` to keep the donor runtime exactly as-is, or try a donor that still ships 32-bit libs (64-32).
 - `arch64: this guide was tested by others on other devices (T2PAS)` — an informational note; if it bootloops, try `ARCH64_COPY_LIB=true`/`false`.
-- `linker: ... MISSING libc.so/libdl.so/libm.so/...` — the same 32-bit runtime gap seen by the linker check. The 64-bit side can be complete while the 32-bit libs live only in the donor runtime APEX.
+- `linker: ... MISSING libc.so/libdl.so/libm.so/...` — the linker check that runs **before** the 64-bit patch reports the missing 32-bit runtime libs. With the default `arch64_runtime=auto` the patch overlays the base linker + libs and the re-check right after it reports `32-bit: all dependencies found`; the pre-patch warning can still remain in the log and in the GitHub annotations. With `arch64_runtime=off` the 32-bit libraries stay missing and vendor 32-bit binaries may fail to start.
 - `super does not fit: ... rebuilt as EROFS` — the extra partition you put in `ext4_partitions` does not fit in `super`; `fit_fallback_erofs` keeps it read-only instead of failing the build. Remove that partition from `ext4_partitions` to avoid it.
 
 The build can succeed (zip created, integrity OK) while these warnings remain; they describe donor compatibility, not a failure of the porting script.
@@ -224,13 +227,15 @@ scripts/fstab_patch.py               patches fstab
 scripts/prop_merge.py                merges marble props into the port
 scripts/prop_effective.py            shows which props actually apply at boot (init load order)
 scripts/port_extras.sh               AOD overlay, Millet, device_features unlock, files from base
-scripts/port_arch64.sh               64-bit-only donor fixes on top of the 64-32 marble vendor (ARCH64_FIX)
+scripts/port_arch64.sh               64-bit-only donor fixes on top of the 64-32 marble vendor (ARCH64_FIX) + experimental 32-bit runtime overlay (ARCH64_RUNTIME)
 scripts/port_gms.sh                  copies Play Services / GSF / Play Store from the base when the donor has none
 scripts/port_chrome.sh               installs Chrome when the donor has no browser (checks the Trichrome version)
 scripts/port_apps.sh                 replaces Gallery / Editor / Camera with APKs from links
 scripts/device_features_unlock.py    turns on features in device_features/*.xml
 scripts/jar_smali_patch.py           patches SystemServerImpl in miui-services.jar (xiaomi.eu donors)
 tests/test_arch64_sync.sh            regression test for the arch64 base/port config path matching
+tests/test_arch64_runtime.sh         regression test for the 32-bit runtime overlay (linker + libs as real files)
+tests/test_arch64_autodetect.sh      regression test for the 64-bit-only donor detection and ARCH64_RUNTIME=auto decision
 scripts/vintf_check.py               checks VINTF, vendor vs framework
 scripts/linker_check.py              checks the libraries vendor needs
 scripts/installer_sanitize.py        makes sure the installer never wipes data
