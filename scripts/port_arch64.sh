@@ -100,6 +100,16 @@ import os, re, sys
 bdir, pdir, part, listf = sys.argv[1:5]
 paths = [l.rstrip("\n") for l in open(listf, encoding="utf-8") if l.strip()]
 esc = lambda k: re.sub(r"([^-_/a-zA-Z0-9])", r"\\\1", k)
+# libs that exist only inside the runtime APEX (never in the base /system/lib
+# config): when the 32-bit overlay copies them into /system/lib they still need
+# an entry, otherwise the toolkit has to guess the label.
+APEX_ONLY_SYSTEM_LIB = {
+    "libc_malloc_debug.so", "libc_malloc_hooks.so",
+}
+FALLBACK = {
+    "fs_config": "0 0 0644",
+    "file_contexts": "u:object_r:system_lib_file:s0",
+}
 def load(fn, unesc):
     d = {}
     if os.path.isfile(fn):
@@ -139,9 +149,17 @@ for kind in ("fs_config", "file_contexts"):
                 continue
             break
         else:
-            miss += 1
-            if p not in missed:
-                missed.append(p)
+            bname = p.rsplit("/", 1)[-1]
+            if part == "system" and bname in APEX_ONLY_SYSTEM_LIB:
+                pk = "/" + p
+                if pk not in port and p in port:
+                    pk = p
+                port[pk] = FALLBACK[kind]
+                hit += 1
+            else:
+                miss += 1
+                if p not in missed:
+                    missed.append(p)
     if hit:
         with open(pfn, "w", encoding="utf-8", newline="\n") as f:
             for k in sorted(port):
