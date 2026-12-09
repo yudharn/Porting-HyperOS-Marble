@@ -115,6 +115,7 @@ for kind in ("fs_config", "file_contexts"):
     base = load(bfn, kind == "file_contexts")
     port = load(pfn, kind == "file_contexts")
     hit = miss = 0
+    missed = []
     for p in paths:
         # p is relative to the port fs root (e.g. system/system/lib/libc.so): the first
         # part is the extracted image folder. Base configs come from imgextractor
@@ -139,16 +140,18 @@ for kind in ("fs_config", "file_contexts"):
             break
         else:
             miss += 1
+            if p not in missed:
+                missed.append(p)
     if hit:
         with open(pfn, "w", encoding="utf-8", newline="\n") as f:
             for k in sorted(port):
                 f.write("%s %s\n" % (esc(k) if kind == "file_contexts" else k, port[k]))
-    print("%s %d %d" % (kind, hit, miss))
+    print("%s %d %d %s" % (kind, hit, miss, ",".join(missed[:10])))
 PY
 ) || { warn "arch64: config sync for $part failed"; return 0; }
-    while read -r kind hit miss; do
+    while read -r kind hit miss missed; do
         if [[ ${miss:-0} -gt 0 ]]; then
-            warn "arch64: $part $kind: $miss paths not in the base config (labels/permissions guessed by the toolkit), $hit copied from the base"
+            warn "arch64: $part $kind: $miss paths not in the base config (labels/permissions guessed by the toolkit), $hit copied from the base${missed:+ [$missed]}"
         else
             ok "arch64: $part $kind: $hit entries copied from the base config"
         fi
@@ -163,7 +166,7 @@ PY
 # real files (not the dangling symlinks to the donor APEX). The base 32-bit bionic
 # matches the base vendor binaries. Untested on a real device.
 a64_runtime_32bit_overlay() {
-    local bsys=$1 psys=$2 list=$3 apex tmp pay out linker f b n=0 tool
+    local bsys=$1 psys=$2 list=$3 apex tmp pay out linker f b n=0 tool src tb resolved hops
     apex=$(find "$bsys/apex" -maxdepth 1 -type f \( -name 'com.android.runtime*.apex' -o -name 'com.android.runtime*.capex' \) -print -quit 2>/dev/null || true)
     [[ -n $apex ]] || { warn "arch64_runtime: base com.android.runtime APEX not found, overlay skipped"; return 0; }
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/a64rt.XXXXXX") || return 0
@@ -207,11 +210,25 @@ PY
     printf 'system/system/bin/linker\n' >> "$list"
     while IFS= read -r -d '' f; do
         b=$(basename "$f")
+        # APEX lib entries may be symlinks (e.g. libdl.so -> libc.so, or absolute
+        # /apex/.../lib/libc.so): resolve them inside the extracted payload and copy
+        # the target content as a real file, otherwise the copy in /system/lib would
+        # stay a symlink into the donor APEX (which has no 32-bit libs) and dangle
+        # on the device even though name-based linker checks count it as present.
+        src=$f
+        hops=0
+        while [[ -L $src && $hops -lt 5 ]]; do
+            tb=$(basename "$(readlink "$src")")
+            resolved=$(find "$out" -type f -name "$tb" -path '*/lib/*' -print -quit 2>/dev/null || true)
+            [[ -n $resolved ]] || break
+            src=$resolved
+            hops=$((hops + 1))
+        done
         rm -f "$psys/lib/$b"
-        cp -a "$f" "$psys/lib/$b"
+        cp -a "$src" "$psys/lib/$b"
         printf 'system/system/lib/%s\n' "$b" >> "$list"
         n=$((n + 1))
-    done < <(find "$out" -type f -path '*/lib/*' -print0 2>/dev/null)
+    done < <(find "$out" \( -type f -o -type l \) -path '*/lib/*' -print0 2>/dev/null)
     [[ $n -gt 0 ]] || warn "arch64_runtime: 32-bit libs not found in the base runtime APEX, linker only"
     ok "arch64_runtime: base 32-bit linker + $n libs overlaid into /system (experimental)"
     rm -rf "$tmp"
