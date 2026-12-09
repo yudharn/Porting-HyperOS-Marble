@@ -100,17 +100,34 @@ def load(fn, unesc):
                 k, _, rest = line.partition(" ")
                 d[k.replace("\\", "") if unesc else k] = rest
     return d
-for kind, prefix in (("fs_config", ""), ("file_contexts", "/")):
+for kind in ("fs_config", "file_contexts"):
     bfn = os.path.join(bdir, "%s_%s" % (part, kind))
     pfn = os.path.join(pdir, "%s_%s" % (part, kind))
     base = load(bfn, kind == "file_contexts")
     port = load(pfn, kind == "file_contexts")
     hit = miss = 0
     for p in paths:
-        k = prefix + p
-        if k in base:
-            port[k] = base[k]
-            hit += 1
+        # p is relative to the port fs root (e.g. system/system/lib/libc.so): the first
+        # part is the extracted image folder. Base configs come from imgextractor
+        # (flat, keys like /system/lib/libc.so) or extract.erofs (nested, keys like
+        # /system/system/lib/libc.so) -> try both forms instead of always missing.
+        cores = [p]
+        if p.startswith(part + "/"):
+            cores.append(p[len(part) + 1:])
+        for c in cores:
+            for k in ("/" + c, c):
+                if k in base:
+                    # store under the PORT key (device path of the port image),
+                    # not the base key: the port image may nest one extra folder.
+                    pk = "/" + p
+                    if pk not in port and p in port:
+                        pk = p
+                    port[pk] = base[k]
+                    hit += 1
+                    break
+            else:
+                continue
+            break
         else:
             miss += 1
     if hit:
