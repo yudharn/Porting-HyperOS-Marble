@@ -25,6 +25,8 @@ printf 'libc32\n' > "$work/fixture/lib/libc.so"
 printf 'libm32\n' > "$work/fixture/lib/libm.so"
 ln -s libm.so "$work/fixture/lib/libdl.so"
 ln -s /apex/com.android.runtime/lib/libc.so "$work/fixture/lib/liblog.so"
+printf 'mallocdebug32\n' > "$work/fixture/lib/libc_malloc_debug.so"
+printf 'mallocHooks32\n' > "$work/fixture/lib/libc_malloc_hooks.so"
 truncate -s 8M "$work/payload.img"
 mke2fs -q -t ext4 -d "$work/fixture" "$work/payload.img"
 (
@@ -83,5 +85,8 @@ check "linker in fs_config" grep -qxF '/system/system/bin/linker 0 2000 0755' "$
 check "libc in fs_config" grep -qxF '/system/system/lib/libc.so 0 0 0644' "$port/config/system_fs_config"
 check "linker label" grep -qxF '/system/system/bin/linker u:object_r:system_linker_exec:s0' "$port/config/system_file_contexts"
 check "libc label" grep -qxF '/system/system/lib/libc\.so u:object_r:system_lib_file:s0' "$port/config/system_file_contexts"
+check "malloc_debug fallback fs_config" grep -qxF '/system/system/lib/libc_malloc_debug.so 0 0 0644' "$port/config/system_fs_config"
+check "malloc_debug fallback label" grep -qxF '/system/system/lib/libc_malloc_debug\.so u:object_r:system_lib_file:s0' "$port/config/system_file_contexts"
+check "malloc_hooks fallback fs_config" grep -qxF '/system/system/lib/libc_malloc_hooks.so 0 0 0644' "$port/config/system_fs_config"
 
 exit "$fail"
