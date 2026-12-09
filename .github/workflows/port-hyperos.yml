@@ -52,6 +52,15 @@ on:
         options:
           - base
           - ours
+      arch64_runtime:
+        description: "64-bit-only donor: auto = auto-detect a 64-bit-only donor and overlay the base 32-bit linker + libs into /system (experimental, not tested on a device) | off = keep the donor runtime untouched (32-bit warnings expected) | base32 = force the overlay on"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - "off"
+          - base32
       boot_img_url:
         description: "Custom boot.img URL (kernel). Empty = stock marble kernel from the base ROM (safest for a first flash)"
         required: false
@@ -134,6 +143,7 @@ env:
   VINTF_COMPAT: "true"         # vendor FCM level unknown to the donor -> copy compatibility_matrix.<lv>.xml from the base system into the port /system/etc/vintf
   ARCH64_FIX: auto             # auto = apply the 64-bit guide steps (linker/vold/props/omx) only if the donor has no 32-bit libs | true | false
   ARCH64_COPY_LIB: auto        # auto = copy base system/lib & system_ext/lib only where the donor has none | true = overwrite all | false = do not copy
+  ARCH64_RUNTIME: auto         # auto = donor detected 64-bit-only -> overlay base 32-bit linker+libs into /system | off = keep donor runtime | base32 = force overlay (input arch64_runtime overrides)
   GMS_FROM_BASE: auto          # auto = donor without gms/gsf/Play Store -> copy from the base product | true = always fill in | false = off
   GMS_SCOPE: core              # core = gms + gsf + vending + support apps | all = every com.google.android.* (except WebView/Chrome/keyboards)
   APPS_FROM_URL: "true"        # replace MiuiGallery, MiMediaEditor, MiuiCamera with the URLs from the workflow inputs (empty URL = skip that app)
@@ -259,6 +269,7 @@ jobs:
           UNLOCK_FEATURES: ${{ inputs.unlock_features }}
           DEVICE_ANTI: ${{ inputs.device_anti }}
           INSTALLER: ${{ inputs.installer }}
+          ARCH64_RUNTIME: ${{ inputs.arch64_runtime }}
           BOOT_IMG: ${{ inputs.boot_img_url }}
           CAMERA_APK: ${{ inputs.camera_apk_url }}
           GALLERY_APK: ${{ inputs.gallery_apk_url }}
@@ -351,6 +362,7 @@ jobs:
           DEBUG_ADB: ${{ inputs.debug_adb }}
           UNLOCK_FEATURES: ${{ inputs.unlock_features }}
           INSTALLER: ${{ inputs.installer }}
+          ARCH64_RUNTIME: ${{ inputs.arch64_runtime }}
         run: |
           {
             echo "## Port HyperOS -> ${TARGET_DEVICE}"
@@ -365,6 +377,7 @@ jobs:
             echo "| RW | ${RW_MOUNT} |"
             echo "| Debug ADB | ${DEBUG_ADB} |"
             echo "| Installer | ${INSTALLER} |"
+            echo "| arch64 runtime | ${ARCH64_RUNTIME:-auto} |"
             echo "| Unlock features | ${UNLOCK_FEATURES:-default} |"
             if ls out/*.sha256 >/dev/null 2>&1; then
               echo
