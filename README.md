@@ -124,6 +124,18 @@ All links in the defaults point to the `Yudharmdn/boot-melt-rebase` release. The
 
 Yes. The script isn't tied to Android 17. All the checks (VINTF, VNDK, linker) adapt to whatever is in the donor ROM.
 
+### Warnings from a 64-bit-only donor
+
+A donor whose `system/lib` is empty (or whose `ro.system.product.cpu.abilist` has no `armeabi-v7a`) runs the 64-bit guide in `port_arch64.sh`. Some warnings are normal there and do not fail the build:
+
+- `arch64: ... fs_config/file_contexts: N paths not in the base config` — the base ROM's labels could not be matched. After the fix in this repo the labels are copied; if it still shows `0 copied`, the base config for that partition is missing and the toolkit falls back to guessing labels.
+- `arch64: com.android.runtime.apex has NO bin/linker` — the donor runtime has no 32-bit linker, so the base `/system/bin/linker` symlink dangles and 32-bit vendor binaries (some camera/audio HALs) may fail to start. This is a limitation of the donor. Try a donor that still ships 32-bit libs (64-32), or copy the `com.android.runtime` APEX from the base and test on the device.
+- `arch64: this guide was tested by others on other devices (T2PAS)` — an informational note; if it bootloops, try `ARCH64_COPY_LIB=true`/`false`.
+- `linker: ... MISSING libc.so/libdl.so/libm.so/...` — the same 32-bit runtime gap seen by the linker check. The 64-bit side can be complete while the 32-bit libs live only in the donor runtime APEX.
+- `super does not fit: ... rebuilt as EROFS` — the extra partition you put in `ext4_partitions` does not fit in `super`; `fit_fallback_erofs` keeps it read-only instead of failing the build. Remove that partition from `ext4_partitions` to avoid it.
+
+The build can succeed (zip created, integrity OK) while these warnings remain; they describe donor compatibility, not a failure of the porting script.
+
 ## Flashing
 
 1. Before flashing, check the SHA-256 of the downloaded zip against the `.sha256` published next to it:
@@ -217,6 +229,7 @@ scripts/port_chrome.sh               installs Chrome when the donor has no brows
 scripts/port_apps.sh                 replaces Gallery / Editor / Camera with APKs from links
 scripts/device_features_unlock.py    turns on features in device_features/*.xml
 scripts/jar_smali_patch.py           patches SystemServerImpl in miui-services.jar (xiaomi.eu donors)
+tests/test_arch64_sync.sh            regression test for the arch64 base/port config path matching
 scripts/vintf_check.py               checks VINTF, vendor vs framework
 scripts/linker_check.py              checks the libraries vendor needs
 scripts/installer_sanitize.py        makes sure the installer never wipes data
