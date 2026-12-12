@@ -41,6 +41,11 @@ jobs:
       - name: arch64 auto-detect regression test
         run: bash tests/test_arch64_autodetect.sh
 
+      - name: Repack verification regression test
+        run: |
+          sudo apt-get install -y -qq erofs-utils >/dev/null
+          bash tests/test_repack_verify.sh
+
       - name: Python compile + pyflakes
         run: |
           set -euo pipefail

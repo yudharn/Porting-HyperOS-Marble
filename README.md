@@ -118,6 +118,7 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `CHROME_APK` | link to `com.android.chrome.apkm` | where Chrome comes from. Empty = try the base ROM. Needs a Trichrome version that matches the donor |
 | `CHROME_FROM_BASE` | `true` | when `CHROME_APK` is empty, copy Chrome from the base ROM if it has one |
 | `APPS_FROM_URL` | `true` | replace Gallery, Editor and Camera with the URLs from the inputs above. `false` turns all three off |
+| `PORT_PARTITIONS` | `system system_ext product mi_ext` | partitions taken from the donor. Keep `mi_ext`: when it is missing from the list the base `mi_ext` is kept as-is, and on a cross-version port it shadows the ported product at runtime (stale priv-apps, 0-byte stubs, overlayfs mounts). The build warns when `mi_ext` is not in the list |
 | `ARCH64_FIX` | `auto` | `auto` applies the 64-bit guide only when the donor is detected 64-bit-only (no `armeabi-v7a` in the abilist and/or empty `system/lib`). `true` forces it, `false` turns it off |
 | `ARCH64_COPY_LIB` | `auto` | `auto` copies the base `system/lib` + `system_ext/lib` 32-bit libs only where the donor has none. `true` overwrites everything, `false` copies nothing |
 | `ARCH64_RUNTIME` | `auto` | inside the 64-bit flow: `auto` overlays the base 32-bit `linker` + libs into `/system` when a 64-bit-only donor is detected (experimental), `base32` forces the overlay, `off` keeps the donor runtime untouched. The workflow input `arch64_runtime` sets this |
@@ -137,6 +138,7 @@ A donor whose `system/lib` is empty (or whose `ro.system.product.cpu.abilist` ha
 - `arch64: this guide was tested by others on other devices (T2PAS)` — an informational note; if it bootloops, try `ARCH64_COPY_LIB=true`/`false`.
 - `linker: ... MISSING libc.so/libdl.so/libm.so/...` — the linker check that runs **before** the 64-bit patch reports the missing 32-bit runtime libs. With the default `arch64_runtime=auto` the patch overlays the base linker + libs and the re-check right after it reports `32-bit: all dependencies found`; the pre-patch warning can still remain in the log and in the GitHub annotations. With `arch64_runtime=off` the 32-bit libraries stay missing and vendor 32-bit binaries may fail to start.
 - `super does not fit: ... rebuilt as EROFS` — the extra partition you put in `ext4_partitions` does not fit in `super`; `fit_fallback_erofs` keeps it read-only instead of failing the build. Remove that partition from `ext4_partitions` to avoid it.
+- `mi_ext is not in PORT_PARTITIONS` — the donor's `mi_ext` is not used, so the base one stays. On a cross-version port that leaves an old `mi_ext` (stale apps, overlayfs mounts) shadowing the ported product; add `mi_ext` back to `PORT_PARTITIONS` unless the donor has no `mi_ext`.
 
 The build can succeed (zip created, integrity OK) while these warnings remain; they describe donor compatibility, not a failure of the porting script.
 
