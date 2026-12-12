@@ -42,9 +42,28 @@ jobs:
         run: bash tests/test_arch64_autodetect.sh
 
       - name: Repack verification regression test
+        # Ubuntu's erofs-utils 1.7.1 is built without libselinux, so it has no
+        # --fs-config-file/--file-contexts. Use the same static build as the port
+        # workflow so the test exercises the real repack path.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get install -y -qq erofs-utils >/dev/null
-          bash tests/test_repack_verify.sh
+          set -euo pipefail
+          dir="$RUNNER_TEMP/erofs-tools"; mkdir -p "$dir"; cd "$dir"
+          asset=$(gh release view -R sekaiacg/erofs-utils --json assets -q '.assets[].name' \
+                  | grep -iE 'linux' | grep -iE 'x86_64|amd64' | head -n1)
+          [ -n "$asset" ] || { echo "erofs-utils Linux x86_64 asset not found"; exit 1; }
+          gh release download -R sekaiacg/erofs-utils -p "$asset"
+          case "$asset" in
+            *.zip) unzip -q -o "$asset" ;;
+            *.tar.gz|*.tgz) tar -xzf "$asset" ;;
+            *.tar.xz) tar -xJf "$asset" ;;
+            *) echo "unsupported asset: $asset"; exit 1 ;;
+          esac
+          mkfs=$(find "$PWD" -type f -name mkfs.erofs | head -n1)
+          [ -n "$mkfs" ] || { echo "mkfs.erofs not found in $asset"; exit 1; }
+          chmod +x "$(dirname "$mkfs")"/*
+          EROFS_TEST_DIR="$(dirname "$mkfs")" bash "$GITHUB_WORKSPACE/tests/test_repack_verify.sh"
 
       - name: Python compile + pyflakes
         run: |
