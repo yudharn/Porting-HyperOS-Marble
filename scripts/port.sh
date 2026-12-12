@@ -341,7 +341,7 @@ sanity_file() { # partition -> file that must exist after extraction
 }
 
 verify_extract() { # root name -> 0 if complete
-    local root=$1 name=$2 cfg exp got key
+    local root=$1 name=$2 cfg exp got key files empty
     cfg="$root/config/${name}_fs_config"
     [[ -d $root/$name && -s $cfg ]] || { warn "$name: extracted folder/config missing"; return 1; }
     exp=$(wc -l < "$cfg")
@@ -354,6 +354,19 @@ verify_extract() { # root name -> 0 if complete
     # fs_config has synthetic entries ("/", lost+found) -> tolerate 2 + 3%
     if [[ $(( exp - got )) -gt $(( 2 + exp * 3 / 100 )) ]]; then
         warn "$name: extraction incomplete ($got of $exp)"; return 1
+    fi
+    # extract.erofs can exit 0 and still write empty files: the entry count matches the
+    # fs_config, but the content is missing (0-byte APKs/libs -> the image repacks
+    # "successfully" and the ROM bootloops). Real ROMs do have a few stubs, so only a
+    # large share of empty files counts as broken.
+    files=$(find "$root/$name" -type f | wc -l)
+    empty=$(find "$root/$name" -type f -size 0 | wc -l)
+    if [[ $files -gt 200 && $empty -gt $(( files / 2 )) ]]; then
+        warn "$name: $empty of $files files are empty (0 bytes) -> extraction produced no content, retrying"
+        return 1
+    fi
+    if [[ $files -gt 200 && $empty -gt $(( files / 10 )) ]]; then
+        log "  $name: note: $empty of $files files are empty (0 bytes, stubs in the source or partial extraction)"
     fi
     return 0
 }
@@ -396,13 +409,49 @@ prep_config() { # root name
     python3 "$PYBIN/contextpatch.py" "$root/$name" "$root/config/${name}_file_contexts" >/dev/null
 }
 
+# count regular files inside an EROFS image (dump.erofs -S). Empty output if unavailable.
+erofs_file_count() { # img
+    local img=$1 t n
+    for t in "${EXTRACT_EROFS:+$(dirname "$EXTRACT_EROFS")/dump.erofs}" "$BIN/dump.erofs" "$BIN/erofs/dump.erofs"; do
+        [[ -x $t ]] || continue
+        n=$("$t" -S "$img" 2>/dev/null | awk '/Filesystem regular file count/ {print $NF; exit}')
+        if [[ ${n:-} =~ ^[0-9]+$ ]]; then echo "$n"; return 0; fi
+    done
+    return 1
+}
+
 repack_erofs() { # root name out_img
-    local root=$1 name=$2 img=$3
+    local root=$1 name=$2 img=$3 src_n img_n lg
     prep_config "$root" "$name"
-    mkfs.erofs -z"$EROFS_COMP" -T"$FIXED_TS" --mount-point "/$name" \
-        --fs-config-file "$root/config/${name}_fs_config" \
-        --file-contexts  "$root/config/${name}_file_contexts" \
-        "$img" "$root/$name" >/dev/null
+    lg="$WORK/mkfs_${name}.log"
+    if ! mkfs.erofs -z"$EROFS_COMP" -T"$FIXED_TS" --mount-point "/$name" \
+            --fs-config-file "$root/config/${name}_fs_config" \
+            --file-contexts  "$root/config/${name}_file_contexts" \
+            "$img" "$root/$name" > "$lg" 2>&1; then
+        tail -n 20 "$lg" >&2
+        die "mkfs.erofs $name failed (the image would be incomplete -> bootloop). Log: $lg"
+    fi
+    # a "successful" mkfs is not proof that every file made it into the image
+    src_n=$(find "$root/$name" -type f | wc -l)
+    if img_n=$(erofs_file_count "$img"); then
+        if [[ $img_n -ne $src_n ]]; then
+            die "erofs $name: the image has $img_n files but the folder has $src_n -> packing lost files (do not flash this build)"
+        fi
+        log "  $name erofs: $img_n files, $(( $(stat -c%s "$img") / 1048576 )) MB"
+    fi
+}
+
+# one-line content summary of a port partition, printed before packing. It is the
+# reference for "files are missing from the final image" reports: compare the log
+# numbers with the image (both mkfs.erofs and e2fsdroid verify the packed count).
+content_summary() { # partition
+    local p=$1 d="$P_FS/$1" a=""
+    [[ -d $d ]] || return 0
+    [[ -d $d/overlay ]] && a+=" overlay=$(find "$d/overlay" -type f -name '*.apk' | wc -l)apk"
+    [[ -d $d/lib ]] && a+=" lib=$(find "$d/lib" -maxdepth 1 -type f | wc -l)"
+    [[ -d $d/lib64 ]] && a+=" lib64=$(find "$d/lib64" -maxdepth 1 -type f | wc -l)"
+    [[ -d $d/framework ]] && a+=" framework=$(find "$d/framework" -maxdepth 1 -type f | wc -l)"
+    log "  $p content: $(find "$d" -type f | wc -l) files$a"
 }
 
 # ext4: size = content x EXT4_MARGIN_PCT% (+ inodes, + headroom if rw). e2fsdroid out of
@@ -1790,6 +1839,12 @@ main() {
     [[ $EXT4_MARGIN_PCT =~ ^[0-9]+$ && $EXT4_MARGIN_PCT -ge 100 ]] || die "EXT4_MARGIN_PCT must be a number >= 100, not '$EXT4_MARGIN_PCT'"
     [[ $EXT4_RETRY_PCT =~ ^[0-9]+$ && $EXT4_RETRY_PCT -gt 100 ]] || die "EXT4_RETRY_PCT must be a number > 100, not '$EXT4_RETRY_PCT'"
     [[ $EXT4_HEADROOM_MB =~ ^[0-9]+$ ]] || die "EXT4_HEADROOM_MB must be a number (MB), not '$EXT4_HEADROOM_MB'"
+    # mi_ext must come from the donor too. If it is left out, the base mi_ext is kept
+    # as-is and, on a cross-version port, it shadows the ported product at runtime
+    # (stale priv-apps, 0-byte APK stubs, overlayfs mounts pointing at base files).
+    if ! in_list mi_ext "$PORT_PARTITIONS"; then
+        warn "mi_ext is not in PORT_PARTITIONS -> the base mi_ext is kept as-is. On a donor with a different Android version this shadows the ported product (stale apps, overlayfs mounts). Add mi_ext to PORT_PARTITIONS unless the donor really has no mi_ext"
+    fi
     check_url BASE_ROM "$BASE_ROM"
     check_url PORT_ROM "$PORT_ROM"
     if [[ -n $RECOVERY_IMG ]]; then check_url RECOVERY_IMG "$RECOVERY_IMG"; fi
@@ -1836,7 +1891,13 @@ main() {
     port_file=$(fetch "$PORT_ROM" "$WORK/dl" port_rom)
     unpack_rom "$port_file" "$P_IMG" port "${PORT_PARTITIONS// /,}"
     for p in $PORT_PARTITIONS; do
-        [[ -f $P_IMG/$p.img ]] || { warn "port has no $p.img, using the base one"; continue; }
+        if [[ ! -f $P_IMG/$p.img ]]; then
+            if [[ $p == mi_ext ]]; then
+                warn "the donor has no mi_ext.img -> the base mi_ext is used as-is; if the base and the donor differ in Android version this shadows the ported product (see issue #2)"
+            else
+                warn "port has no $p.img, using the base one"
+            fi
+        fi
     done
     ls -la "$P_IMG"; dfree
     group_end
@@ -1920,6 +1981,7 @@ main() {
     group_start "5/7 Repack partitions"
     for p in $PORT_PARTITIONS; do
         [[ -d $P_FS/$p ]] || continue
+        content_summary "$p"
         if in_list "$p" "$EXT4_PARTITIONS"; then
             log "repack port $p (ext4)"; repack_ext4 "$P_FS" "$p" "$OUT_IMG_TMP/$p.img" "$RW_MOUNT"
         else
