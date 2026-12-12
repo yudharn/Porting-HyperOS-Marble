@@ -62,9 +62,9 @@ on:
           - "off"
           - base32
       boot_img_url:
-        description: "Custom boot.img URL (kernel). Empty = stock marble kernel from the base ROM (safest for a first flash)"
+        description: "Custom boot.img URL (kernel). Empty (default) = stock marble kernel from the base ROM, safest for a first flash. Melt-Rebase example: https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/boot.img"
         required: false
-        default: "https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/boot.img"
+        default: ""
         type: string
       camera_apk_url:
         description: "MiuiCamera APK URL. Empty = keep the camera from the base/donor"
