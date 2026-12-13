@@ -379,8 +379,11 @@ verify_extract() { # root name -> 0 if complete
 # (issue #2). configfix.py rewrites the keys and refuses a config that does not
 # match the extracted tree. Ext4 (imgextractor) keys are already correct.
 config_rewrite() { # root name
-    local root=$1 name=$2 logf line
-    logf="$WORK/config_${name}_$(basename "$root").log"
+    local root=$1 name=$2 logf line tag
+    # base/vendor, base_arch/system and port/system are extracted from different
+    # roots: keep their logs apart instead of overwriting config_system_*.log
+    tag=$(printf '%s' "$root" | md5sum | cut -c1-8)
+    logf="$WORK/config_${name}_${tag}.log"
     if ! python3 "$SCRIPT_DIR/configfix.py" normalize "$root" "$name" > "$logf" 2>&1; then
         cat "$logf" >&2
         die "$name: fs_config/file_contexts do not match the extracted tree -> labels/owners would be lost (do not flash this build)"

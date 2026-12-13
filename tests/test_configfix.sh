@@ -122,6 +122,37 @@ die() { echo "die: $*" >&2; exit 1; }
 log() { printf '%s\n' "$*"; }
 ( prep_config "$e" system ) >"$work/e.out" 2>&1 && rc_e=0 || rc_e=$?
 
+# --- case F: donor system images that nest the tree one level down
+#            ($root/system/system/bin/init). The core-binary guard must still
+#            find the binaries by suffix and reject all-system_file labels.
+f="$work/f"; mkdir -p "$f/system/system/bin" "$f/system/etc" "$f/config"
+for bin in init servicemanager surfaceflinger; do : > "$f/system/system/bin/$bin"; done
+printf 'ro.product.device=marble\n' > "$f/system/etc/build.prop"
+for i in $(seq 1 55); do : > "$f/system/etc/f$i.conf"; done
+{
+    printf '/ 0 0 0755\n'
+    printf '/system 0 0 0755\n'
+    printf '/system/bin 0 2000 0755\n'
+    printf '/system/bin/init 0 2000 0755\n'
+    printf '/system/bin/servicemanager 0 2000 0755\n'
+    printf '/system/bin/surfaceflinger 0 2000 0755\n'
+    printf '/etc 0 0 0755\n'
+    printf '/etc/build.prop 0 0 0644\n'
+    for i in $(seq 1 55); do printf '/etc/f%s.conf 0 0 0644\n' "$i"; done
+} > "$f/config/system_fs_config"
+{
+    printf '/system u:object_r:system_file:s0\n'
+    printf '/system/bin u:object_r:system_file:s0\n'
+    for bin in init servicemanager surfaceflinger; do
+        printf '/system/bin/%s u:object_r:system_file:s0\n' "$bin"
+    done
+    printf '/etc u:object_r:system_file:s0\n'
+    printf '/etc/build.prop u:object_r:system_file:s0\n'
+    for i in $(seq 1 55); do printf '/etc/f%s.conf u:object_r:system_file:s0\n' "$i"; done
+} > "$f/config/system_file_contexts"
+( python3 "$exe" normalize "$f" system ) >"$work/f.norm" 2>&1 && rc_f=0 || rc_f=$?
+( python3 "$exe" verify "$f" system ) >"$work/f.ver" 2>&1 && rc_fv=0 || rc_fv=$?
+
 echo "--- case A normalize"; cat "$work/a.norm"
 echo "--- case A verify";    cat "$work/a.ver"
 echo "--- case B normalize"; cat "$work/b.norm"
@@ -129,6 +160,8 @@ echo "--- case C normalize"; cat "$work/c.norm"
 echo "--- case C verify";    cat "$work/c.ver"
 echo "--- case D verify";    cat "$work/d.ver"
 echo "--- case E prep";      cat "$work/e.out"
+echo "--- case F normalize"; cat "$work/f.norm"
+echo "--- case F verify";    cat "$work/f.ver"
 
 check "stripped keys normalize" test "$rc_a" = 0
 check "stripped keys report full match" grep -qE 'fs_config 64/64, file_contexts 64/64' "$work/a.norm"
@@ -146,6 +179,10 @@ check "system_file-only labels are rejected" test "$rc_d" = 1
 check "system_file-only message names the binaries" grep -q 'core system binaries are labeled system_file' "$work/d.ver"
 check "prep_config aborts on empty fs_config" test "$rc_e" = 1
 check "prep_config message is explicit" grep -q 'fs_config is empty/missing' "$work/e.out"
+check "nested donor tree normalizes" test "$rc_f" = 0
+check "nested keys use the full tree path" grep -qx 'system/system/bin/init 0 2000 0755' "$f/config/system_fs_config"
+check "nested all-system_file labels are rejected" test "$rc_fv" = 1
+check "nested guard names the real paths" grep -q 'core system binaries are labeled system_file (system/bin/init' "$work/f.ver"
 
 # --- optional round trip with a real mkfs.erofs: normalized keys must reach the
 #     image as uid/gid/mode and labels (set EROFS_TEST_DIR to the static tools)

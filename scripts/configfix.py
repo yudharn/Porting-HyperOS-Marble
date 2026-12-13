@@ -40,7 +40,7 @@ EXEC_LABELS = {
     "bin/init": "init_exec",
     "bin/servicemanager": "servicemanager_exec",
     "bin/surfaceflinger": "surfaceflinger_exec",
-    "bin/keystore2": "keystore_exec",
+    "bin/keystore2": "keystore",
     "bin/logd": "logd_exec",
     "bin/vold": "vold_exec",
 }
@@ -184,9 +184,13 @@ def verify(root, name):
 
     if name == "system":
         same = []
-        for rel, want in EXEC_LABELS.items():
-            if rel not in rels:
+        for suffix, want in EXEC_LABELS.items():
+            # the donor system image can nest the whole tree one level down
+            # (root/system/bin/init -> rel "system/bin/init"), so match by suffix
+            matches = [r for r in rels if r == suffix or r.endswith("/" + suffix)]
+            if not matches:
                 continue
+            rel = min(matches, key=len)
             value = pick(fc_cfg, name, rel) or ""
             label = value.split()[0] if value.split() else ""
             if label == "u:object_r:system_file:s0":
