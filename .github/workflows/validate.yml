@@ -41,6 +41,11 @@ jobs:
       - name: arch64 auto-detect regression test
         run: bash tests/test_arch64_autodetect.sh
 
+      - name: fs_config / file_contexts regression test
+        # Issue #2: an extractor that writes keys without the mount point made
+        # both repackers fall back to root:root + u:object_r:system_file.
+        run: bash tests/test_configfix.sh
+
       - name: Repack verification regression test
         # Ubuntu's erofs-utils 1.7.1 is built without libselinux, so it has no
         # --fs-config-file/--file-contexts. Use the same static build as the port
@@ -64,6 +69,7 @@ jobs:
           [ -n "$mkfs" ] || { echo "mkfs.erofs not found in $asset"; exit 1; }
           chmod +x "$(dirname "$mkfs")"/*
           EROFS_TEST_DIR="$(dirname "$mkfs")" bash "$GITHUB_WORKSPACE/tests/test_repack_verify.sh"
+          EROFS_TEST_DIR="$(dirname "$mkfs")" bash "$GITHUB_WORKSPACE/tests/test_configfix.sh"
 
       - name: Python compile + pyflakes
         run: |

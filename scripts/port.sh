@@ -371,6 +371,28 @@ verify_extract() { # root name -> 0 if complete
     return 0
 }
 
+# extract.erofs writes the fs_config/file_contexts keys with the mount point
+# stripped ("/bin/init"), while fspatch/contextpatch, e2fsdroid and mkfs.erofs
+# look them up with it ("system/bin/init"). If that mismatch is not repaired,
+# every lookup misses and both repackers fall back to uid/gid 0:0 and
+# u:object_r:system_file for every file: the image repacks fine and cannot boot
+# (issue #2). configfix.py rewrites the keys and refuses a config that does not
+# match the extracted tree. Ext4 (imgextractor) keys are already correct.
+config_rewrite() { # root name
+    local root=$1 name=$2 logf line
+    logf="$WORK/config_${name}_$(basename "$root").log"
+    if ! python3 "$SCRIPT_DIR/configfix.py" normalize "$root" "$name" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "$name: fs_config/file_contexts do not match the extracted tree -> labels/owners would be lost (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "  $line"; done < "$logf"
+    if ! python3 "$SCRIPT_DIR/configfix.py" verify "$root" "$name" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "$name: fs_config/file_contexts are incomplete or lost the SELinux labels (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "  $line"; done < "$logf"
+}
+
 extract_img() { # img out_root
     local img=$1 root=$2 t name lg thr tl ok=0 tools=()
     name=$(basename "$img" .img)
@@ -388,25 +410,35 @@ extract_img() { # img out_root
                 # timeout: a stuck extractor counts as failed -> try the next extractor
                 if timeout "${EXTRACT_TIMEOUT:-1800}" "$tl" -x -i "$img" -o "$root" -T"$thr" > "$lg" 2>&1 \
                         && verify_extract "$root" "$name"; then
-                    ok=1; log "  $name extracted with $tl"; break
+                    ok=1; log "  $name extracted with $tl"
+                    config_rewrite "$root" "$name"
+                    break
                 fi
                 warn "$name: extractor $tl failed/incomplete, log:"
                 tail -n 15 "$lg" >&2
             done ;;
         ext)
             python3 "$PYBIN/imgextractor/imgextractor.py" "$img" "$root" > "$lg" 2>&1 || true
-            if verify_extract "$root" "$name"; then ok=1; else tail -n 15 "$lg" >&2; fi ;;
+            if verify_extract "$root" "$name"; then ok=1; config_rewrite "$root" "$name"; else tail -n 15 "$lg" >&2; fi ;;
         *)  die "unknown fs type for $name.img: '$t'" ;;
     esac
     [[ $ok == 1 ]] || die "extract $name.img failed/incomplete (type $t). See the log above."
 }
 
 prep_config() { # root name
-    local root=$1 name=$2
+    local root=$1 name=$2 fsc fcc
+    fsc="$root/config/${name}_fs_config"
+    fcc="$root/config/${name}_file_contexts"
+    # The repackers take uid/gid/mode from fs_config and the SELinux label from
+    # file_contexts; with an empty file both silently fall back to root:root and
+    # u:object_r:system_file. That produces a flashable image that cannot boot,
+    # so an empty config aborts the build instead (issue #2).
+    [[ -s $fsc ]] || die "$name: fs_config is empty/missing -> repack would lose every owner/mode (do not flash this build)"
+    [[ -s $fcc ]] || die "$name: file_contexts is empty/missing -> repack would label every file system_file (do not flash this build)"
     mkdir -p "$root/$name/lost+found"
     touch -t 200901010000.00 "$root/$name/lost+found"
-    python3 "$PYBIN/fspatch.py"     "$root/$name" "$root/config/${name}_fs_config"    >/dev/null
-    python3 "$PYBIN/contextpatch.py" "$root/$name" "$root/config/${name}_file_contexts" >/dev/null
+    python3 "$PYBIN/fspatch.py"     "$root/$name" "$fsc" >/dev/null
+    python3 "$PYBIN/contextpatch.py" "$root/$name" "$fcc" >/dev/null
 }
 
 # count regular files inside an EROFS image (dump.erofs -S). Empty output if unavailable.
@@ -430,6 +462,12 @@ repack_erofs() { # root name out_img
             "$img" "$root/$name" > "$lg" 2>&1; then
         tail -n 20 "$lg" >&2
         die "mkfs.erofs $name failed (the image would be incomplete -> bootloop). Log: $lg"
+    fi
+    # mkfs.erofs only warns (and uses the built-in defaults) when a path is not
+    # in fs_config: that is exactly how every file ended up root:root in issue #2.
+    if grep -qE 'failed to (find|lookup)' "$lg"; then
+        grep -E 'failed to (find|lookup)' "$lg" | head -n 5 >&2
+        die "mkfs.erofs $name: fs_config lookup failed -> files would be packed with default owner/mode (do not flash this build). Log: $lg"
     fi
     # a "successful" mkfs is not proof that every file made it into the image
     src_n=$(find "$root/$name" -type f | wc -l)

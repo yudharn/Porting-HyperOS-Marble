@@ -142,6 +142,20 @@ A donor whose `system/lib` is empty (or whose `ro.system.product.cpu.abilist` ha
 
 The build can succeed (zip created, integrity OK) while these warnings remain; they describe donor compatibility, not a failure of the porting script.
 
+### SELinux labels and owners
+
+The repackers take uid/gid/mode from `fs_config` and the SELinux label from `file_contexts`. `extract.erofs` builds disagree on the key format: the toolkit's extractor writes `system/bin/init`, while the 2.0.0 build from erofs-utils 1.9.4 writes `/bin/init` (mount point stripped). With the second form every lookup in `fspatch.py`/`contextpatch.py` missed, so both `e2fsdroid` and `mkfs.erofs` fell back to `root:root` and `u:object_r:system_file` for **every** file. The images packed and flashed fine and could not boot with SELinux enforcing (issue #2).
+
+The build now normalizes the keys right after extraction, verifies `fs_config`/`file_contexts` against the extracted tree, and aborts before repacking if either one is empty or lost the labels. The log shows the result per partition:
+
+```
+configfix: system: fs_config 3976/3976, file_contexts 3976/3976 entries matched
+```
+
+A following `configs look sane (...)` line reports how many files and distinct SELinux labels it found.
+
+If you see `matched less than half of the paths` or `fs_config is empty`, the build stops on purpose: the resulting image would not boot. The check runs on every partition that gets rebuilt, including `vendor`/`odm` from the base.
+
 ## Flashing
 
 1. Before flashing, check the SHA-256 of the downloaded zip against the `.sha256` published next to it:

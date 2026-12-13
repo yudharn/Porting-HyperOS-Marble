@@ -92,10 +92,19 @@ printf 'testp 0 0 0755\n' > "$bad/config/testp_fs_config"
 for i in $(seq 1 300); do : > "$bad/testp/empty$i"; printf 'testp/empty%s 0 0 0644\n' "$i" >> "$bad/config/testp_fs_config"; done
 ( verify_extract "$bad" testp ) >"$work/d.out" 2>&1 && rc_d=0 || rc_d=$?
 
+# --- case E: mkfs.erofs succeeds but complains that a path is missing from
+# fs_config: it would pack the default root:root, so the build must abort
+printf '%s\n' '#!/usr/bin/env bash' \
+    'echo "failed to find testp/overlay in canned fs_config" >&2' \
+    'exec "'"$erofs_dir"'/mkfs.erofs" "$@"' > "$work/fakebin/mkfs.erofs"
+chmod +x "$work/fakebin/mkfs.erofs"
+( PATH="$work/fakebin:$PATH"; repack_erofs "$root" testp "$work/misscfg.img" ) >"$work/e.out" 2>&1 && rc_e=0 || rc_e=$?
+
 echo "--- case A (log)"; cat "$work/a.out"
 echo "--- case B (log)"; cat "$work/b.out"
 echo "--- case C (log)"; cat "$work/c.out"
 echo "--- case D (log)"; cat "$work/d.out"
+echo "--- case E (log)"; cat "$work/e.out"
 
 check "good pack succeeds" test "$rc_a" = 0
 check "good pack keeps every file" test "$count_a" = "$count_src"
@@ -106,5 +115,7 @@ check "mkfs failure aborts the build" test "$rc_c" = 1
 check "mkfs failure message is explicit" grep -q 'mkfs.erofs testp failed' "$work/c.out"
 check "all-empty extraction is rejected" test "$rc_d" = 1
 check "all-empty extraction message is explicit" grep -q 'files are empty' "$work/d.out"
+check "config lookup warning aborts the build" test "$rc_e" = 1
+check "config lookup message is explicit" grep -q 'fs_config lookup failed' "$work/e.out"
 
 exit "$fail"
