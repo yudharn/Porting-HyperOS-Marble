@@ -796,7 +796,7 @@ kernel_note() {
     if [[ -n $BOOT_IMG ]]; then
         log "kernel: Android $sdk donor, BOOT_IMG is set -> it must provide epoll_pwait2 (a 5.10 kernel with the backport, e.g. Glow-Kernel 5.10.265, is enough)"
     else
-        warn "kernel: Android $sdk donor -> the framework calls epoll_pwait2 (Linux 5.11+), the base boot.img kernel (5.10.236) does not. RenderThread logs 'Poll failed ... Function not implemented' and the boot hangs. Set BOOT_IMG to a kernel that provides it (Glow-Kernel 5.10.265 is confirmed working), see README Troubleshooting"
+        warn "kernel: Android $sdk donor -> the framework calls epoll_pwait2 (Linux 5.11+), the base boot.img kernel (5.10.236) does not. RenderThread logs 'Poll failed ... Function not implemented' and the boot hangs. Set BOOT_IMG to a kernel that provides it (Glow-Kernel 5.10.265 is confirmed working), see README, If it bootloops"
     fi
 }
 
