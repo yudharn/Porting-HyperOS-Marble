@@ -56,6 +56,11 @@ jobs:
         # system_server before zygote.
         run: bash tests/test_google_overlays.sh
 
+      - name: iorapd prop regression test
+        # Issue #2: an A17 donor's PrereadEnable=true starts iorapd, which
+        # crash-loops without /dev/iorap_dev on the marble 5.10 kernel.
+        run: bash tests/test_iorapd.sh
+
       - name: Repack verification regression test
         # Ubuntu's erofs-utils 1.7.1 is built without libselinux, so it has no
         # --fs-config-file/--file-contexts. Use the same static build as the port

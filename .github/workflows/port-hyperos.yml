@@ -61,6 +61,15 @@ on:
           - auto
           - "off"
           - base32
+      iorapd:
+        description: "persist.sys.stability.PrereadEnable: auto = force false for Android 17 donors (iorapd needs /dev/iorap_dev, which the marble 5.10 kernel lacks) | keep = leave the donor value | off = force false for any donor"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - keep
+          - "off"
       boot_img_url:
         description: "Custom boot.img URL (kernel). Empty (default) = stock marble kernel from the base ROM, safest for a first flash. Android 17 donors need a kernel with epoll_pwait2 (Glow-Kernel 5.10.265 works). Melt-Rebase example: https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/boot.img"
         required: false
@@ -271,6 +280,7 @@ jobs:
           INSTALLER: ${{ inputs.installer }}
           ARCH64_RUNTIME: ${{ inputs.arch64_runtime }}
           BOOT_IMG: ${{ inputs.boot_img_url }}
+          IORAPD: ${{ inputs.iorapd }}
           CAMERA_APK: ${{ inputs.camera_apk_url }}
           GALLERY_APK: ${{ inputs.gallery_apk_url }}
           MEDIAEDITOR_APK: ${{ inputs.mediaeditor_apk_url }}
@@ -363,6 +373,7 @@ jobs:
           UNLOCK_FEATURES: ${{ inputs.unlock_features }}
           INSTALLER: ${{ inputs.installer }}
           ARCH64_RUNTIME: ${{ inputs.arch64_runtime }}
+          IORAPD: ${{ inputs.iorapd }}
         run: |
           {
             echo "## Port HyperOS -> ${TARGET_DEVICE}"
@@ -378,6 +389,7 @@ jobs:
             echo "| Debug ADB | ${DEBUG_ADB} |"
             echo "| Installer | ${INSTALLER} |"
             echo "| arch64 runtime | ${ARCH64_RUNTIME:-auto} |"
+            echo "| iorapd prop | ${IORAPD:-auto} |"
             echo "| Unlock features | ${UNLOCK_FEATURES:-default} |"
             if ls out/*.sha256 >/dev/null 2>&1; then
               echo

@@ -58,6 +58,7 @@ DEBLOAT_PACKAGES_FILE=${DEBLOAT_PACKAGES_FILE:-}   # default: <repo>/debloat_pac
 DEBLOAT_PRESET=${DEBLOAT_PRESET:-none}     # none | safe (= + remove every data-app)
 DEBLOAT_SAFE_KEEP=${DEBLOAT_SAFE_KEEP:-"MIUIGallery"}  # data-app folders not removed by the safe preset
 FIT_FALLBACK_EROFS=${FIT_FALLBACK_EROFS:-false}  # true: super does not fit -> vendor/odm become EROFS automatically. false: build fails with a clear message
+IORAPD=${IORAPD:-auto}                      # persist.sys.stability.PrereadEnable: auto = false for A17 donors (no /dev/iorap_dev) | off = always false | keep = donor value
 EXTRACT_EROFS=${EXTRACT_EROFS:-}           # optional: a newer extract.erofs (tried first)
 WORK=${WORK:-$PWD/work}
 OUT=${OUT:-$PWD/out}
@@ -801,6 +802,52 @@ drop_broken_google_overlays() {
         log "overlay: no Google ext.services/modulemetadata static overlay found"
     elif [[ $removed -eq 0 ]]; then
         log "overlay: every Google static overlay target is installed, nothing dropped"
+    fi
+}
+
+# The donor product prop persist.sys.stability.PrereadEnable=true starts iorapd on
+# Android 17. iorapd needs /dev/iorap_dev, which the marble 5.10 kernel does not
+# provide: init restarts it every few seconds (crash loop, log spam, wasted CPU).
+# It does not block boot, but disabling it avoids the crash loop on every boot.
+# IORAPD: auto = force false for API >= 37 donors | off = force false always | keep = donor value
+iorapd_fix() {
+    local mode=${IORAPD:-auto} key=persist.sys.stability.PrereadEnable f cur sdk
+    case $mode in
+        auto)
+            sdk=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
+            if [[ ${sdk:-0} -lt 37 ]]; then
+                log "props: $key kept from donor (Android ${sdk:-?} is not A17)"
+                return 0
+            fi
+            ;;
+        off) ;;
+        keep)
+            log "props: $key kept from donor (IORAPD=keep)"
+            return 0 ;;
+        *) die "IORAPD=$mode is invalid (use auto, off or keep)" ;;
+    esac
+    local found=0
+    for f in "$P_FS/product/etc/build.prop" "$P_FS/system/system/build.prop" \
+             "$P_FS/system_ext/etc/build.prop" "$P_FS/mi_ext/etc/build.prop"; do
+        [[ -f $f ]] || continue
+        grep -qE "^${key}=" "$f" || continue
+        found=1
+        cur=$(get_prop "$f" "$key")
+        if [[ $cur == false ]]; then
+            log "props: $key already false in ${f#"$P_FS"/}"
+        else
+            set_prop "$f" "$key" false
+            ok "props: $key ${cur:-unset} -> false in ${f#"$P_FS"/} (iorapd needs /dev/iorap_dev, missing on the marble 5.10 kernel)"
+        fi
+    done
+    if [[ $found -eq 0 ]]; then
+        f="$P_FS/product/etc/build.prop"
+        if [[ -f $f ]]; then
+            set_prop "$f" "$key" false
+            ok "props: $key added as false in product/etc/build.prop (iorapd needs /dev/iorap_dev, missing on the marble 5.10 kernel)"
+        else
+            warn "props: $key: product/etc/build.prop missing, iorapd not disabled"
+        fi
     fi
 }
 
@@ -2072,6 +2119,7 @@ main() {
     if is_true "$PROP_MERGE"; then merge_device_props; fi
     patch_props "$donor" "$base_dev"
     props_effective
+    iorapd_fix    # A17 donor: persist.sys.stability.PrereadEnable=false (no /dev/iorap_dev on 5.10)
     kernel_note   # A17 donor: epoll_pwait2 is not in the stock 5.10 kernel (BOOT_IMG)
     if is_true "$OVERLAY_FIX"; then fix_overlays "$donor" "$base_dev"; fi
     report_app_sizes
