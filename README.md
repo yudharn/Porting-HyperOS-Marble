@@ -143,10 +143,11 @@ Required services extension package is missing
 Call to getInstalledModules before metadata loaded
 ```
 
-The build now drops either overlay when the package it references is not installed in the ROM (checked with `scripts/apk_index.py`), and keeps it when the package is there (GMS donor, or copied by `gms_from_base`). The log names the reason:
+The build now drops either overlay when the package it references is not installed in the ROM (APK manifests are read with `scripts/apk_index.py`, and a matching `com.google.android.extservices.apex` / `com.google.android.modulemetadata.apex` also counts as installed), and keeps it when the package is there (GMS donor, or copied by `gms_from_base`). Because `OverlayConfigParser` refuses to boot when `overlay/config/*.xml` lists an overlay APK that is no longer in the `overlay/` directory, the matching `<overlay package="...">` entry is removed from every `overlay/config/*.xml` (including `<merge>`d files) at the same time. The log names the reason:
 
 ```
 overlay: GoogleExtServicesConfigOverlay dropped (com.google.android.ext.services is not in the ROM; its static overlay would crash system_server)
+overlay config: .../product/overlay/config/config.xml: removed com.google.android.overlay.extservicesconfig (1)
 ```
 
 ### Warnings from a 64-bit-only donor
@@ -264,7 +265,7 @@ A few signatures from a HyperOS 3 / Android 17 donor, and what they mean:
 
 - `apexd: Native process 'iorapd' is crashing` repeated, followed by `RescueParty` around 100 s in: the donor's `iorapd` needs `/dev/iorap_dev`, which the marble 5.10 kernel does not provide. Disable the service with `adb shell` after boot, or remove `system_ext/etc/init/init.launch_boost.rc` (and the `iorapd` binary) from the port before flashing.
 - `Poll failed ... Function not implemented` from RenderThread, or a boot that reaches the launcher and then freezes: the framework needs `epoll_pwait2`. Use the custom kernel from **Android 17 donors and the kernel (`epoll_pwait2`)** above.
-- `Required services extension package is missing` or `Call to getInstalledModules before metadata loaded`: a Google static overlay points at a GMS package the donor does not ship. The build now removes those overlays automatically (see **Google static overlays** above); if you are running an older build, remove `product/overlay/GoogleExtServicesConfigOverlay.apk` and `product/overlay/ModuleMetadataGoogleOverlay.apk` by hand.
+- `Required services extension package is missing` or `Call to getInstalledModules before metadata loaded`: a Google static overlay points at a GMS package the donor does not ship. The build now removes those overlays automatically (see **Google static overlays** above); if you are running an older build, remove `product/overlay/GoogleExtServicesConfigOverlay.apk` and `product/overlay/ModuleMetadataGoogleOverlay.apk` **and their `<overlay package="...">` lines in `product/overlay/config/*.xml`** (a dangling entry there stops `OverlayConfigParser` before zygote).
 - `avc: denied { mounton } path="/" ... tcontext=u:object_r:system_file:s0`: the system image root inode is labeled `system_file` instead of `rootfs`. Fixed by the root-label handling in **SELinux labels and owners**; with an older build, `adb shell chcon u:object_r:rootfs:s0 /` (or fix the image's `file_contexts` and reflash) is only a temporary workaround, because the label comes back on the next build.
 
 ## Repo layout
@@ -273,6 +274,8 @@ A few signatures from a HyperOS 3 / Android 17 donor, and what they mean:
 .github/workflows/port-hyperos.yml   the main workflow (build)
 .github/workflows/validate.yml       fast checks on push (bash -n, shellcheck, pyflakes)
 scripts/port.sh                      the whole porting process lives here
+scripts/configfix.py                 normalizes fs_config/file_contexts keys and verifies the image root label
+scripts/overlay_config_clean.py      removes a dropped overlay from overlay/config/*.xml
 scripts/lp_tool.py                   reads super & payload.bin metadata
 scripts/fstab_patch.py               patches fstab
 scripts/prop_merge.py                merges marble props into the port
@@ -287,6 +290,8 @@ scripts/jar_smali_patch.py           patches SystemServerImpl in miui-services.j
 tests/test_arch64_sync.sh            regression test for the arch64 base/port config path matching
 tests/test_arch64_runtime.sh         regression test for the 32-bit runtime overlay (linker + libs as real files)
 tests/test_arch64_autodetect.sh      regression test for the 64-bit-only donor detection and ARCH64_RUNTIME=auto decision
+tests/test_configfix.sh              regression test for fs_config/file_contexts keys and the image root label
+tests/test_google_overlays.sh        regression test for dropping broken Google static overlays + their config entries
 scripts/vintf_check.py               checks VINTF, vendor vs framework
 scripts/linker_check.py              checks the libraries vendor needs
 scripts/installer_sanitize.py        makes sure the installer never wipes data

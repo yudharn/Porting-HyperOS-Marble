@@ -755,8 +755,19 @@ fix_overlays() { # donor base
 # Google package is present (GMS donor / gms_from_base), the overlay is kept.
 drop_broken_google_overlays() {
     local f name pkg key need removed=0 found=0
-    local pkgs
+    local pkgs apexes installed
     pkgs=$(python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null | cut -f1 | sort -u)
+    # The Google ExtServices package can also live inside an APEX
+    # (com.google.android.extservices.apex); apk_index only reads APKs, so add
+    # the package when its APEX is present instead of dropping a working overlay.
+    apexes=$(find "$P_FS" -type f -name '*.apex' -printf '%f\n' 2>/dev/null | sort -u)
+    installed=$pkgs
+    if grep -qE '^com\.google\.android\.extservices(@[^/]*)?\.apex$' <<< "$apexes"; then
+        installed+=$'\ncom.google.android.ext.services'
+    fi
+    if grep -qE '^com\.google\.android\.modulemetadata(@[^/]*)?\.apex$' <<< "$apexes"; then
+        installed+=$'\ncom.google.android.modulemetadata'
+    fi
     while IFS= read -r -d '' f; do
         name=$(basename "$f" .apk)
         pkg=$(python3 "$SCRIPT_DIR/apk_index.py" --apk "$f" 2>/dev/null || true)
@@ -769,13 +780,22 @@ drop_broken_google_overlays() {
         fi
         [[ -n $need ]] || continue
         found=$((found + 1))
-        if grep -qxF "$need" <<< "$pkgs"; then
+        if grep -qxF "$need" <<< "$installed"; then
             log "overlay: $name kept ($need is in the ROM)"
             continue
         fi
         rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true
         removed=$((removed + 1))
         ok "overlay: $name dropped ($need is not in the ROM; its static overlay would crash system_server)"
+        # OverlayConfigParser aborts zygote when overlay/config/*.xml still lists
+        # an APK that is no longer in the overlay directory, so remove the entry
+        # together with the APK.
+        if [[ -n $pkg ]]; then
+            python3 "$SCRIPT_DIR/overlay_config_clean.py" "$P_FS" "$pkg" || \
+                warn "overlay: $name dropped but overlay/config cleanup failed -> the dangling entry can stop zygote (OverlayConfigParser)"
+        else
+            warn "overlay: $name dropped but its package name is unreadable -> remove its <overlay> entry from overlay/config manually"
+        fi
     done < <(find "$P_FS" -type f -path '*/overlay/*.apk' -print0 2>/dev/null)
     if [[ $found -eq 0 ]]; then
         log "overlay: no Google ext.services/modulemetadata static overlay found"
