@@ -745,6 +745,61 @@ fix_overlays() { # donor base
     fi
 }
 
+# Static Google framework overlays point a framework config at a GMS package
+# that the donor does not ship when it only carries the sminus variants. With
+# the overlay in place and the package missing, system_server dies before
+# zygote ("Required services extension package is missing" in
+# startBootstrapServices, or "getInstalledModules before metadata loaded" in
+# systemReady) -> bootloop to recovery (issue #2). Drop the overlay instead of
+# leaving a config that references a package that is not in the ROM. When the
+# Google package is present (GMS donor / gms_from_base), the overlay is kept.
+drop_broken_google_overlays() {
+    local f name pkg key need removed=0 found=0
+    local pkgs
+    pkgs=$(python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null | cut -f1 | sort -u)
+    while IFS= read -r -d '' f; do
+        name=$(basename "$f" .apk)
+        pkg=$(python3 "$SCRIPT_DIR/apk_index.py" --apk "$f" 2>/dev/null || true)
+        key="${name,,} ${pkg,,}"
+        need=""
+        if [[ $key == *google* && $key == *extservices* && $key == *overlay* ]]; then
+            need=com.google.android.ext.services
+        elif [[ $key == *google* && $key == *modulemetadata* && $key == *overlay* ]]; then
+            need=com.google.android.modulemetadata
+        fi
+        [[ -n $need ]] || continue
+        found=$((found + 1))
+        if grep -qxF "$need" <<< "$pkgs"; then
+            log "overlay: $name kept ($need is in the ROM)"
+            continue
+        fi
+        rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true
+        removed=$((removed + 1))
+        ok "overlay: $name dropped ($need is not in the ROM; its static overlay would crash system_server)"
+    done < <(find "$P_FS" -type f -path '*/overlay/*.apk' -print0 2>/dev/null)
+    if [[ $found -eq 0 ]]; then
+        log "overlay: no Google ext.services/modulemetadata static overlay found"
+    elif [[ $removed -eq 0 ]]; then
+        log "overlay: every Google static overlay target is installed, nothing dropped"
+    fi
+}
+
+# Android 17 (API 37) framework uses epoll_pwait2, which the Linux kernel only
+# provides from 5.11 on. The marble stock kernel is 5.10.236: RenderThread's
+# poll() fails with EINVAL/"Function not implemented" and the boot hangs at the
+# launcher. Some 5.10 vendors (e.g. Glow-Kernel 5.10.265) backport the syscall;
+# the version alone cannot tell, so only point at the requirement.
+kernel_note() {
+    local sdk
+    sdk=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
+    [[ ${sdk:-0} -ge 37 ]] || return 0
+    if [[ -n $BOOT_IMG ]]; then
+        log "kernel: Android $sdk donor, BOOT_IMG is set -> it must provide epoll_pwait2 (a 5.10 kernel with the backport, e.g. Glow-Kernel 5.10.265, is enough)"
+    else
+        warn "kernel: Android $sdk donor -> the framework calls epoll_pwait2 (Linux 5.11+), the base boot.img kernel (5.10.236) does not. RenderThread logs 'Poll failed ... Function not implemented' and the boot hangs. Set BOOT_IMG to a kernel that provides it (Glow-Kernel 5.10.265 is confirmed working), see README Troubleshooting"
+    fi
+}
+
 # ------------------------------------------------------------------ patch: port
 # donor codename: skip generic names (new HyperOS uses "miproduct" in product)
 detect_donor() {
@@ -1997,6 +2052,7 @@ main() {
     if is_true "$PROP_MERGE"; then merge_device_props; fi
     patch_props "$donor" "$base_dev"
     props_effective
+    kernel_note   # A17 donor: epoll_pwait2 is not in the stock 5.10 kernel (BOOT_IMG)
     if is_true "$OVERLAY_FIX"; then fix_overlays "$donor" "$base_dev"; fi
     report_app_sizes
     gms_from_base   # donor without GMS/Play Store -> copy from the base product (GMS_FROM_BASE=auto|true|false)
@@ -2004,6 +2060,7 @@ main() {
     apply_device_files
     apps_from_url      # Gallery / Editor / Camera from a URL (APPS_FROM_URL), overrides debloat, devices/ and the base
     browser_fallback   # after debloat: ROM without a browser -> install Chrome (BROWSER_FALLBACK=auto|true|false)
+    drop_broken_google_overlays   # GMS static overlays whose package the donor does not ship (issue #2)
     fix_aod_overlay
     millet_fix
     unlock_device_features

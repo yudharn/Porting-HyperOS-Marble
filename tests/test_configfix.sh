@@ -72,7 +72,9 @@ write_contexts() { # root strip mode
     [[ $strip == 1 ]] && pre=""
     {
         printf '/ u:object_r:rootfs:s0\n'
-        printf '%s u:object_r:system_file:s0\n' "${pre:-/}"
+        # only the canonical extractor writes the mount point entry itself;
+        # 1.9.4 has no /system key (the repackers look the root up as /system)
+        [[ $strip == 0 ]] && printf '%s u:object_r:system_file:s0\n' "$pre"
         printf '%s/lost\\+found u:object_r:rootfs:s0\n' "$pre"
         printf '%s/bin u:object_r:system_file:s0\n' "$pre"
         for f in init:init_exec servicemanager:servicemanager_exec surfaceflinger:surfaceflinger_exec; do
@@ -169,6 +171,8 @@ check "stripped fs_config key rewritten" grep -qx 'system/bin/init 0 2000 0755' 
 check "stripped context key rewritten" grep -qx '/system/bin/init u:object_r:init_exec:s0' "$a/config/system_file_contexts"
 check "old stripped key is gone" bash -c "! grep -qx '/bin/init 0 2000 0755' '$a/config/system_fs_config'"
 check "normalized config verifies" test "$rc_av" = 0
+check "image root label is applied to /system" grep -qx '/system u:object_r:rootfs:s0' "$a/config/system_file_contexts"
+check "image root keeps the / entry" grep -qx '/ u:object_r:rootfs:s0' "$a/config/system_file_contexts"
 check "canonical keys are accepted" test "$rc_b" = 0
 check "canonical keys verify" test "$rc_bv" = 0
 check "canonical keys are not duplicated" test "$(grep -c 'system/bin/init ' "$b/config/system_fs_config")" = 1
@@ -177,12 +181,15 @@ check "empty config is refused by verify" test "$rc_cv" = 1
 check "empty config message is explicit" grep -q 'fs_config is empty' "$work/c.ver"
 check "system_file-only labels are rejected" test "$rc_d" = 1
 check "system_file-only message names the binaries" grep -q 'core system binaries are labeled system_file' "$work/d.ver"
+check "wrong image root label is rejected" grep -q 'not u:object_r:rootfs:s0' "$work/d.ver"
 check "prep_config aborts on empty fs_config" test "$rc_e" = 1
 check "prep_config message is explicit" grep -q 'fs_config is empty/missing' "$work/e.out"
 check "nested donor tree normalizes" test "$rc_f" = 0
 check "nested keys use the full tree path" grep -qx 'system/system/bin/init 0 2000 0755' "$f/config/system_fs_config"
 check "nested all-system_file labels are rejected" test "$rc_fv" = 1
 check "nested guard names the real paths" grep -q 'core system binaries are labeled system_file (system/bin/init' "$work/f.ver"
+check "nested image root label is rootfs" grep -qx '/system u:object_r:rootfs:s0' "$f/config/system_file_contexts"
+check "nested internal system dir keeps its label" grep -qx '/system/system u:object_r:system_file:s0' "$f/config/system_file_contexts"
 
 # --- optional round trip with a real mkfs.erofs: normalized keys must reach the
 #     image as uid/gid/mode and labels (set EROFS_TEST_DIR to the static tools)
@@ -202,6 +209,7 @@ if [[ -n ${EROFS_TEST_DIR:-} && -x $EROFS_TEST_DIR/mkfs.erofs && -x $EROFS_TEST_
     check "image keeps gid 2000" grep -q 'Gid: 2000' <<<"$stat_out"
     check "image keeps mode 0755" grep -q 'Access: 0755' <<<"$stat_out"
     check "image keeps init_exec label" grep -q 'init_exec' "$out"/config/*file_contexts
+    check "image root is rootfs" grep -q '^/ u:object_r:rootfs:s0' "$out"/config/*file_contexts
 else
     echo "skip: EROFS_TEST_DIR not set, no erofs round trip"
 fi

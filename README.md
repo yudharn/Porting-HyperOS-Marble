@@ -37,6 +37,7 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
 - **Keyboard:** Gboard is added as a system app, and the Chinese keyboards (Sogou, Baidu, iFlytek) are removed. With no other keyboard left, Gboard becomes the default on its own.
 - **Google apps from the base:** if the donor has no Play Services, GSF or Play Store (typical for China ROMs), they are copied from the base ROM's product partition (`GMS_FROM_BASE=auto`, `GMS_SCOPE=core`). If the donor already has them, nothing is copied.
 - **Chrome when the donor has no browser:** the debloat list removes Xiaomi's browser, so if nothing browser-like is left, Chrome is installed (`BROWSER_FALLBACK=auto`). It comes from `CHROME_APK` (a link to the APK, or to an `.apkm`/`.apks`/`.xapk` bundle, installed with all its splits), or from the base ROM when that is empty. Chrome only works with a Trichrome library of exactly the same version as the one in the donor, so the build compares them first. On a mismatch Chrome is skipped and the log prints the version the donor provides, so you can pick a matching Chrome.
+- **Broken Google static overlays:** `GoogleExtServicesConfigOverlay.apk` and `ModuleMetadataGoogleOverlay.apk` are dropped when the GMS package they point at (`com.google.android.ext.services`, `com.google.android.modulemetadata`) is not installed in the ROM. The donor's sminus packages do not satisfy them, and the stale overlay kills system_server before zygote (see **Google static overlays** below).
 - **Gallery, Editor and Camera from URL:** only the camera is replaced by default (`camera_apk_url`); `gallery_apk_url` and `mediaeditor_apk_url` are empty, so the donor's Gallery is kept and the Editor (removed by debloat) is not reinstalled. Fill those inputs to replace them too (`APPS_FROM_URL`). The app folder is found by package name and replaced completely, the native libs are extracted next to the APK, and for privileged apps a permission allowlist is generated from the APK, so a newer version can't crash system_server on boot. This runs after debloat and after the `devices/` files, so it wins over both (and over the camera taken from marble). If the package inside the APK isn't the expected one, the donor app is left alone.
 - **device_features unlock:** a few extra features are switched on in `marble.xml` and `marblein.xml` (smart FPS at the highest refresh rate, default eye-care mode, AOD fullscreen/always-on). Use the `unlock_features` input to change the list, or `none` to turn it off.
 - **Debloat:** unneeded apps are removed based on `debloat_packages.txt`.
@@ -129,6 +130,25 @@ All links in the defaults point to the `Yudharmdn/boot-melt-rebase` release. The
 
 Yes. The script isn't tied to Android 17. All the checks (VINTF, VNDK, linker) adapt to whatever is in the donor ROM.
 
+### Android 17 donors and the kernel (`epoll_pwait2`)
+
+An Android 17 (API 37) donor's framework calls `epoll_pwait2`, which Linux only provides from 5.11 on. The marble stock kernel is 5.10.236, so RenderThread logs `Poll failed ... Function not implemented` and the boot hangs after the launcher. Set `boot_img_url` to a kernel that provides the syscall. Glow-Kernel v5.3 (5.10.265) is confirmed working by the issue reporter: Qualcomm's 5.10 tree backports the syscall, so a 5.10 kernel can still be enough. The version alone does not tell (5.10.236 and 5.10.265 are the same series), so the build only prints the requirement and does not block a stock kernel. With an Android 16 donor or older, the stock kernel is fine.
+
+### Google static overlays for packages the donor does not ship
+
+Some GMS builds place `GoogleExtServicesConfigOverlay.apk` and `ModuleMetadataGoogleOverlay.apk` in `product/overlay`. They point framework resources at `com.google.android.ext.services` and `com.google.android.modulemetadata`. A donor that only carries the sminus variants (`com.android.ext.services`, `com.android.modulemetadata`) makes system_server die before zygote:
+
+```
+Required services extension package is missing
+Call to getInstalledModules before metadata loaded
+```
+
+The build now drops either overlay when the package it references is not installed in the ROM (checked with `scripts/apk_index.py`), and keeps it when the package is there (GMS donor, or copied by `gms_from_base`). The log names the reason:
+
+```
+overlay: GoogleExtServicesConfigOverlay dropped (com.google.android.ext.services is not in the ROM; its static overlay would crash system_server)
+```
+
 ### Warnings from a 64-bit-only donor
 
 A donor whose `system/lib` is empty (or whose `ro.system.product.cpu.abilist` has no `armeabi-v7a`) runs the 64-bit guide in `port_arch64.sh`. Some warnings are normal there and do not fail the build:
@@ -153,6 +173,14 @@ configfix: system: fs_config 3976/3976, file_contexts 3976/3976 entries matched
 ```
 
 A following `configs look sane (...)` line reports how many files and distinct SELinux labels it found.
+
+The **image root** needs its own label. `e2fsdroid` and `mkfs.erofs` do not look up `/`, they look up the mount point (`/system`), so the label of the root inode is taken from `/system` in `file_contexts`. The old build wrote the extractor's `/` entry only, `contextpatch` then added `/system u:object_r:system_file` and the image root became `system_file`. marble mounts the system image at `/` (system-as-root), so zygote's `mount("/", MS_SLAVE)` was denied (`avc: denied { mounton } path="/" ... tcontext=u:object_r:system_file:s0`) and the phone never left the boot animation. The build now writes the root label to `/`, `/<partition>` and `/<partition>/`, and for `system` it is forced to `u:object_r:rootfs:s0`. The log line ends with the label that will land on the root inode:
+
+```
+configfix: system: configs look sane (3976 files, 41 labels, root u:object_r:rootfs:s0)
+```
+
+If the root label is wrong, `verify` fails with `image root (/system) is labeled ... not u:object_r:rootfs:s0`.
 
 If you see `matched less than half of the paths` or `fs_config is empty`, the build stops on purpose: the resulting image would not boot. The check runs on every partition that gets rebuilt, including `vendor`/`odm` from the base.
 
@@ -231,6 +259,13 @@ grep -iE "FATAL|vintf|avc: denied|init: .*failed|hidl|aidl" boot.log
 ```
 
 If the phone keeps rebooting by itself, boot into OrangeFox and look in `/sys/fs/pstore/`. If the kernel has pstore enabled, the log from the previous boot ends up there.
+
+A few signatures from a HyperOS 3 / Android 17 donor, and what they mean:
+
+- `apexd: Native process 'iorapd' is crashing` repeated, followed by `RescueParty` around 100 s in: the donor's `iorapd` needs `/dev/iorap_dev`, which the marble 5.10 kernel does not provide. Disable the service with `adb shell` after boot, or remove `system_ext/etc/init/init.launch_boost.rc` (and the `iorapd` binary) from the port before flashing.
+- `Poll failed ... Function not implemented` from RenderThread, or a boot that reaches the launcher and then freezes: the framework needs `epoll_pwait2`. Use the custom kernel from **Android 17 donors and the kernel (`epoll_pwait2`)** above.
+- `Required services extension package is missing` or `Call to getInstalledModules before metadata loaded`: a Google static overlay points at a GMS package the donor does not ship. The build now removes those overlays automatically (see **Google static overlays** above); if you are running an older build, remove `product/overlay/GoogleExtServicesConfigOverlay.apk` and `product/overlay/ModuleMetadataGoogleOverlay.apk` by hand.
+- `avc: denied { mounton } path="/" ... tcontext=u:object_r:system_file:s0`: the system image root inode is labeled `system_file` instead of `rootfs`. Fixed by the root-label handling in **SELinux labels and owners**; with an older build, `adb shell chcon u:object_r:rootfs:s0 /` (or fix the image's `file_contexts` and reflash) is only a temporary workaround, because the label comes back on the next build.
 
 ## Repo layout
 

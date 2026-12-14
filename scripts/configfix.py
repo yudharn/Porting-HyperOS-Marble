@@ -24,6 +24,12 @@ configs from the extracted tree and writes one canonical form:
 so fspatch.py / contextpatch.py, e2fsdroid and mkfs.erofs keep the real
 uid/gid/mode/label instead of guessing.
 
+The image root needs special care: the repackers look it up as `/<part>`
+(e.g. `/system`), not as `/`, so the label of the `/` entry is also written to
+`/<part>` and `/<part>/`. On marble the system image is mounted at `/`
+(system-as-root), therefore the system image root is forced to
+`u:object_r:rootfs:s0`; without it zygote cannot mount `/` as MS_SLAVE.
+
 Usage:
     configfix.py normalize <root> <name>   # rewrite both configs
     configfix.py verify    <root> <name>   # fail if labels/owners look lost
@@ -122,9 +128,37 @@ def normalize(root, name):
     if root_fs is None:
         root_fs = "0 0 0755"
     fs_out["/"] = root_fs
+
+    # Root inode label. file_contexts uses "/" for the root of the image, but
+    # e2fsdroid and mkfs.erofs look the root inode up under the mount point
+    # ("/system"): with only the "/" entry, contextpatch added "/system
+    # u:object_r:system_file" and the image root stayed system_file. marble
+    # mounts the system image at "/" (system-as-root), so zygote then fails
+    # mount("/", MS_SLAVE) with a mounton denial and never starts (issue #2).
+    # Write the root label to "/", "/<part>" and "/<part>/".
+    # For a nested image (root/system/bin/init) "/<part>" in the extractor
+    # output is the real "system" directory, so it must not be used as the
+    # root label: only the "/" entry describes the image root there.
+    nested = name in rels
     root_fc = fc_in.get("/")
+    if root_fc is None and not nested:
+        # imgextractor also writes the mount point entry (from lost+found)
+        root_fc = fc_in.get("/" + name) or fc_in.get("/" + name + "/")
+    if name == "system":
+        want = "u:object_r:rootfs:s0"
+        got = (root_fc or "").split()[0] if root_fc else ""
+        if got != want:
+            if got:
+                print("configfix: system: image root label %s -> %s "
+                      "(marble mounts the system image at /)" % (got, want))
+            else:
+                print("configfix: system: image root label missing from the extractor "
+                      "config, using %s" % want)
+        root_fc = want
     if root_fc is not None:
         fc_out["/"] = root_fc
+        fc_out[escape("/%s" % name)] = root_fc
+        fc_out[escape("/%s/" % name)] = root_fc
 
     total = len(rels)
     print("configfix: %s: fs_config %d/%d, file_contexts %d/%d entries matched"
@@ -174,6 +208,18 @@ def verify(root, name):
             if have < len(rels) * 9 // 10:
                 errors.append("%s covers %d of %d files" % (kind, have, len(rels)))
 
+    # the repackers label the image root with the mount point entry, not "/"
+    root_key = "/" + name
+    root_val = fc_cfg.get(root_key) or fc_cfg.get(root_key + "/")
+    if not root_val:
+        errors.append("no file_contexts entry for the image root (%s) -> the root "
+                      "inode would be left unlabeled" % root_key)
+    elif name == "system":
+        got = root_val.split()[0]
+        if got != "u:object_r:rootfs:s0":
+            errors.append("image root (%s) is labeled %s, not u:object_r:rootfs:s0 -> "
+                          "zygote cannot mount / as MS_SLAVE" % (root_key, got))
+
     labels = {v.split()[0] for v in fc_cfg.values() if v.split()}
     if len(rels) > 100 and len(labels) == 1:
         msg = "every file has the same SELinux label '%s'" % next(iter(labels))
@@ -206,7 +252,8 @@ def verify(root, name):
         for err in errors:
             print("configfix: %s: %s" % (name, err), file=sys.stderr)
         return 1
-    print("configfix: %s: configs look sane (%d files, %d labels)" % (name, len(rels), len(labels)))
+    print("configfix: %s: configs look sane (%d files, %d labels, root %s)"
+          % (name, len(rels), len(labels), root_val.split()[0] if root_val else "missing"))
     return 0
 
 

@@ -62,7 +62,7 @@ on:
           - "off"
           - base32
       boot_img_url:
-        description: "Custom boot.img URL (kernel). Empty (default) = stock marble kernel from the base ROM, safest for a first flash. Melt-Rebase example: https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/boot.img"
+        description: "Custom boot.img URL (kernel). Empty (default) = stock marble kernel from the base ROM, safest for a first flash. Android 17 donors need a kernel with epoll_pwait2 (Glow-Kernel 5.10.265 works). Melt-Rebase example: https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/boot.img"
         required: false
         default: ""
         type: string

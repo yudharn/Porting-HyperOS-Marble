@@ -46,6 +46,12 @@ jobs:
         # both repackers fall back to root:root + u:object_r:system_file.
         run: bash tests/test_configfix.sh
 
+      - name: Google static overlay regression test
+        # Issue #2: GoogleExtServicesConfigOverlay.apk / ModuleMetadataGoogleOverlay.apk
+        # point config_* at a GMS package the donor may not ship, which kills
+        # system_server before zygote.
+        run: bash tests/test_google_overlays.sh
+
       - name: Repack verification regression test
         # Ubuntu's erofs-utils 1.7.1 is built without libselinux, so it has no
         # --fs-config-file/--file-contexts. Use the same static build as the port
