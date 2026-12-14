@@ -61,6 +61,15 @@ on:
           - auto
           - "off"
           - base32
+      shared_lib_fix:
+        description: "Android 17 rejects donor multiArch APKs that only ship 64-bit libs (e.g. com.xiaomi.continuity.sdkapp), which breaks com.android.phone. auto = add a legacy shared-library mapping for API 37+ donors | true = always | false = off"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - "true"
+          - "false"
       iorapd:
         description: "persist.sys.stability.PrereadEnable: auto = force false for Android 17 donors (iorapd needs /dev/iorap_dev, which the marble 5.10 kernel lacks) | keep = leave the donor value | off = force false for any donor"
         required: false
@@ -281,6 +290,7 @@ jobs:
           ARCH64_RUNTIME: ${{ inputs.arch64_runtime }}
           BOOT_IMG: ${{ inputs.boot_img_url }}
           IORAPD: ${{ inputs.iorapd }}
+          SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
           CAMERA_APK: ${{ inputs.camera_apk_url }}
           GALLERY_APK: ${{ inputs.gallery_apk_url }}
           MEDIAEDITOR_APK: ${{ inputs.mediaeditor_apk_url }}
@@ -374,6 +384,7 @@ jobs:
           INSTALLER: ${{ inputs.installer }}
           ARCH64_RUNTIME: ${{ inputs.arch64_runtime }}
           IORAPD: ${{ inputs.iorapd }}
+          SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
         run: |
           {
             echo "## Port HyperOS -> ${TARGET_DEVICE}"
@@ -390,6 +401,7 @@ jobs:
             echo "| Installer | ${INSTALLER} |"
             echo "| arch64 runtime | ${ARCH64_RUNTIME:-auto} |"
             echo "| iorapd prop | ${IORAPD:-auto} |"
+            echo "| shared libs | ${SHARED_LIB_FIX:-auto} |"
             echo "| Unlock features | ${UNLOCK_FEATURES:-default} |"
             if ls out/*.sha256 >/dev/null 2>&1; then
               echo

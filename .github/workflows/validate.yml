@@ -61,6 +61,11 @@ jobs:
         # crash-loops without /dev/iorap_dev on the marble 5.10 kernel.
         run: bash tests/test_iorapd.sh
 
+      - name: shared-library multiArch fallback regression test
+        # Issue #2: A17 rejects a donor multiArch APK with only 64-bit libs on a
+        # 64-32 target, which leaves com.android.phone without any shared library.
+        run: bash tests/test_shared_lib_fix.sh
+
       - name: Repack verification regression test
         # Ubuntu's erofs-utils 1.7.1 is built without libselinux, so it has no
         # --fs-config-file/--file-contexts. Use the same static build as the port

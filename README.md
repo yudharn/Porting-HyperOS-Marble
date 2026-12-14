@@ -77,6 +77,7 @@ A few things are done this way on purpose:
 | `ext4_partitions` | default `system system_ext mi_ext vendor odm vendor_dlkm`: these partitions are EXT4 and can be edited directly on the phone. Anything not listed becomes EROFS (read-only). `vendor_dlkm` is rebuilt from the base as EXT4 too. `product` is left out because as EXT4 it alone is ~4.9 GB and super does not fit; add it if you really need product rw, but then you must debloat or drop another partition. If a donor does not fit, the build fails with a message instead of silently switching to EROFS (see *When the super partition is full* below) |
 | `installer` | `base` reuses the META-INF from the base ROM, so the base must be a recovery zip (xiaomi.eu). `ours` builds the installer from the script and also works with a fastboot ROM or an OTA zip base, but has seen less testing |
 | `arch64_runtime` | `auto` (default) auto-detects a 64-bit-only donor (abilist without `armeabi-v7a` and/or empty `system/lib`) and, when detected, directly runs the whole 64-bit process including the experimental 32-bit runtime overlay: keep the donor 64-bit runtime but overlay the base 32-bit linker + libs into `/system` so the base 32-bit vendor HALs can run. `off` keeps the donor runtime untouched (32-bit runtime warnings are expected). `base32` forces the overlay on. Not tested on a device yet |
+| `shared_lib_fix` | Android 17's strict `multiArch` ABI check rejects a donor APK that declares `multiArch=true` but only ships 64-bit native libs on the 64-32 marble target. Such an APK (e.g. `com.xiaomi.continuity.sdkapp`) is not scanned, so packages that require its shared library lose all their libraries (`com.android.phone` then crashes on `ExtTelephonyManager`). `auto` (default) adds a legacy `<library>` mapping for API 37+ donors, `true` always, `false` off |
 | `iorapd` | `persist.sys.stability.PrereadEnable` in the donor product props. `auto` (default) forces it to `false` for Android 17 donors because `iorapd` needs `/dev/iorap_dev`, which the marble 5.10 kernel does not provide (otherwise it crash-loops every ~5 s). `keep` keeps the donor value, `off` forces `false` for any donor |
 | `boot_img_url` | custom `boot.img` (kernel). Empty (default) = stock marble kernel from the base ROM, the safest choice for a first flash. For the Melt-Rebase kernel, paste its URL: `https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/boot.img` |
 | `camera_apk_url` | `MiuiCamera` APK to install. The default replaces the donor camera with a working one. Empty = keep the camera from the base/donor |
@@ -124,6 +125,7 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `ARCH64_FIX` | `auto` | `auto` applies the 64-bit guide only when the donor is detected 64-bit-only (no `armeabi-v7a` in the abilist and/or empty `system/lib`). `true` forces it, `false` turns it off |
 | `ARCH64_COPY_LIB` | `auto` | `auto` copies the base `system/lib` + `system_ext/lib` 32-bit libs only where the donor has none. `true` overwrites everything, `false` copies nothing |
 | `ARCH64_RUNTIME` | `auto` | inside the 64-bit flow: `auto` overlays the base 32-bit `linker` + libs into `/system` when a 64-bit-only donor is detected (experimental), `base32` forces the overlay, `off` keeps the donor runtime untouched. The workflow input `arch64_runtime` sets this |
+| `SHARED_LIB_FIX` | `auto` | `auto` adds a legacy shared-library mapping in `system_ext/etc/permissions` for Android 17 donors when a `multiArch` APK has only 64-bit libs, `true` always, `false` off. The workflow input `shared_lib_fix` sets this |
 | `IORAPD` | `auto` | `persist.sys.stability.PrereadEnable`: `auto` sets it to `false` for Android 17 (API 37) donors so `iorapd` does not crash-loop, `off` sets `false` for every donor, `keep` leaves the donor value. The workflow input `iorapd` sets this |
 
 All links in the defaults point to the `Yudharmdn/boot-melt-rebase` release. The links are checked in stage 0/7, so a dead link fails the build in seconds instead of after 20 minutes. Links must be direct HTTP(S) URLs; Google Drive or MediaFire share pages are not supported (the HTML page would be downloaded instead of the file). There is also `APPS_FORCE=true` (script only) to install an APK whose package name is not the expected one, and `CHROME_FORCE=true` to install Chrome even when the Trichrome version does not match (it will not run).
@@ -139,6 +141,20 @@ An Android 17 (API 37) donor's framework calls `epoll_pwait2`, which Linux only 
 ### Android 17 donors and `iorapd`
 
 An Android 17 donor's `product/etc/build.prop` defaults to `persist.sys.stability.PrereadEnable=true`, which starts `iorapd`. `iorapd` needs `/dev/iorap_dev`; neither the stock 5.10.236 kernel nor Glow-Kernel 5.10.265/275 ships that driver, so `iorapd` exits with status 1 and init restarts it every ~5 seconds (88 lines in one boot, reported on-device). It does not block boot by itself, but it wastes CPU/battery and fills the log. With the default `iorapd=auto` the build sets the prop to `false` for Android 17 donors; older donors keep their donor value. Use `iorapd=keep` to leave the donor value untouched, or `off` to force `false` for any donor. No rc editing is needed.
+
+### Android 17 and 64-bit-only `multiArch` shared libraries
+
+Android 17 enforces `PackageAbiHelperImpl.maybeThrowExceptionForMultiArchCopy()` for `multiArch` shared-library APKs: an APK that has `multiArch=true` but only ships one ABI cannot be scanned on a device that natively supports both 64-bit and 32-bit ABIs. A donor such as `hongkong-ota_full-OS4.0.27.0.XFRCNXM` ships `product/app/LyraSdkSpp/LyraSdkSpp.apk` (`com.xiaomi.continuity.sdkapp`, shared library `continuity_sdk_app`) with only `lib/arm64-v8a`. The package fails the scan, so `com.android.phone`, which requires `continuity_sdk_app`, gets an empty shared-library classpath and crashes with `NoClassDefFoundError: Lcom/qti/extphone/ExtTelephonyManager`.
+
+With the default `shared_lib_fix=auto`, API 37+ donors get a generated `system_ext/etc/permissions/hyperos-port-shared-libs.xml`:
+
+```xml
+<permissions>
+    <library name="continuity_sdk_app" file="/product/app/LyraSdkSpp/LyraSdkSpp.apk" />
+</permissions>
+```
+
+`SystemConfig` then registers the library against the APK directly (legacy shared-library path), even though the package itself is not installed; the phone process can load its classes. `true` applies the same mapping for older donors, `false` disables it. This was tested live by the issue reporter on the Dec-14 build: Phone stays up, both SIMs load and the IMEI is readable. The package is still not installed as a package, only available as a classpath library.
 
 ### Google static overlays for packages the donor does not ship
 
@@ -270,6 +286,7 @@ If the phone keeps rebooting by itself, boot into OrangeFox and look in `/sys/fs
 A few signatures from a HyperOS 3 / Android 17 donor, and what they mean:
 
 - `apexd: Native process 'iorapd' is crashing` repeated every ~5 s: the donor's `iorapd` needs `/dev/iorap_dev`, which the marble 5.10 kernel does not provide. It does not block boot, but it crash-loops and spams the log. The build sets `persist.sys.stability.PrereadEnable=false` for Android 17 donors by default (`iorapd=auto`); with an older build or `iorapd=keep`, set it to `false` (or use `iorapd=off`), or remove `system_ext/etc/init/init.launch_boost.rc` (and the `iorapd` binary) from the port.
+- `com.android.phone` crash-loops with `NoClassDefFoundError: Lcom/qti/extphone/ExtTelephonyManager` while Settings loads the same class: a donor `multiArch` shared-library APK with only 64-bit libs was rejected by the Android 17 ABI check, so Phone lost all shared libraries. The build now adds the legacy mapping automatically (`shared_lib_fix=auto`, see **Android 17 and 64-bit-only `multiArch` shared libraries** above).
 - `Poll failed ... Function not implemented` from RenderThread, or a boot that reaches the launcher and then freezes: the framework needs `epoll_pwait2`. Use the custom kernel from **Android 17 donors and the kernel (`epoll_pwait2`)** above.
 - `Required services extension package is missing` or `Call to getInstalledModules before metadata loaded`: a Google static overlay points at a GMS package the donor does not ship. The build now removes those overlays automatically (see **Google static overlays** above); if you are running an older build, remove `product/overlay/GoogleExtServicesConfigOverlay.apk` and `product/overlay/ModuleMetadataGoogleOverlay.apk` **and their `<overlay package="...">` lines in `product/overlay/config/*.xml`** (a dangling entry there stops `OverlayConfigParser` before zygote).
 - `avc: denied { mounton } path="/" ... tcontext=u:object_r:system_file:s0`: the system image root inode is labeled `system_file` instead of `rootfs`. Fixed by the root-label handling in **SELinux labels and owners**; with an older build, `adb shell chcon u:object_r:rootfs:s0 /` (or fix the image's `file_contexts` and reflash) is only a temporary workaround, because the label comes back on the next build.
@@ -299,12 +316,14 @@ tests/test_arch64_autodetect.sh      regression test for the 64-bit-only donor d
 tests/test_configfix.sh              regression test for fs_config/file_contexts keys and the image root label
 tests/test_google_overlays.sh        regression test for dropping broken Google static overlays + their config entries
 tests/test_iorapd.sh                  regression test for gating persist.sys.stability.PrereadEnable (iorapd)
+tests/test_shared_lib_fix.sh          regression test for the multiArch 64-bit-only shared-library fallback
 scripts/vintf_check.py               checks VINTF, vendor vs framework
 scripts/linker_check.py              checks the libraries vendor needs
 scripts/installer_sanitize.py        makes sure the installer never wipes data
 scripts/sparse_split.py              splits super into super.img.0..N (only with SUPER_SINGLE=false)
 scripts/apk_index.py                 reads package names from APKs
 scripts/apk_static_lib.py            reads static shared library info (Trichrome) from an APK
+scripts/apk_shared_libs.py           finds 64-bit-only multiArch shared-library APKs (A17 fallback)
 scripts/apk_bundle.py                unpacks an .apkm/.apks/.xapk bundle (base + splits)
 scripts/rom_branding.py              finds "by xiaomi.eu" in app resources and builds the overlay that renames it
 scripts/apk_perms.py                 lists the permissions an APK asks for (builds the privapp allowlist)

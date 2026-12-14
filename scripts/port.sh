@@ -59,6 +59,7 @@ DEBLOAT_PRESET=${DEBLOAT_PRESET:-none}     # none | safe (= + remove every data-
 DEBLOAT_SAFE_KEEP=${DEBLOAT_SAFE_KEEP:-"MIUIGallery"}  # data-app folders not removed by the safe preset
 FIT_FALLBACK_EROFS=${FIT_FALLBACK_EROFS:-false}  # true: super does not fit -> vendor/odm become EROFS automatically. false: build fails with a clear message
 IORAPD=${IORAPD:-auto}                      # persist.sys.stability.PrereadEnable: auto = false for A17 donors (no /dev/iorap_dev) | off = always false | keep = donor value
+SHARED_LIB_FIX=${SHARED_LIB_FIX:-auto}      # A17 strict multiArch check: auto = legacy <library> mapping for 64-bit-only shared-library APKs | true | false
 EXTRACT_EROFS=${EXTRACT_EROFS:-}           # optional: a newer extract.erofs (tried first)
 WORK=${WORK:-$PWD/work}
 OUT=${OUT:-$PWD/out}
@@ -847,6 +848,89 @@ iorapd_fix() {
             ok "props: $key added as false in product/etc/build.prop (iorapd needs /dev/iorap_dev, missing on the marble 5.10 kernel)"
         else
             warn "props: $key: product/etc/build.prop missing, iorapd not disabled"
+        fi
+    fi
+}
+
+# Android 17's strict multiArch ABI check rejects a donor shared-library APK that
+# declares multiArch=true but only ships 64-bit native libs on the 64-32 marble
+# target. The APK is not scanned, so every package that requires its <library>
+# loses all shared libraries (issue #2: com.android.phone requires
+# continuity_sdk_app and then cannot load ExtTelephonyManager). Register the
+# library directly in system_ext/etc/permissions, which SystemConfig accepts even
+# when the providing package itself was not scanned.
+# SHARED_LIB_FIX: auto = only API 37+ donors | true = always | false = off
+shared_lib_fix() {
+    local mode=${SHARED_LIB_FIX:-auto} sdk abilist out dir part xml name path count=0
+    case ${mode,,} in
+        auto)
+            sdk=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
+            if [[ ${sdk:-0} -lt 37 ]]; then
+                log "shared libs: $mode kept (Android ${sdk:-?} is not A17)"
+                return 0
+            fi
+            ;;
+        true|1|yes) ;;
+        false|0|no)
+            log "shared libs: multiArch fallback disabled (SHARED_LIB_FIX=$mode)"
+            return 0 ;;
+        *) die "SHARED_LIB_FIX=$mode is invalid (use auto, true or false)" ;;
+    esac
+    abilist=$(base_hw_prop ro.product.cpu.abilist)
+    [[ -n $abilist ]] || abilist=$(get_prop "$B_FS/product/etc/build.prop" ro.product.cpu.abilist)
+    if [[ -z $abilist ]]; then
+        warn "shared libs: base cpu abilist unknown, multiArch fallback skipped"
+        return 0
+    fi
+    out=$(python3 "$SCRIPT_DIR/apk_shared_libs.py" "$P_FS" --abilist "$abilist") || \
+        die "shared libs: scanning the port APKs failed"
+    if [[ -z $out ]]; then
+        log "shared libs: no 64-bit-only multiArch shared-library APK found (abilist $abilist)"
+        return 0
+    fi
+    if [[ -d $P_FS/system_ext ]]; then
+        part=system_ext
+        dir="$P_FS/system_ext/etc/permissions"
+    else
+        part=system
+        dir="$P_FS/system/system/etc/permissions"
+    fi
+    if [[ ! -d $dir ]]; then
+        warn "shared libs: no system_ext/system permissions directory, mapping skipped"
+        return 0
+    fi
+    xml="$dir/hyperos-port-shared-libs.xml"
+    {
+        printf '<?xml version="1.0" encoding="utf-8"?>\n<permissions>\n'
+        while IFS=$'\t' read -r name path; do
+            [[ -n $name && -n $path ]] || continue
+            printf '    <library name="%s" file="%s" />\n' "$name" "$path"
+            ok "shared libs: legacy library $name -> $path (the multiArch APK lacks a supported 32-bit ABI)"
+            count=$((count + 1))
+        done <<< "$out"
+        printf '</permissions>\n'
+    } > "$xml"
+    if [[ $count -eq 0 ]]; then
+        rm -f "$xml"
+        return 0
+    fi
+    ok "shared libs: wrote ${xml#"$P_FS"/} ($count mapping(s))"
+    # keep the fs_config/file_contexts label of a sibling permissions XML (prep_config
+    # would otherwise guess a label for a file added after extraction)
+    local fsc="$P_FS/config/${part}_fs_config" fcc="$P_FS/config/${part}_file_contexts"
+    local ref="" rel refrel rest label
+    if [[ -f $fsc && -f $fcc ]]; then
+        ref=$(find "$dir" -maxdepth 1 -type f -name '*.xml' ! -name "${xml##*/}" 2>/dev/null | sort | head -n1 || true)
+        if [[ -n $ref ]]; then
+            rel=${xml#"$P_FS"/}; refrel=${ref#"$P_FS"/}
+            rest=$(awk -v k="$refrel" '$1 == k { $1 = ""; sub(/^ /, ""); print; exit }' "$fsc")
+            if [[ -n $rest ]] && ! awk -v k="$rel" '$1 == k { f=1 } END { exit !f }' "$fsc"; then
+                printf '%s %s\n' "$rel" "$rest" >> "$fsc"
+            fi
+            label=$(awk -v k="/$refrel" '$1 == k { $1 = ""; sub(/^ /, ""); print; exit }' "$fcc")
+            if [[ -n $label ]] && ! awk -v k="/$rel" '$1 == k { f=1 } END { exit !f }' "$fcc"; then
+                printf '/%s %s\n' "$rel" "$label" >> "$fcc"
+            fi
         fi
     fi
 }
@@ -2129,6 +2213,7 @@ main() {
     apps_from_url      # Gallery / Editor / Camera from a URL (APPS_FROM_URL), overrides debloat, devices/ and the base
     browser_fallback   # after debloat: ROM without a browser -> install Chrome (BROWSER_FALLBACK=auto|true|false)
     drop_broken_google_overlays   # GMS static overlays whose package the donor does not ship (issue #2)
+    shared_lib_fix # A17 strict multiArch check: workers lose their shared libraries (issue #2)
     fix_aod_overlay
     millet_fix
     unlock_device_features
