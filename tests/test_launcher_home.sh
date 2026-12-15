@@ -149,4 +149,14 @@ check "both launchers: keeps the donor's installed choice" \
 check "both launchers: product build.prop gets the donor's choice" \
     grep -q '^ro.miui.product.home=com.mi.android.globallauncher$' "$P_FS/product/etc/build.prop"
 
+# 5. build.prop without a trailing newline: the appended key must not merge into
+# the last line and drop that property
+mkcase "$work/c5" com.miui.home
+printf '%s' 'ro.product.last=1' > "$P_FS/product/etc/build.prop"
+launcher_home_fix
+check "no trailing newline: last line kept intact" \
+    grep -q '^ro.product.last=1$' "$P_FS/product/etc/build.prop"
+check "no trailing newline: key added on its own line" \
+    grep -q '^ro.miui.product.home=com.miui.home$' "$P_FS/product/etc/build.prop"
+
 exit "$fail"

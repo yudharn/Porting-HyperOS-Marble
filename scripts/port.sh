@@ -104,6 +104,9 @@ set_prop() { # file key value (replace or append)
     if grep -qE "^${ek}=" "$f"; then
         sed -i "s/^${ek}=.*/${k}=${ev}/" "$f"
     else
+        # a prop file without a trailing newline would swallow the new key into its
+        # last line and silently drop that property
+        if [[ -s $f && -n $(tail -c1 "$f") ]]; then printf '\n' >> "$f"; fi
         printf '%s=%s\n' "$k" "$v" >> "$f"
     fi
 }
