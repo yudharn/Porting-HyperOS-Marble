@@ -930,6 +930,9 @@ shared_lib_fix() {
             fi
             label=$(awk -v k="/$refrel" '{ key = $1; gsub(/\\/, "", key); if (key == k) { $1 = ""; sub(/^ /, ""); print; exit } }' "$fcc")
             fckey=$(printf '/%s' "$rel" | sed 's|[^-_/a-zA-Z0-9]|\\&|g')
+            if [[ -z $rest || -z $label ]]; then
+                warn "shared libs: ${refrel} has no fs_config/file_contexts entry, the new XML may get a guessed owner/label"
+            fi
             if [[ -n $label ]] && ! awk -v k="/$rel" '{ key = $1; gsub(/\\/, "", key); if (key == k) { f = 1 } } END { exit !f }' "$fcc"; then
                 printf '%s %s\n' "$fckey" "$label" >> "$fcc"
             fi

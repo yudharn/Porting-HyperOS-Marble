@@ -161,4 +161,11 @@ else
 fi
 check "invalid SHARED_LIB_FIX fails" test "$rc" != 0
 
+# a sibling without config entries must not be silent: the new XML would get a guessed label
+rm -f "$xml"
+printf 'system_ext/etc/permissions/extphonelib.xml 0 0 0644\n' > "$root/config/system_ext_fs_config"
+: > "$root/config/system_ext_file_contexts"
+P_FS="$root" SHARED_LIB_FIX=true shared_lib_fix > "$work/nolabel.out" 2>&1
+check "warns when the sibling has no file_contexts entry" grep -q 'may get a guessed' "$work/nolabel.out"
+
 exit "$fail"
