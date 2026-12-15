@@ -915,9 +915,11 @@ shared_lib_fix() {
     fi
     ok "shared libs: wrote ${xml#"$P_FS"/} ($count mapping(s))"
     # keep the fs_config/file_contexts label of a sibling permissions XML (prep_config
-    # would otherwise guess a label for a file added after extraction)
+    # would otherwise guess a label for a file added after extraction). configfix.py
+    # writes file_contexts keys SELinux-escaped ("foo\.xml"), so the lookup has to
+    # unescape them and the new key is written escaped as well.
     local fsc="$P_FS/config/${part}_fs_config" fcc="$P_FS/config/${part}_file_contexts"
-    local ref="" rel refrel rest label
+    local ref="" rel refrel rest label fckey
     if [[ -f $fsc && -f $fcc ]]; then
         ref=$(find "$dir" -maxdepth 1 -type f -name '*.xml' ! -name "${xml##*/}" 2>/dev/null | sort | head -n1 || true)
         if [[ -n $ref ]]; then
@@ -926,9 +928,10 @@ shared_lib_fix() {
             if [[ -n $rest ]] && ! awk -v k="$rel" '$1 == k { f=1 } END { exit !f }' "$fsc"; then
                 printf '%s %s\n' "$rel" "$rest" >> "$fsc"
             fi
-            label=$(awk -v k="/$refrel" '$1 == k { $1 = ""; sub(/^ /, ""); print; exit }' "$fcc")
-            if [[ -n $label ]] && ! awk -v k="/$rel" '$1 == k { f=1 } END { exit !f }' "$fcc"; then
-                printf '/%s %s\n' "$rel" "$label" >> "$fcc"
+            label=$(awk -v k="/$refrel" '{ key = $1; gsub(/\\/, "", key); if (key == k) { $1 = ""; sub(/^ /, ""); print; exit } }' "$fcc")
+            fckey=$(printf '/%s' "$rel" | sed 's|[^-_/a-zA-Z0-9]|\\&|g')
+            if [[ -n $label ]] && ! awk -v k="/$rel" '{ key = $1; gsub(/\\/, "", key); if (key == k) { f = 1 } } END { exit !f }' "$fcc"; then
+                printf '%s %s\n' "$fckey" "$label" >> "$fcc"
             fi
         fi
     fi

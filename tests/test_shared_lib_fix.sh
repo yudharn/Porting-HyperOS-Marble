@@ -21,7 +21,8 @@ printf 'ro.build.version.sdk=37\n' > "$root/system/system/build.prop"
 mkdir -p "$root/system_ext/etc/permissions" "$root/config"
 printf 'extphonelib\n' > "$root/system_ext/etc/permissions/extphonelib.xml"
 printf 'system_ext/etc/permissions/extphonelib.xml 0 0 0644\n' > "$root/config/system_ext_fs_config"
-printf '/system_ext/etc/permissions/extphonelib.xml u:object_r:system_file:s0\n' > "$root/config/system_ext_file_contexts"
+# configfix.py writes file_contexts keys SELinux-escaped (the "." becomes "\.")
+printf '/system_ext/etc/permissions/extphonelib\\.xml u:object_r:system_ext_file:s0\n' > "$root/config/system_ext_file_contexts"
 
 # Minimal binary AndroidManifest.xml (AXML) + APK generator.
 python3 - "$root" <<'PY'
@@ -131,7 +132,14 @@ check "mapping has continuity_sdk_app" grep -q 'name="continuity_sdk_app"' "$xml
 check "mapping points at the donor APK" grep -q 'file="/product/app/LyraSdkSpp/LyraSdkSpp.apk"' "$xml"
 check "mapping does not include the healthy APK" bash -c "! grep -q both_lib '$xml'"
 check "fs_config entry added with sibling owners/mode" grep -q '^system_ext/etc/permissions/hyperos-port-shared-libs.xml 0 0 0644$' "$root/config/system_ext_fs_config"
-check "file_contexts entry added with sibling label" grep -q '^/system_ext/etc/permissions/hyperos-port-shared-libs.xml u:object_r:system_file:s0$' "$root/config/system_ext_file_contexts"
+check "file_contexts entry added with sibling label (escaped key)" \
+    grep -qF '/system_ext/etc/permissions/hyperos-port-shared-libs\.xml u:object_r:system_ext_file:s0' "$root/config/system_ext_file_contexts"
+check "file_contexts keeps the sibling entry" \
+    grep -qF '/system_ext/etc/permissions/extphonelib\.xml u:object_r:system_ext_file:s0' "$root/config/system_ext_file_contexts"
+# a later configfix pass (the repacker goes through contextpatch) must keep the label
+python3 "$repo/scripts/configfix.py" normalize "$root" system_ext > "$work/normalize.out" 2>&1 || true
+check "a configfix normalize pass keeps the new label" \
+    grep -qF 'hyperos-port-shared-libs\.xml u:object_r:system_ext_file:s0' "$root/config/system_ext_file_contexts"
 
 rm -f "$xml"; printf 'ro.build.version.sdk=36\n' > "$root/system/system/build.prop"
 P_FS="$root" SHARED_LIB_FIX=auto shared_lib_fix > "$work/a16.out" 2>&1
