@@ -156,6 +156,41 @@ With the default `shared_lib_fix=auto`, API 37+ donors get a generated `system_e
 
 `SystemConfig` then registers the library against the APK directly (legacy shared-library path), even though the package itself is not installed; the phone process can load its classes. `true` applies the same mapping for older donors, `false` disables it. This was tested live by the issue reporter on the Dec-14 build: Phone stays up, both SIMs load and the IMEI is readable. The package is still not installed as a package, only available as a classpath library.
 
+### Launcher/Recents with a base brand mismatch (POCO base, Xiaomi/Redmi donor)
+
+The marble base is a POCO ROM, so `ro.product.brand=POCO` comes from the base vendor/odm SKU props. The donor's `system_ext/etc/init/init.miui.ext.rc` branches on that brand:
+
+```
+on init && property:ro.product.brand=POCO
+    setprop ro.miui.product.home com.mi.android.globallauncher
+```
+
+A Xiaomi/Redmi donor ships `com.miui.home` (`product/priv-app/MiuiHome/MiuiHome.apk`) and no global launcher, so SystemUI/WMShell treat home as a third-party launcher:
+
+```
+ShellRecents: switch task by recents on 3p home
+LauncherProxyService: proxy=null
+Failed to find provider info for com.mi.android.globallauncher.launcher.settings
+```
+
+The Recents button/gesture then does not open the overview and the app-close animation is the simplified one.
+
+`ro.*` properties are write-once, so the rc `setprop` cannot override a value an earlier build.prop already set (it fails with `Failed to set property`). That is why the reference CraftyOS port fixes this by adding `ro.miui.product.home=com.miui.home` to `product/etc/build.prop` and leaves the stock rc alone.
+
+The build now picks the launcher that is actually installed (`scripts/apk_index.py` reads the APK manifests) and:
+
+- writes `ro.miui.product.home=<installed launcher>` into `product/etc/build.prop` (falling back to `mi_ext`/`system_ext`/`system` build.prop if product is missing), the reference-port behaviour;
+- keeps every other build.prop that already carries the key at the same value, so no stale `com.mi.android.globallauncher` survives in a partition that loads earlier;
+- rewrites every `setprop ro.miui.product.home` line in the donor **and** base init rc files, so an image where no build.prop sets the key still ends up with the right launcher.
+
+It works in both directions:
+
+- POCO base + Xiaomi/Redmi donor (only `com.miui.home`) -> `com.miui.home`;
+- Xiaomi/Redmi base + POCO donor (only `com.mi.android.globallauncher`) -> `com.mi.android.globallauncher`;
+- both launchers installed -> the donor's own `ro.miui.product.home` when it points at an installed launcher, otherwise `com.miui.home`.
+
+No workflow input is needed. If no known MIUI/HyperOS launcher is found, the rc is left untouched and the log says so, instead of guessing.
+
 ### Google static overlays for packages the donor does not ship
 
 Some GMS builds place `GoogleExtServicesConfigOverlay.apk` and `ModuleMetadataGoogleOverlay.apk` in `product/overlay`. They point framework resources at `com.google.android.ext.services` and `com.google.android.modulemetadata`. A donor that only carries the sminus variants (`com.android.ext.services`, `com.android.modulemetadata`) makes system_server die before zygote:
@@ -288,6 +323,7 @@ A few signatures from a HyperOS 3 / Android 17 donor, and what they mean:
 - `apexd: Native process 'iorapd' is crashing` repeated every ~5 s: the donor's `iorapd` needs `/dev/iorap_dev`, which the marble 5.10 kernel does not provide. It does not block boot, but it crash-loops and spams the log. The build sets `persist.sys.stability.PrereadEnable=false` for Android 17 donors by default (`iorapd=auto`); with an older build or `iorapd=keep`, set it to `false` (or use `iorapd=off`), or remove `system_ext/etc/init/init.launch_boost.rc` (and the `iorapd` binary) from the port.
 - `com.android.phone` crash-loops with `NoClassDefFoundError: Lcom/qti/extphone/ExtTelephonyManager` while Settings loads the same class: a donor `multiArch` shared-library APK with only 64-bit libs was rejected by the Android 17 ABI check, so Phone lost all shared libraries. The build now adds the legacy mapping automatically (`shared_lib_fix=auto`, see **Android 17 and 64-bit-only `multiArch` shared libraries** above).
 - `Poll failed ... Function not implemented` from RenderThread, or a boot that reaches the launcher and then freezes: the framework needs `epoll_pwait2`. Use the custom kernel from **Android 17 donors and the kernel (`epoll_pwait2`)** above.
+- Recents/overview does not open while the log shows `ShellRecents: switch task by recents on 3p home`, `LauncherProxyService: proxy=null` or `Failed to find provider info for com.mi.android.globallauncher.launcher.settings`: the donor `init.miui.ext.rc` set `ro.miui.product.home` from the POCO base brand to a launcher the donor image does not contain. The build now rewrites it to the installed launcher (see **Launcher/Recents with a base brand mismatch** above); on an older build, `resetprop ro.miui.product.home com.miui.home` followed by `kill -9 $(pidof system_server)` (a SystemUI restart alone is not enough).
 - `Required services extension package is missing` or `Call to getInstalledModules before metadata loaded`: a Google static overlay points at a GMS package the donor does not ship. The build now removes those overlays automatically (see **Google static overlays** above); if you are running an older build, remove `product/overlay/GoogleExtServicesConfigOverlay.apk` and `product/overlay/ModuleMetadataGoogleOverlay.apk` **and their `<overlay package="...">` lines in `product/overlay/config/*.xml`** (a dangling entry there stops `OverlayConfigParser` before zygote).
 - `avc: denied { mounton } path="/" ... tcontext=u:object_r:system_file:s0`: the system image root inode is labeled `system_file` instead of `rootfs`. Fixed by the root-label handling in **SELinux labels and owners**; with an older build, `adb shell chcon u:object_r:rootfs:s0 /` (or fix the image's `file_contexts` and reflash) is only a temporary workaround, because the label comes back on the next build.
 
@@ -317,6 +353,7 @@ tests/test_configfix.sh              regression test for fs_config/file_contexts
 tests/test_google_overlays.sh        regression test for dropping broken Google static overlays + their config entries
 tests/test_iorapd.sh                  regression test for gating persist.sys.stability.PrereadEnable (iorapd)
 tests/test_shared_lib_fix.sh          regression test for the multiArch 64-bit-only shared-library fallback
+tests/test_launcher_home.sh           regression test for ro.miui.product.home vs the installed launcher (Recents)
 scripts/vintf_check.py               checks VINTF, vendor vs framework
 scripts/linker_check.py              checks the libraries vendor needs
 scripts/installer_sanitize.py        makes sure the installer never wipes data

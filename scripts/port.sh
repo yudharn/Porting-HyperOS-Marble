@@ -940,6 +940,81 @@ shared_lib_fix() {
     fi
 }
 
+# ------------------------------------------------------------------ launcher home
+# The donor system_ext init.miui.ext.rc sets ro.miui.product.home from the BASE brand:
+# the marble base is POCO, so the donor rc takes its POCO branch and sets
+# com.mi.android.globallauncher, while the assembled image only ships the donor
+# launcher (com.miui.home). SystemUI/WMShell then treat home as a third-party
+# launcher ("switch task by recents on 3p home", LauncherProxyService proxy=null)
+# and Recents/overview does not open (issue #2). "on init" runs after the build.prop
+# files, and ro.* props are write-once, so the value an early build.prop already set
+# wins (the rc setprop then fails with "Failed to set property"). Write the value
+# into product/etc/build.prop like the reference port does, keep every other
+# build.prop that carries the key in sync, and rewrite the rc setprop lines too so
+# an image where no build.prop sets the key still ends up with the right launcher.
+launcher_package() { # -> package name of the installed MIUI/HyperOS launcher
+    local pkgs has_home=0 has_glob=0 cur f
+    pkgs=$(python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null | cut -f1 || true)
+    grep -qx 'com.miui.home' <<< "$pkgs" && has_home=1
+    grep -qx 'com.mi.android.globallauncher' <<< "$pkgs" && has_glob=1
+    if [[ $has_home -eq 1 && $has_glob -eq 1 ]]; then
+        # both launchers installed: keep the donor's own choice when it points at one of them
+        for f in "$P_FS/mi_ext/etc/build.prop" "$P_FS/product/etc/build.prop" \
+                 "$P_FS/system_ext/etc/build.prop" "$P_FS/system/system/build.prop"; do
+            cur=$(get_prop "$f" ro.miui.product.home)
+            case $cur in
+                com.miui.home|com.mi.android.globallauncher) echo "$cur"; return 0 ;;
+            esac
+        done
+        echo com.miui.home
+    elif [[ $has_home -eq 1 ]]; then
+        echo com.miui.home
+    elif [[ $has_glob -eq 1 ]]; then
+        echo com.mi.android.globallauncher
+    fi
+}
+
+launcher_home_fix() {
+    local key=ro.miui.product.home ek pkg f rel n=0
+    pkg=$(launcher_package)
+    if [[ -z $pkg ]]; then
+        warn "launcher: no known MIUI/HyperOS launcher (com.miui.home, com.mi.android.globallauncher) in the image, $key left as is"
+        return 0
+    fi
+    ek=${key//./\\.}
+    # the init rc value wins over every build.prop ("on init" runs after the props are loaded)
+    while IFS= read -r -d '' f; do
+        grep -qE "^[[:space:]]*setprop[[:space:]]+${ek}[[:space:]]" "$f" || continue
+        sed -i -E "s|^([[:space:]]*setprop[[:space:]]+${ek}[[:space:]]+)[^[:space:]]+|\1$pkg|" "$f"
+        rel=${f#"$P_FS"/}; rel=${rel#"$B_FS"/}
+        ok "launcher: $key -> $pkg in $rel"
+        n=$((n + 1))
+    done < <(find "$P_FS/system" "$P_FS/system_ext" "$P_FS/product" "$P_FS/mi_ext" \
+                  "$B_FS/vendor" "$B_FS/odm" -type f -name '*.rc' -print0 2>/dev/null)
+    # any prop file that already carries the key, so no stale value stays behind
+    while IFS= read -r -d '' f; do
+        grep -qE "^[[:space:]]*${ek}=" "$f" || continue
+        sed -i -E "s|^[[:space:]]*${ek}=.*|$key=$pkg|" "$f"
+        rel=${f#"$P_FS"/}; rel=${rel#"$B_FS"/}
+        ok "launcher: $key=$pkg in $rel"
+        n=$((n + 1))
+    done < <(find "$P_FS/system" "$P_FS/system_ext" "$P_FS/product" "$P_FS/mi_ext" \
+                  "$B_FS/vendor" "$B_FS/odm" -type f -name '*build.prop' -print0 2>/dev/null)
+    # product/etc/build.prop is where the reference marble port keeps the override;
+    # write it there first, then fall back to the other port props.
+    for f in "$P_FS/product/etc/build.prop" "$P_FS/mi_ext/etc/build.prop" \
+             "$P_FS/system_ext/etc/build.prop" "$P_FS/system/system/build.prop"; do
+        [[ -f $f ]] || continue
+        if [[ $(get_prop "$f" "$key") != "$pkg" ]]; then
+            set_prop "$f" "$key" "$pkg"
+            ok "launcher: $key=$pkg in ${f#"$P_FS"/}"
+            n=$((n + 1))
+        fi
+        break
+    done
+    [[ $n -gt 0 ]] || log "launcher: $key is already $pkg"
+}
+
 # Android 17 (API 37) framework uses epoll_pwait2, which the Linux kernel only
 # provides from 5.11 on. The marble stock kernel is 5.10.236: RenderThread's
 # poll() fails with EINVAL/"Function not implemented" and the boot hangs at the
@@ -2249,6 +2324,7 @@ main() {
     remove_updater
     if donor_is_eu; then eu_fixes; fi
     rom_branding   # "by xiaomi.eu" in About phone -> "by $ROM_AUTHOR" (empty ROM_AUTHOR = disabled)
+    launcher_home_fix # base POCO brand vs donor launcher: Recents/overview (issue #2)
     rm -rf "${B_FS:?}/product" "$B_FS/config/product_"*
     rm -f "$B_IMG/product.img"
     # the vendor fstab is only patched in 5/7 after fit_super: EXT4_PARTITIONS may

@@ -66,6 +66,11 @@ jobs:
         # 64-32 target, which leaves com.android.phone without any shared library.
         run: bash tests/test_shared_lib_fix.sh
 
+      - name: launcher home / Recents regression test
+        # Issue #2: the donor rc sets ro.miui.product.home from the POCO base
+        # brand, so Recents treats the donor launcher as a third-party home.
+        run: bash tests/test_launcher_home.sh
+
       - name: Repack verification regression test
         # Ubuntu's erofs-utils 1.7.1 is built without libselinux, so it has no
         # --fs-config-file/--file-contexts. Use the same static build as the port
