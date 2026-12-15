@@ -876,8 +876,7 @@ shared_lib_fix() {
             return 0 ;;
         *) die "SHARED_LIB_FIX=$mode is invalid (use auto, true or false)" ;;
     esac
-    abilist=$(base_hw_prop ro.product.cpu.abilist)
-    [[ -n $abilist ]] || abilist=$(get_prop "$B_FS/product/etc/build.prop" ro.product.cpu.abilist)
+    abilist=$(base_abilist)
     if [[ -z $abilist ]]; then
         warn "shared libs: base cpu abilist unknown, multiArch fallback skipped"
         return 0
@@ -970,6 +969,29 @@ detect_donor() {
 base_hw_prop() { # key -> effective value in the base vendor+odm (follows the odm SKU import)
     python3 "$SCRIPT_DIR/prop_effective.py" --sku "$TARGET_DEVICE" --map "/odm=$B_FS/odm" --map "/vendor=$B_FS/vendor" \
         --get "$1" vendor="$B_FS/vendor/build.prop" odm="$B_FS/odm/etc/build.prop" 2>/dev/null || true
+}
+
+# The base can name the ABI list differently: the xiaomi.eu OS3.0.3 base only has
+# ro.vendor.product.cpu.abilist (no unprefixed ro.product.cpu.abilist). Try the
+# known spellings and fall back to the separate 64/32 lists.
+base_abilist() {
+    local k v a64="" a32=""
+    for k in ro.product.cpu.abilist ro.vendor.product.cpu.abilist ro.odm.product.cpu.abilist; do
+        v=$(base_hw_prop "$k")
+        if [[ -n $v ]]; then echo "$v"; return 0; fi
+    done
+    for k in ro.product.cpu.abilist64 ro.vendor.product.cpu.abilist64 ro.odm.product.cpu.abilist64; do
+        v=$(base_hw_prop "$k")
+        if [[ -n $v ]]; then a64=$v; break; fi
+    done
+    for k in ro.product.cpu.abilist32 ro.vendor.product.cpu.abilist32 ro.odm.product.cpu.abilist32; do
+        v=$(base_hw_prop "$k")
+        if [[ -n $v ]]; then a32=$v; break; fi
+    done
+    if [[ -n $a64 && -n $a32 ]]; then echo "$a64,$a32"
+    elif [[ -n $a64 ]]; then echo "$a64"
+    elif [[ -n $a32 ]]; then echo "$a32"
+    fi
 }
 
 patch_props() {

@@ -88,16 +88,41 @@ check "skips a non-multiArch APK" bash -c "! grep -q nomulti_lib <<< '$out'"
 check "no finding on a 64-bit-only target" bash -c "[ -z \"$(python3 "$repo/scripts/apk_shared_libs.py" "$root" --abilist arm64-v8a)\" ]"
 
 eval "$(sed -n '/^get_prop()/,/^}/p' "$repo/scripts/port.sh")"
+eval "$(sed -n '/^base_abilist()/,/^}/p' "$repo/scripts/port.sh")"
 eval "$(sed -n '/^shared_lib_fix()/,/^}/p' "$repo/scripts/port.sh")"
 log()  { printf 'LOG %s\n' "$*"; }
 ok()   { printf 'OK %s\n' "$*"; }
 warn() { printf 'WARN %s\n' "$*"; }
 die()  { printf 'DIE %s\n' "$*" >&2; exit 1; }
-base_hw_prop() { printf 'arm64-v8a,armeabi-v7a,armeabi\n'; }
+# this base (xiaomi.eu OS3.0.3) only has the vendor-prefixed key, not ro.product.cpu.abilist
+base_hw_prop() {
+    case $1 in
+        ro.vendor.product.cpu.abilist) printf 'arm64-v8a,armeabi-v7a,armeabi\n' ;;
+        *) printf '\n' ;;
+    esac
+}
 # used by the eval-ed shared_lib_fix function
 # shellcheck disable=SC2034
 SCRIPT_DIR="$repo/scripts"
 xml="$root/system_ext/etc/permissions/hyperos-port-shared-libs.xml"
+
+check "base_abilist falls back to ro.vendor.product.cpu.abilist" \
+    test "$(base_abilist)" = 'arm64-v8a,armeabi-v7a,armeabi'
+base_hw_prop() {
+    case $1 in
+        ro.vendor.product.cpu.abilist64) printf 'arm64-v8a\n' ;;
+        ro.vendor.product.cpu.abilist32) printf 'armeabi-v7a,armeabi\n' ;;
+        *) printf '\n' ;;
+    esac
+}
+check "base_abilist combines abilist64 + abilist32" \
+    test "$(base_abilist)" = 'arm64-v8a,armeabi-v7a,armeabi'
+base_hw_prop() {
+    case $1 in
+        ro.vendor.product.cpu.abilist) printf 'arm64-v8a,armeabi-v7a,armeabi\n' ;;
+        *) printf '\n' ;;
+    esac
+}
 
 P_FS="$root" SHARED_LIB_FIX=auto shared_lib_fix > "$work/auto.out" 2>&1
 echo "--- auto A17"; cat "$work/auto.out"
