@@ -33,7 +33,10 @@ PREFERENCE = (
     '    </Preference>\n'
 )
 
-PRIVATE_DRAWABLE = re.compile(r"@android:drawable/((?:numberpicker|panel_bg)[A-Za-z0-9_]*)")
+# aapt2 rejects references to private framework resources when linking;
+# the @*android: / ?*android: form references the same resource without the
+# private check (standard in AOSP resources), so nothing changes at runtime
+FRAMEWORK_REF = re.compile(r"([@?])(?!\*)android:")
 
 
 def add_activity(d):
@@ -87,18 +90,23 @@ def add_preference(d):
 
 
 def fix_private_drawables(d):
-    p = os.path.join(d, "res", "values", "arrays.xml")
-    if not os.path.exists(p):
-        return
-    s = open(p, encoding="utf-8").read()
-    n = len(PRIVATE_DRAWABLE.findall(s))
-    if not n:
-        return
-    s = PRIVATE_DRAWABLE.sub("@android:drawable/btn_default", s)
-    with open(p, "w", encoding="utf-8") as f:
-        f.write(s)
-    print("replaced %d private framework drawable reference(s) in arrays.xml" % n)
-
+    """Prefix every @android: / ?android: reference with * (private-safe)."""
+    n = 0
+    for dp, _ds, fs in os.walk(os.path.join(d, "res")):
+        for f in sorted(fs):
+            if not f.endswith(".xml"):
+                continue
+            p = os.path.join(dp, f)
+            try:
+                s = open(p, encoding="utf-8").read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            t = FRAMEWORK_REF.sub(r"\1*android:", s)
+            if t != s:
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write(t)
+                n += 1
+    print("made framework references private-safe in %d file(s)" % n)
 
 def main():
     ap = argparse.ArgumentParser()

@@ -44,6 +44,12 @@ XML
     </array>
 </resources>
 XML
+    cat > "$d/res/values/colors.xml" <<'XML'
+<resources>
+    <color name="accent">@android:color/accent_material_dark</color>
+    <color name="own">#FF123456</color>
+</resources>
+XML
 }
 
 mkdec "$work/dec"
@@ -54,8 +60,15 @@ check "activity uses the Settings theme" grep -q 'Theme.DeviceDefault.Settings' 
 check "preference added to the Additional settings xml" grep -q 'com.thermalzk.ThermalProfiles' "$work/dec/res/xml/additional_settings.xml"
 check "preference has the MAIN action" grep -q 'android.intent.action.MAIN' "$work/dec/res/xml/additional_settings.xml"
 check "other xml untouched" bash -c "! grep -q thermalzk '$work/dec/res/xml/other.xml'"
-check "private drawables replaced" bash -c "! grep -qE '@android:drawable/(numberpicker|panel_bg)' '$work/dec/res/values/arrays.xml'"
-check "public drawable kept" grep -q '@android:drawable/ic_menu_add' "$work/dec/res/values/arrays.xml"
+check "private-safe prefix added to private drawables" \
+    grep -q '@\*android:drawable/numberpicker_up_holo_light' "$work/dec/res/values/arrays.xml"
+check "private-safe prefix added to public drawables too (same resource)" \
+    grep -q '@\*android:drawable/ic_menu_add' "$work/dec/res/values/arrays.xml"
+check "no unstarred framework reference left in values" \
+    bash -c "! grep -rqE '[@?](\*)?[^\*]android:' '$work/dec/res/values/arrays.xml' '$work/dec/res/values/colors.xml'"
+check "private color kept by name" \
+    grep -q '@\*android:color/accent_material_dark' "$work/dec/res/values/colors.xml"
+check "own color untouched" grep -q '#FF123456' "$work/dec/res/values/colors.xml"
 
 # idempotent: a second run does not duplicate anything
 python3 "$repo/scripts/settings_zk_patch.py" --decoded "$work/dec" > "$work/out2" 2>&1
