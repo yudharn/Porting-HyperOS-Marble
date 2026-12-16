@@ -169,7 +169,8 @@ VIBRATOR_PATCHES = [
 # injects com/thermalzk/* into services.jar and reports the foreground package on
 # activity resume + the screen-off event to ThermalManager.
 THERMAL_PATCHES = [
-    ("ActivityRecord.smali", "setState", "before-last",
+    ("ActivityRecord.smali",
+     "setState(Lcom/android/server/wm/ActivityRecord$State;Ljava/lang/String;)V", "before-last",
      "return-void",
      "    sget-object v0, Lcom/android/server/wm/ActivityRecord$State;->RESUMED:Lcom/android/server/wm/ActivityRecord$State;\n"
      "    if-ne p1, v0, :cond_skip_thermal\n"
@@ -178,7 +179,8 @@ THERMAL_PATCHES = [
      "    move-result-object v1\n"
      "    invoke-virtual {v1, v0}, Lcom/thermalzk/ThermalManager;->onActivityResumed(Ljava/lang/String;)V\n"
      "    :cond_skip_thermal"),
-    ("DisplayPowerController.smali", "requestPowerState", "before-line",
+    ("DisplayPowerController.smali",
+     "requestPowerState(Landroid/hardware/display/DisplayManagerInternal$DisplayPowerRequest;Z)Z", "before-line",
      "sget-boolean v0, Lcom/android/server/display/DisplayPowerController;->DEBUG:Z",
      "    iget v0, p1, Landroid/hardware/display/DisplayManagerInternal$DisplayPowerRequest;->policy:I\n"
      "    if-nez v0, :cond_skip_thermal\n"

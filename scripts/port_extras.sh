@@ -654,7 +654,11 @@ thermal_per_app_install() {
     # ZK guide: ro.zk.thermal_config=2 for Snapdragon 8 Gen 2 and above, 1 for
     # 8 Gen 1 and below. marble is a 7+ Gen 2, so stay on 1 (the UI default);
     # raise it to 2 in product/etc/build.prop for the extended profile list.
-    set_port_prop ro.zk.thermal_config 1 "$P_FS/product/etc/build.prop" 2>/dev/null || true
+    if [[ -f $P_FS/product/etc/build.prop ]]; then
+        set_port_prop ro.zk.thermal_config 1 "$P_FS/product/etc/build.prop"
+    else
+        warn "Thermal per-app profiles: product/etc/build.prop missing, ro.zk.thermal_config not set (UI defaults to 1)"
+    fi
     log_line=$(_sigpatch_run "$f" thermal "$WORK/thermal_per_app" "$WORK/thermal_per_app.log" "" "$inject")
     case $log_line in
         patched*) ok "Thermal per-app profiles: services.jar patched (com/thermalzk injected, ActivityRecord + DisplayPowerController hooks)" ;;
