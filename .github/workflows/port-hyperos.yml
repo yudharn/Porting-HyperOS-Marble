@@ -3,7 +3,7 @@ name: Port HyperOS -> marble (Recovery)
 # Quick-port HyperOS from a donor device to the POCO F5 (marble).
 # Base (firmware, vendor_boot, dtbo, vendor, odm, vendor_dlkm) = xiaomi.eu marble zip
 # Port (system, system_ext, product, mi_ext)                   = donor HyperOS full OTA ROM
-# boot.img = the boot_img boolean (true = bundled Melt-Rebase 5.10.276 from prebuilts/boot, false = stock base kernel); recovery.img is not included.
+# boot.img = the boot_img boolean (true = Melt-Rebase 5.10.276 from its release URL, false = stock base kernel); recovery.img is not included.
 # Output: recovery flashable zip (OrangeFox). With INSTALLER=base the layout matches the xiaomi.eu zip:
 #   META-INF/ (installer, flash only, no wipe) + images/*.img + images/super.img (single raw unless SUPER_SINGLE=false)
 
@@ -97,7 +97,7 @@ on:
           - "off"
           - "true"
       boot_img:
-        description: "Use the bundled boot.img from the repo (prebuilts/boot/boot.img): Melt-Rebase kernel 5.10.276, rebuilt by Yudharn, with the epoll_pwait2 backport Android 17 donors need. false (default) = stock marble kernel from the base ROM, safest for a first flash"
+        description: "Use the Melt-Rebase boot.img (kernel 5.10.276, rebuilt by Yudharn, epoll_pwait2 backported) from its release URL. Needed for Android 17 donors. false (default) = stock marble kernel from the base ROM, safest for a first flash"
         required: false
         default: false
         type: boolean
@@ -300,7 +300,7 @@ jobs:
           DEVICE_ANTI: ${{ inputs.device_anti }}
           INSTALLER: ${{ inputs.installer }}
           ARCH64_RUNTIME: ${{ inputs.arch64_runtime }}
-          BOOT_IMG: ${{ inputs.boot_img && 'prebuilts/boot/boot.img' || '' }}
+          BOOT_IMG: ${{ inputs.boot_img && 'true' || '' }}
           IORAPD: ${{ inputs.iorapd }}
           MATERIAL_PROPS: ${{ inputs.material_props }}
           CRAFTY_PROPS: ${{ inputs.crafty_props }}

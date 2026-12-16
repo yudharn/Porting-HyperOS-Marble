@@ -48,14 +48,15 @@ INSTALLER=${INSTALLER:-auto}                # auto | base (META-INF from the bas
 RECOVERY_SUPER=${RECOVERY_SUPER:-raw}      # INSTALLER=ours only: raw = images/super.img | zst = images/super.img.zst
 SUPER_SINGLE=${SUPER_SINGLE:-true}         # INSTALLER=base: true = single images/super.img (raw) | false = super.img.0..N like the base zip
 RECOVERY_IMG=${RECOVERY_IMG:-}              # optional: URL/path of a custom recovery.img (OrangeFox etc.)
-BOOT_IMG=${BOOT_IMG:-}                      # optional: boot.img URL/path, "bundled"/true = prebuilts/boot/boot.img (Melt-Rebase 5.10.276). false/empty = base boot.img
-# The bundled kernel is Melt-Rebase 5.10.276 (rebuilt by @Yudharn). It is still
-# Linux 5.10 but the epoll_pwait2 syscall is backported, which the Android 17
-# donor framework needs (the stock marble 5.10.236 kernel lacks it and the boot
-# hangs). "true" is what the workflow's boot_img boolean passes.
+BOOT_IMG=${BOOT_IMG:-}                      # optional: boot.img URL/path, "true"/"bundled" = the Melt-Rebase release URL. false/empty = base boot.img
+# Melt-Rebase 5.10.276 (rebuilt by @Yudharn): still Linux 5.10, but the
+# epoll_pwait2 syscall is backported, which the Android 17 donor framework needs
+# (the stock marble 5.10.236 kernel lacks it and the boot hangs). The local copy
+# of this build was verified to contain __arm64_sys_epoll_pwait2.
+BOOT_IMG_MELT=${BOOT_IMG_MELT:-https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/boot.img}
 case ${BOOT_IMG,,} in
     ""|false|0|no|off) BOOT_IMG="" ;;
-    bundled|true|1|yes) BOOT_IMG="$SCRIPT_DIR/../prebuilts/boot/boot.img" ;;
+    bundled|true|1|yes) BOOT_IMG="$BOOT_IMG_MELT" ;;
 esac
 GBOARD_APK=${GBOARD_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/Gboard-18.8.3.1022711984-Morphe-5.1.0-ROOT.apk}  # default Gboard (Morphe) installed as a system keyboard
 GBOARD_DIR=${GBOARD_DIR:-product/app/LatinImeGoogle}

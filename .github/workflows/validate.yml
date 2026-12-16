@@ -117,10 +117,10 @@ jobs:
         # Patch Settings APK for YDOS workflow.
         run: bash tests/test_apk_logo_patch.sh
 
-      - name: Bundled boot.img regression test
-        # prebuilts/boot/boot.img: Melt-Rebase 5.10.276 with the epoll_pwait2
+      - name: boot_img boolean / Melt-Rebase URL regression test
+        # boot_img boolean -> Melt-Rebase 5.10.276 URL with the epoll_pwait2
         # backport, selected by the boot_img boolean.
-        run: bash tests/test_boot_bundled.sh
+        run: bash tests/test_boot_img.sh
 
       - name: MIUISystemUIPlugin HyperOS 3/4 default install regression test
         run: bash tests/test_systemui_plugin.sh
