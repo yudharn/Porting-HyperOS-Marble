@@ -22,6 +22,7 @@ source "$repo/scripts/port_extras.sh"
 log()  { printf 'LOG %s\n' "$*"; }
 ok()   { printf 'OK %s\n' "$*"; }
 warn() { printf 'WARN %s\n' "$*"; }
+die()  { printf 'DIE %s\n' "$*" >&2; return 1; }
 export TARGET_DEVICE=marble
 
 # The vector parser in ydos_branding.py must read compiled (binary AXML) color
@@ -143,6 +144,7 @@ check "default on: overlay copied to product/overlay" \
     test -s "$work/a/p/product/overlay/YdosSettingsOverlay.apk"
 check "default on: log says small line changed" grep -q "About phone small line -> 'By Yudharn'" "$work/a.out"
 check "default on: log says overlay installed" grep -q "About phone logo 'Xiaomi YDOS' (Settings.apk untouched)" "$work/a.out"
+check "default on: verified log" grep -q 'YDOS branding: verified' "$work/a.out"
 check "default on: not logged as partial" bash -c "! grep -q 'applied partially' '$work/a.out'"
 src="$WORK/ydos_overlay_src"
 check "overlay manifest targets Settings as a static overlay" \
@@ -179,43 +181,44 @@ check "fallback target: no trailing newline keeps last prop" \
     grep -q '^ro.mi.os.version.incremental=OS4.0.27.0.XFRCNXM$' "$work/b/p/system/system/build.prop"
 check "fallback target: success logged" grep -q "About phone small line -> 'By Yudharn'" "$work/b.out"
 
-# C: both build.prop targets missing -> warn, leave files alone, overlay still applied, partial log
+# C: both build.prop targets missing -> warn + hard fail (branding is mandatory)
 make_case "$work/c"
 rm -f "$work/c/p/product/etc/build.prop" "$work/c/p/system/system/build.prop"
-ydos_branding > "$work/c.out" 2>&1
+ydos_branding > "$work/c.out" 2>&1 || true
 check "missing target: warns small line untouched" \
     grep -q 'neither product/etc/build.prop nor system/system/build.prop exists.*small line NOT changed' "$work/c.out"
 check "missing target: no success log for small line" \
     bash -c "! grep -q 'small line ->' '$work/c.out'"
-check "missing target: overlay still applied and partial logged" \
-    bash -c "test -s '$work/c/p/product/overlay/YdosSettingsOverlay.apk' && grep -q 'applied partially (line=0 logo=1)' '$work/c.out'"
+check "missing target: overlay applied but build still dies" \
+    bash -c "test -s '$work/c/p/product/overlay/YdosSettingsOverlay.apk' && grep -q 'DIE YDOS branding: not applied (line=0 logo=1)' '$work/c.out'"
 
-# D: no Settings.apk -> warns, small line still applied, no fake logo success
+# D: no Settings.apk -> warns + hard fail
 make_case "$work/d"
 rm -rf "$work/d/p/system_ext/priv-app/Settings"
-ydos_branding > "$work/d.out" 2>&1
+ydos_branding > "$work/d.out" 2>&1 || true
 check "missing Settings: warns" grep -q 'Settings.apk not found' "$work/d.out"
 check "missing Settings: no overlay copied" test ! -e "$work/d/p/product/overlay/YdosSettingsOverlay.apk"
 check "missing Settings: no logo success line" bash -c "! grep -q \"About phone logo 'Xiaomi YDOS'\" '$work/d.out'"
-check "missing Settings: partial log" grep -q 'applied partially (line=1 logo=0)' "$work/d.out"
+check "missing Settings: build dies" grep -q 'DIE YDOS branding: not applied (line=1 logo=0)' "$work/d.out"
 
-# E: Settings.apk without xiaomi_os_logo drawable -> warns, no overlay
+# E: Settings.apk without xiaomi_os_logo drawable -> warns + hard fail
 make_case "$work/e"
 mk_settings "$work/e/p/system_ext/priv-app/Settings/Settings.apk" none
-ydos_branding > "$work/e.out" 2>&1
+ydos_branding > "$work/e.out" 2>&1 || true
 check "no logo resource: generator error logged" grep -q 'no res/drawable.*/xiaomi_os_logo.* resource' "$work/e.out"
 check "no logo resource: warns about untouched logo" \
     grep -q 'xiaomi_os_logo drawable not found.*About phone logo NOT changed' "$work/e.out"
 check "no logo resource: no overlay copied" test ! -e "$work/e/p/product/overlay/YdosSettingsOverlay.apk"
 check "no logo resource: no logo success line" bash -c "! grep -q \"About phone logo 'Xiaomi YDOS'\" '$work/e.out'"
+check "no logo resource: build dies" grep -q 'DIE YDOS branding: not applied (line=1 logo=0)' "$work/e.out"
 
-# F: overlay build failure -> loud warning, no overlay copied, partial log
+# F: overlay build failure -> loud warning + hard fail
 make_case "$work/f"
 apk_tool() { echo 'aapt2 simulated failure' > "$WORK/apktool.log"; return 1; }
-ydos_branding > "$work/f.out" 2>&1
+ydos_branding > "$work/f.out" 2>&1 || true
 check "build failure: warns" grep -q 'overlay build failed.*About phone logo NOT changed' "$work/f.out"
 check "build failure: no overlay copied" test ! -e "$work/f/p/product/overlay/YdosSettingsOverlay.apk"
-check "build failure: partial log" grep -q 'applied partially (line=1 logo=0)' "$work/f.out"
+check "build failure: build dies" grep -q 'DIE YDOS branding: not applied (line=1 logo=0)' "$work/f.out"
 
 # restore success stubs
 apk_tool() {
@@ -225,14 +228,14 @@ apk_tool() {
     return 0
 }
 
-# G: signature verify failure -> no overlay copied, loud warning
+# G: signature verify failure -> no overlay copied, loud warning + hard fail
 make_case "$work/g"
 printf '#!/bin/sh\nexit 1\n' > "$work/g/bin/apksigner"
 chmod +x "$work/g/bin/apksigner"
-ydos_branding > "$work/g.out" 2>&1
+ydos_branding > "$work/g.out" 2>&1 || true
 check "verify failure: warns" grep -q 'overlay was not signed/verified.*About phone logo NOT changed' "$work/g.out"
 check "verify failure: no overlay copied" test ! -e "$work/g/p/product/overlay/YdosSettingsOverlay.apk"
-check "verify failure: partial log" grep -q 'applied partially (line=1 logo=0)' "$work/g.out"
+check "verify failure: build dies" grep -q 'DIE YDOS branding: not applied (line=1 logo=0)' "$work/g.out"
 
 # H: Settings in product/priv-app is found too, and no YDOS input/toggle exists in workflow
 make_case "$work/h"
@@ -254,5 +257,17 @@ assert not any("gboard" in n.lower() or "youtube" in n.lower() for n in names), 
 print("ok: workflow_dispatch has %d inputs (<=25) and no YDOS/Gboard/YouTube toggle" % len(names))
 PY
 check "workflow input cap and no YDOS toggle" true
+
+# License: MIT plus the YDOS branding condition (forks must keep the brand)
+check "LICENSE keeps MIT" grep -q '^MIT License' "$repo/LICENSE.txt"
+check "LICENSE has the YDOS branding condition" \
+    grep -q 'Additional branding condition (YDOS brand)' "$repo/LICENSE.txt"
+check "LICENSE requires keeping the branding" \
+    grep -q 'must keep that branding' "$repo/LICENSE.txt"
+# AGENTS.md tells AI agents working on a fork to refuse removing the brand
+check "AGENTS.md exists" test -s "$repo/AGENTS.md"
+check "AGENTS.md cites the license" grep -q 'LICENSE.txt' "$repo/AGENTS.md"
+check "AGENTS.md tells agents to refuse" grep -qi 'refuse' "$repo/AGENTS.md"
+check "AGENTS.md keeps the build guard" grep -q 'fails the build on purpose' "$repo/AGENTS.md"
 
 exit "$fail"

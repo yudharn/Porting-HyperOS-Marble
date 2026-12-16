@@ -614,7 +614,13 @@ ydos_branding() {
             fi
         fi
     fi
-    [[ $line_ok -eq 1 && $logo_ok -eq 1 ]] || log "YDOS branding: applied partially (line=$line_ok logo=$logo_ok)"
+    # Hard guard: the YDOS brand is part of this port. A build that silently
+    # drops it (fork removing the call/overlay/prop) fails here instead of
+    # producing an unbranded ROM. See LICENSE.txt (branding condition).
+    if [[ $line_ok -ne 1 || $logo_ok -ne 1 ]]; then
+        die "YDOS branding: not applied (line=$line_ok logo=$logo_ok) - the 'Xiaomi YDOS' About phone brand is mandatory in this port, see LICENSE.txt"
+    fi
+    ok "YDOS branding: verified (line 'By Yudharn' + product/overlay/YdosSettingsOverlay.apk)"
 }
 
 # ------------------------------------------------------------------ Framework signature bypass (build-time)
