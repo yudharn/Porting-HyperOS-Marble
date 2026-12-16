@@ -47,7 +47,7 @@ jobs:
         id: download
         run: |
           url="${{ github.event.inputs.settings_apk_url }}"
-          out="${{ github.event.inputs.output_name }}"
+          out=/tmp/input-settings.apk
           echo "Downloading from: $url"
           curl -sL --fail "$url" -o "$out"
           if [ ! -s "$out" ]; then
