@@ -36,6 +36,10 @@ def set_feature(text, name, typ, val):
         if m.group(2).strip() == val:
             return text, "already %s" % val
         return same.sub(lambda mm: mm.group(1) + val + mm.group(3), text, count=1), "changed (%s -> %s)" % (m.group(2).strip(), val)
+    empty = re.compile(r'<%s\s+name="%s"\s*/>' % (typ, re.escape(name)))
+    if empty.search(text):
+        # <bool name="x"/> carries no value text to rewrite, so give it a body
+        return empty.sub(lambda mm: '<%s name="%s">%s</%s>' % (typ, name, val, typ), text, count=1), "changed (empty element -> %s)" % val
     if re.search(r'name="%s"' % re.escape(name), text):
         return text, "SKIPPED: the name already exists with another type/format"
     idx = text.rfind("</features>")

@@ -219,7 +219,7 @@ Settings lists an **AI button** row that is removed only when `SettingsFeatures.
 
 ### Donor rear-screen payload
 
-A donor with a second display ships `com.xiaomi.subscreencenter` (`product/app/subscreencenter`) plus `product/etc/pipeline_infos/com.xiaomi.subscreencenter`. marble has one display, so the app is only dead weight: a notification listener that receives every notification, a daily `RTC_WAKEUP` telemetry alarm and ~19 MB resident, while the app itself logs `skip bind: IS_INDEPENDENT_REAR_DEVICE=false`. The build drops both paths.
+A donor with a second display ships `com.xiaomi.subscreencenter` (`product/app/subscreencenter`, wherever a donor puts it) plus `.../etc/pipeline_infos/com.xiaomi.subscreencenter`. marble has one display, so the app is only dead weight: a notification listener that receives every notification, a daily `RTC_WAKEUP` telemetry alarm and ~19 MB resident, while the app itself logs `skip bind: IS_INDEPENDENT_REAR_DEVICE=false`. The build drops both paths.
 
 Settings that were already written by an earlier boot of that app (a pre-granted notification listener, `ime_support_subscreen=true`) live in `/data`, not in the image. On an existing install they can be cleared once with:
 
@@ -230,7 +230,7 @@ adb shell su -c 'settings put secure ime_support_subscreen false'
 
 ### Cell broadcast receiver from the base
 
-A donor that ships `com.android.cellbroadcastservice` but no `com.android.cellbroadcastreceiver` makes `MiuiPhoneUtils` log `IllegalArgumentException: Unknown component: ...CellBroadcastReceiver`, and emergency alerts cannot arrive. The receiver is a plain privileged app, so `cellbroadcast_from_base` (`CELLBROADCAST_FROM_BASE=auto`) copies it from the base ROM together with its privapp allowlist when the donor has none. `true` always copies, `false` turns it off. The copy is the base app on top of a newer framework, so emergency-alert reception still needs a device test with a test alert.
+A donor that ships `com.android.cellbroadcastservice` but no `com.android.cellbroadcastreceiver` makes `MiuiPhoneUtils` log `IllegalArgumentException: Unknown component: ...CellBroadcastReceiver`, and emergency alerts cannot arrive. The receiver is a plain privileged app, so `cellbroadcast_from_base` (`CELLBROADCAST_FROM_BASE=auto`) copies it from the base ROM together with its privapp allowlist when the donor has none. `true` always copies, `false` turns it off. If the donor ships a *different* receiver package (for example `com.google.android.cellbroadcastreceiver`), `auto` does not add the AOSP one on top of it — two receivers for the same broadcasts mean duplicate alerts — and says so; `true` forces the copy anyway. The copy is the base app on top of a newer framework, so emergency-alert reception still needs a device test with a test alert.
 
 ### IR blaster and vibration: the two hardware gaps the build cannot close
 

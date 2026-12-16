@@ -87,4 +87,32 @@ check "already false: value kept" \
 check "already false: single element" \
     test "$(grep -c 'name="input_shortcut_support_ai_key"' "$work/e/mi_ext/product/etc/cust_features/device_features.xml")" -eq 1
 
+# F: self-closing element has no value text -> gets a body with false
+mkdir -p "$work/f/mi_ext/product/etc/cust_features"
+cat > "$work/f/mi_ext/product/etc/cust_features/device_features.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<features>
+    <bool name="input_shortcut_support_ai_key"/>
+</features>
+EOF
+P_FS="$work/f" AI_KEY_FIX=auto hide_ai_key >"$work/f.out" 2>&1
+check "self-closing element gets false" \
+    grep -q '<bool name="input_shortcut_support_ai_key">false</bool>' \
+    "$work/f/mi_ext/product/etc/cust_features/device_features.xml"
+check "self-closing element logged as done" grep -q 'input_shortcut_support_ai_key=false' "$work/f.out"
+
+# G: the name exists with another type -> helper skips, the step must warn (not ok)
+mkdir -p "$work/g/mi_ext/product/etc/cust_features"
+cat > "$work/g/mi_ext/product/etc/cust_features/device_features.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<features>
+    <string name="input_shortcut_support_ai_key">true</string>
+</features>
+EOF
+cp "$work/g/mi_ext/product/etc/cust_features/device_features.xml" "$work/g.before"
+P_FS="$work/g" AI_KEY_FIX=auto hide_ai_key >"$work/g.out" 2>&1
+check "other type: file left unchanged" cmp -s "$work/g.before" "$work/g/mi_ext/product/etc/cust_features/device_features.xml"
+check "other type: warns instead of claiming success" grep -q 'still does not set input_shortcut_support_ai_key=false' "$work/g.out"
+check "other type: no ok line for that file" bash -c "! grep -q '^OK ai key' '$work/g.out'"
+
 exit "$fail"

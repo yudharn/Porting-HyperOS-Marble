@@ -54,4 +54,20 @@ mkdir -p "$work/c/product/priv-app/subscreencenter"
 P_FS="$work/c" drop_rear_screen >"$work/c.out" 2>&1
 check "priv-app layout removed" test ! -d "$work/c/product/priv-app/subscreencenter"
 
+# D: nested donor layout (mi_ext/product) and system_ext/app are handled too
+mkdir -p "$work/d/mi_ext/product/app/subscreencenter" \
+         "$work/d/mi_ext/product/etc/pipeline_infos/com.xiaomi.subscreencenter" \
+         "$work/d/system_ext/app/subscreencenter" \
+         "$work/d/product/etc/pipeline_infos/com.other.app"
+: > "$work/d/mi_ext/product/app/subscreencenter/subscreencenter.apk"
+: > "$work/d/system_ext/app/subscreencenter/subscreencenter.apk"
+: > "$work/d/mi_ext/product/etc/pipeline_infos/com.xiaomi.subscreencenter/x.bin"
+: > "$work/d/product/etc/pipeline_infos/com.other.app/keep.bin"
+P_FS="$work/d" drop_rear_screen >"$work/d.out" 2>&1
+check "nested mi_ext app removed" test ! -d "$work/d/mi_ext/product/app/subscreencenter"
+check "nested mi_ext pipeline cache removed" \
+    test ! -d "$work/d/mi_ext/product/etc/pipeline_infos/com.xiaomi.subscreencenter"
+check "system_ext app removed" test ! -d "$work/d/system_ext/app/subscreencenter"
+check "unrelated pipeline cache kept" test -f "$work/d/product/etc/pipeline_infos/com.other.app/keep.bin"
+
 exit "$fail"

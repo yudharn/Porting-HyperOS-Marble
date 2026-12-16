@@ -267,7 +267,11 @@ hide_ai_key() {
             continue
         fi
         while IFS= read -r line; do printf '    %s\n' "$line"; done <<< "$out"
-        ok "ai key: input_shortcut_support_ai_key=false in ${f#"$P_FS"/} (marble has no AI key)"
+        if grep -qE '<bool[[:space:]]+name="input_shortcut_support_ai_key"[[:space:]]*>false</bool>' "$f"; then
+            ok "ai key: input_shortcut_support_ai_key=false in ${f#"$P_FS"/} (marble has no AI key)"
+        else
+            warn "ai key: ${f#"$P_FS"/} still does not set input_shortcut_support_ai_key=false (the element may use another type), left as is"
+        fi
     done < <(find "$P_FS" -type f -path '*/cust_features/device_features.xml' -print0 2>/dev/null)
     if [[ $found -eq 0 ]]; then log "ai key: the donor has no cust_features/device_features.xml, nothing to hide"; fi
 }
@@ -278,19 +282,19 @@ hide_ai_key() {
 # telemetry alarm, ~19 MB resident) and logs "skip bind: IS_INDEPENDENT_REAR_DEVICE=false".
 drop_rear_screen() {
     local d n=0
-    for d in "$P_FS/product/app/subscreencenter" "$P_FS/product/priv-app/subscreencenter" \
-             "$P_FS/system_ext/app/subscreencenter" "$P_FS/system/app/subscreencenter"; do
-        [[ -d $d ]] || continue
+    # any partition, any of the app/priv-app locations a donor may use
+    while IFS= read -r -d '' d; do
         rm -rf "$d"
         ok "rear screen: dropped ${d#"$P_FS"/} (marble has no second display)"
         n=$((n + 1))
-    done
-    for d in "$P_FS"/*/etc/pipeline_infos/com.xiaomi.subscreencenter; do
-        [[ -d $d ]] || continue
+    done < <(find "$P_FS" -mindepth 3 -maxdepth 4 -type d -name subscreencenter -print0 2>/dev/null)
+    # .../etc/pipeline_infos/com.xiaomi.subscreencenter at any partition depth
+    while IFS= read -r -d '' d; do
         rm -rf "$d"
         ok "rear screen: dropped ${d#"$P_FS"/}"
         n=$((n + 1))
-    done
+    done < <(find "$P_FS" -mindepth 4 -maxdepth 6 -type d \
+                  -path '*/etc/pipeline_infos/com.xiaomi.subscreencenter' -print0 2>/dev/null)
     [[ $n -gt 0 ]] || log "rear screen: the donor ships no subscreencenter payload"
 }
 
@@ -314,6 +318,14 @@ cellbroadcast_from_base() {
     fi
     if find "$P_FS" -type f -name '*.apex' -printf '%f\n' 2>/dev/null | grep -qi cellbroadcast; then
         log "cellbroadcast: the donor ships a cell broadcast APEX, the receiver package is not needed from the base"; return 0
+    fi
+    # a donor with its own receiver under another package name would end up with two
+    # receivers for the same broadcasts (duplicate notifications), and the framework
+    # still asks for the AOSP component, so only copy when nothing else handles it
+    other=$(awk -F'\t' -v p="$pkg" '$1 ~ /cellbroadcastreceiver/ && $1 != p {print $1; exit}' "$pid")
+    if [[ -n $other && $mode != true ]]; then
+        warn "cellbroadcast: the donor ships $other instead of $pkg; not adding $pkg on top of it (CELLBROADCAST_FROM_BASE=true forces the copy, but expect two receivers then)"
+        return 0
     fi
     if ! grep -qxF "$svc" <(cut -f1 "$pid"); then
         warn "cellbroadcast: the donor has neither $svc nor $pkg -> no cell broadcast stack at all, the base receiver alone would not help"

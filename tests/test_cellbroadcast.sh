@@ -133,4 +133,17 @@ CELLBROADCAST_FROM_BASE=auto cellbroadcast_from_base >"$work/e.out" 2>&1
 check "base without receiver: nothing copied" test ! -d "$P_FS/system/priv-app/CellBroadcastApp"
 check "base without receiver: warns" grep -q 'base ROM has none' "$work/e.out"
 
+# F: the donor has its own receiver under another package name -> no duplicate copy
+make_tree "$work/f" 0 1 1
+mkdir -p "$P_FS/product/priv-app/GoogleCellBroadcast"
+mk_apk "$P_FS/product/priv-app/GoogleCellBroadcast/GoogleCellBroadcast.apk" \
+    com.google.android.cellbroadcastreceiver
+CELLBROADCAST_FROM_BASE=auto cellbroadcast_from_base >"$work/f.out" 2>&1
+check "other receiver: AOSP one not copied" test ! -d "$P_FS/system/priv-app/CellBroadcastApp"
+check "other receiver: warns about the duplicate" grep -q 'instead of com.android.cellbroadcastreceiver' "$work/f.out"
+
+# G: forced copy still happens when asked for explicitly
+CELLBROADCAST_FROM_BASE=true cellbroadcast_from_base >"$work/g.out" 2>&1
+check "forced: AOSP receiver copied" test -f "$P_FS/system/priv-app/CellBroadcastApp/CellBroadcastApp.apk"
+
 exit "$fail"
