@@ -113,6 +113,28 @@ def fix_private_drawables(d):
     print("made framework references private-safe in %d file(s)" % n)
 
 PRIVATE_ATTR = re.compile(r"style attribute 'android:attr/([A-Za-z0-9_]+)' is private")
+# W: /path/file.xml:8: error: resource android:attr/clickColor is private.
+PRIVATE_RESOURCE = re.compile(
+    r"W: (/[^:\n]+?):\d+: error: resource android:attr/([A-Za-z0-9_]+) is private\.")
+
+
+def fix_private_attr_refs(text):
+    """Replace ?android:attr/NAME references to private attrs with a public one."""
+    n = 0
+    for f, attr in sorted(set(PRIVATE_RESOURCE.findall(text))):
+        if not os.path.exists(f):
+            continue
+        s = open(f, encoding="utf-8").read()
+        if "color" in attr.lower():
+            t = s.replace("?android:attr/%s" % attr, "?android:attr/colorAccent")
+        else:
+            t = re.sub(r"\s*<[^>]*\?android:attr/%s[^>]*>" % re.escape(attr), "", s)
+        if t != s:
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(t)
+            n += 1
+            print("fixed %s: ?android:attr/%s" % (os.path.basename(f), attr))
+    return n
 
 
 def fix_aapt2_log(d, logpath):
@@ -121,6 +143,7 @@ def fix_aapt2_log(d, logpath):
         text = open(logpath, encoding="utf-8", errors="replace").read()
     except OSError as e:
         raise SystemExit("ERROR: cannot read %s: %s" % (logpath, e))
+    fix_private_attr_refs(text)
     attrs = sorted(set(PRIVATE_ATTR.findall(text)))
     if not attrs:
         print("no private framework style attribute in the log")

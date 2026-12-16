@@ -91,15 +91,26 @@ python3 "$repo/scripts/settings_zk_patch.py" --decoded "$work/dec" > "$work/out2
 check "second run keeps one activity" bash -c "test \$(grep -c 'com.thermalzk.ThermalProfiles' '$work/dec/AndroidManifest.xml') -eq 1"
 check "second run keeps one preference" bash -c "test \$(grep -c 'com.thermalzk.ThermalProfiles' '$work/dec/res/xml/additional_settings.xml') -eq 1"
 
+# --fix-log also replaces ?android:attr references to private attributes
+mkdir -p "$work/dec/res/drawable"
+cat > "$work/dec/res/drawable/ripple.xml" <<'XML'
+<ripple xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="?android:attr/clickColor" />
+</ripple>
+XML
 # --fix-log removes style items that use private framework attributes
 cat > "$work/rebuild.log" <<'LOG'
 W: /tmp/settings_decoded/res/values/styles.xml:4927: error: style attribute 'android:attr/magnifierVerticalOffset' is private.
 W: /tmp/settings_decoded/res/values/styles.xml:4928: error: style attribute 'android:attr/pathColor' is private.
 LOG
-python3 "$repo/scripts/settings_zk_patch.py" --decoded "$work/dec" --fix-log "$work/rebuild.log" > "$work/fixlog" 2>&1
+sed "s|/tmp/settings_decoded|$work/dec|" "$work/rebuild.log" > "$work/rebuild2.log"
+printf 'W: %s/res/drawable/ripple.xml:2: error: resource android:attr/clickColor is private.\n' "$work/dec" >> "$work/rebuild2.log"
+python3 "$repo/scripts/settings_zk_patch.py" --decoded "$work/dec" --fix-log "$work/rebuild2.log" > "$work/fixlog" 2>&1
 check "private style item removed" bash -c "! grep -q magnifierVerticalOffset '$work/dec/res/values/styles.xml'"
 check "public style item kept" grep -q 'android:textColor' "$work/dec/res/values/styles.xml"
 check "fix-log reports the removal" grep -q 'removed private framework style items: magnifierVerticalOffset pathColor' "$work/fixlog"
+check "private theme attr replaced with a public color attr" \
+    grep -q '?android:attr/colorAccent' "$work/dec/res/drawable/ripple.xml"
 
 # fails loudly when the Additional settings screen is missing
 mkdec "$work/bad"
