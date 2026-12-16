@@ -3,12 +3,14 @@
 #  port_apps.sh - replace specific apps in the ported ROM with APKs from URLs (build default)
 #  (sourced by port.sh; functions only)
 #
-#  Default:
-#    GALLERY_APK     -> com.miui.gallery     (empty = use the donor/base gallery)
-#    MEDIAEDITOR_APK -> com.miui.mediaeditor (empty = not installed; debloat removes it)
-#    CAMERA_APK      -> com.android.camera   (default Camera 6.7.000070.0)
+#  Default (no workflow input/option):
+#    YOUTUBE_APK       -> com.google.android.youtube            (Morphe YouTube, always installed)
+#    YOUTUBE_MUSIC_APK -> app.morphe.android.apps.youtube.music (Morphe YouTube Music, always installed)
+#    GALLERY_APK       -> com.miui.gallery     (empty = use the donor/base gallery)
+#    MEDIAEDITOR_APK   -> com.miui.mediaeditor (empty = not installed; debloat removes it)
+#    CAMERA_APK        -> com.android.camera   (default Camera 6.7.000070.0)
 #
-#  APPS_FROM_URL=false turns all of this off. An empty URL (GALLERY_APK="") = skip just that app.
+#  APPS_FROM_URL=false turns the URL installs off. An empty URL (GALLERY_APK="") = skip just that app.
 #  .apk or a bundle (.apkm/.xapk/.apks, base + all splits installed).
 #
 #  How it works per app:
@@ -21,6 +23,8 @@
 #  (including MiMediaEditor removed by debloat and MiuiCamera taken from the base).
 # =============================================================================
 
+YOUTUBE_APK=${YOUTUBE_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/YouTube-21.49.128-Morphe-2.7.0-dev.4-ROOT.apk}
+YOUTUBE_MUSIC_APK=${YOUTUBE_MUSIC_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/YouTube-Music-9.50.51-Morphe-2.7.0-dev.4-NONROOT.apk}
 GALLERY_APK=${GALLERY_APK-}
 MEDIAEDITOR_APK=${MEDIAEDITOR_APK-}
 CAMERA_APK=${CAMERA_APK-https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/Camera_6.7.000070.0.apk}
@@ -29,6 +33,8 @@ APPS_FROM_URL=${APPS_FROM_URL:-true}
 # check URLs early (called from stage 0 in port.sh), so a 404 shows up before a 20 minute build
 apps_check_urls() {
     is_true "$APPS_FROM_URL" || return 0
+    check_url YOUTUBE_APK "$YOUTUBE_APK"
+    check_url YOUTUBE_MUSIC_APK "$YOUTUBE_MUSIC_APK"
     if [[ -n $GALLERY_APK ]]; then check_url GALLERY_APK "$GALLERY_APK"; fi
     if [[ -n $MEDIAEDITOR_APK ]]; then check_url MEDIAEDITOR_APK "$MEDIAEDITOR_APK"; fi
     if [[ -n $CAMERA_APK ]]; then check_url CAMERA_APK "$CAMERA_APK"; fi
@@ -146,6 +152,8 @@ apps_install() {
 apps_from_url() {
     if ! is_true "$APPS_FROM_URL"; then log "Apps: app replacement from URLs is disabled (APPS_FROM_URL=false)"; return 0; fi
     mkdir -p "$WORK/apps"
+    apps_install youtube com.google.android.youtube "$YOUTUBE_APK" product/app/YouTube
+    apps_install youtube_music app.morphe.android.apps.youtube.music "$YOUTUBE_MUSIC_APK" product/app/YouTubeMusic
     if [[ -n $GALLERY_APK ]]; then apps_install gallery com.miui.gallery "$GALLERY_APK" product/priv-app/MiuiGallery
     else log "Apps: GALLERY_APK empty, using the donor Gallery"; fi
     if [[ -n $MEDIAEDITOR_APK ]]; then apps_install mediaeditor com.miui.mediaeditor "$MEDIAEDITOR_APK" product/app/MiMediaEditor

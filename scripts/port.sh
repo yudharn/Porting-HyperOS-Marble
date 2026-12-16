@@ -49,9 +49,9 @@ RECOVERY_SUPER=${RECOVERY_SUPER:-raw}      # INSTALLER=ours only: raw = images/s
 SUPER_SINGLE=${SUPER_SINGLE:-true}         # INSTALLER=base: true = single images/super.img (raw) | false = super.img.0..N like the base zip
 RECOVERY_IMG=${RECOVERY_IMG:-}              # optional: URL/path of a custom recovery.img (OrangeFox etc.)
 BOOT_IMG=${BOOT_IMG:-}                      # optional: URL/path of a custom boot.img (kernel), replaces the base boot.img
-GBOARD_APK=${GBOARD_APK:-}                  # optional: URL/path of Gboard (LatinImeGoogle.apk) -> becomes a system keyboard
+GBOARD_APK=${GBOARD_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/Gboard-18.8.3.1022711984-Morphe-5.1.0-ROOT.apk}  # default Gboard (Morphe) installed as a system keyboard
 GBOARD_DIR=${GBOARD_DIR:-product/app/LatinImeGoogle}
-GBOARD_PACKAGE=${GBOARD_PACKAGE:-com.charlie.android.inputmethod.latin}   # package expected from GBOARD_APK
+GBOARD_PACKAGE=${GBOARD_PACKAGE:-com.google.android.inputmethod.latin}   # package expected from GBOARD_APK
 ZIP_LEVEL=${ZIP_LEVEL:-1}
 KEEP_DOWNLOADS=${KEEP_DOWNLOADS:-false}
 DEBLOAT_PACKAGES_FILE=${DEBLOAT_PACKAGES_FILE:-}   # default: <repo>/debloat_packages.txt
@@ -1510,6 +1510,15 @@ add_gboard() {
         warn "Gboard: APK package '$pkg', not $GBOARD_PACKAGE (installing anyway)"
     fi
     GBOARD_PKG_REAL=$pkg
+    # drop any other copy of this package so PackageManager sees a single Gboard
+    python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null | awk -F'\t' -v p="$pkg" '$1 == p {print $2}' \
+        > "$WORK/gboard_dirs.txt" || true
+    local d
+    while IFS= read -r d; do
+        [[ -n $d && $d != "$GBOARD_DIR" ]] || continue
+        rm -rf "${P_FS:?}/$d"
+        warn "Gboard: duplicate copy in $d removed"
+    done < "$WORK/gboard_dirs.txt"
     rm -rf "$dst"; mkdir -p "$dst"
     cp -f "$src" "$dst/$name.apk"
     chmod 0644 "$dst/$name.apk"
@@ -2249,7 +2258,7 @@ main() {
     if [[ -n $BOOT_IMG ]]; then check_url BOOT_IMG "$BOOT_IMG"; fi
     if [[ -n $GBOARD_APK ]]; then check_url GBOARD_APK "$GBOARD_APK"; fi
     if [[ -n ${CHROME_APK:-} ]]; then check_url CHROME_APK "$CHROME_APK"; fi
-    apps_check_urls   # GALLERY_APK / MEDIAEDITOR_APK / CAMERA_APK
+    apps_check_urls   # default YouTube/YouTube Music + GALLERY_APK / MEDIAEDITOR_APK / CAMERA_APK
     group_end
 
     group_start "1/7 Base ROM ($TARGET_DEVICE)"
@@ -2363,7 +2372,8 @@ main() {
     gms_from_base   # donor without GMS/Play Store -> copy from the base product (GMS_FROM_BASE=auto|true|false)
     patch_port_resources
     apply_device_files
-    apps_from_url      # Gallery / Editor / Camera from a URL (APPS_FROM_URL), overrides debloat, devices/ and the base
+    apps_from_url      # default YouTube/YouTube Music + Gallery/Editor/Camera from URLs (APPS_FROM_URL), overrides debloat, devices/ and the base
+    corepatch_install  # bundled CorePatch 1.1 APK (inactive without LSPosed/libxposed; warns loudly)
     browser_fallback   # after debloat: ROM without a browser -> install Chrome (BROWSER_FALLBACK=auto|true|false)
     drop_broken_google_overlays   # GMS static overlays whose package the donor does not ship (issue #2)
     shared_lib_fix # A17 strict multiArch check: workers lose their shared libraries (issue #2)
@@ -2379,7 +2389,7 @@ main() {
     remove_updater
     if donor_is_eu; then eu_fixes; fi
     rom_branding   # "by xiaomi.eu" in About phone -> "by $ROM_AUTHOR" (empty ROM_AUTHOR = disabled)
-    ydos_branding  # always on: About phone logo "Xiaomi YDOS" + "YDOS | <version>" line
+    ydos_branding  # always on: About phone logo "Xiaomi YDOS" + "By Yudharn" small line
     launcher_home_fix # base POCO brand vs donor launcher: Recents/overview (issue #2)
     rm -rf "${B_FS:?}/product" "$B_FS/config/product_"*
     rm -f "$B_IMG/product.img"

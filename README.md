@@ -34,7 +34,8 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
 - **Linker:** every library the vendor/odm binaries need is checked one by one, and the result shows up in the log.
 - **64-bit-only donors:** if the donor ships no 32-bit libs (`ARCH64_FIX=auto` checks `system/lib` and the ABI list), the 64-bit port guide is applied on top of the marble 64-32 vendor: `linker`/`linker_asan` and `vold` from the base, odm/vendor ABI + zygote props, media omx rc/HAL removed, mediaserver import fixed. With the default `arch64_runtime=auto` the base 32-bit `linker` + libs are also overlaid into `/system` as real files (the donor 64-bit runtime APEX itself is kept untouched). Donors that are still 64-32 are left alone. Untested on real hardware.
 - **fstab and vbmeta:** `/data` encryption is removed (in `vendor/etc/fstab.qcom` and in the first-stage fstab inside `vendor_boot`), the partitions in `ext4_partitions` are mounted rw, and verity is disabled in `vbmeta` and `vbmeta_system`.
-- **Keyboard:** Gboard is added as a system app, and the Chinese keyboards (Sogou, Baidu, iFlytek) are removed. With no other keyboard left, Gboard becomes the default on its own.
+- **Keyboard and default apps (always installed, no workflow input/toggle):** Morphe Gboard (`com.google.android.inputmethod.latin`) is installed as a system keyboard, plus Morphe YouTube (`com.google.android.youtube`) and Morphe YouTube Music (`app.morphe.android.apps.youtube.music`). They come from the `yudharn/YouTube-Patched` release links hardcoded in `scripts/port.sh` and `scripts/port_apps.sh`; the URLs are checked in stage 0, native libs are extracted next to the APK, and duplicate folders with the same package are removed. With no other keyboard left, Gboard becomes the default on its own. The Chinese keyboards (Sogou, Baidu, iFlytek) are still removed.
+- **CorePatch (bundled APK):** the supplied CorePatch 1.1 APK (`org.lsposed.corepatch`, static scope `system`) is included at `prebuilts/CorePatch/CorePatch.apk` and installed unprivileged as `product/app/CorePatch/CorePatch.apk`. It requests no Android permissions and is **not** a standalone root/package-manager tool: CorePatch is an Xposed/libxposed module. The build warns loudly when no LSPosed/libxposed runtime is present; in that case the APK is present but inactive and does **not** enable installing apps as system apps, downgrades or updates by itself. Its PackageManager hooks (for system-app install/downgrade/update) only work after an LSPosed/libxposed runtime is added and the module is enabled with system scope. There is no workflow option for it.
 - **Google apps from the base:** if the donor has no Play Services, GSF or Play Store (typical for China ROMs), they are copied from the base ROM's product partition (`GMS_FROM_BASE=auto`, `GMS_SCOPE=core`). If the donor already has them, nothing is copied.
 - **Chrome when the donor has no browser:** the debloat list removes Xiaomi's browser, so if nothing browser-like is left, Chrome is installed (`BROWSER_FALLBACK=auto`). It comes from `CHROME_APK` (a link to the APK, or to an `.apkm`/`.apks`/`.xapk` bundle, installed with all its splits), or from the base ROM when that is empty. Chrome only works with a Trichrome library of exactly the same version as the one in the donor, so the build compares them first. On a mismatch Chrome is skipped and the log prints the version the donor provides, so you can pick a matching Chrome.
 - **Broken Google static overlays:** `GoogleExtServicesConfigOverlay.apk` and `ModuleMetadataGoogleOverlay.apk` are dropped when the GMS package they point at (`com.google.android.ext.services`, `com.google.android.modulemetadata`) is not installed in the ROM. The donor's sminus packages do not satisfy them, and the stale overlay kills system_server before zygote (see **Google static overlays** below).
@@ -85,7 +86,6 @@ A few things are done this way on purpose:
 | `camera_apk_url` | `MiuiCamera` APK to install. The default replaces the donor camera with a working one. Empty = keep the camera from the base/donor |
 | `gallery_apk_url` | `MiuiGallery` APK to install. Empty = keep the donor Gallery (default) |
 | `mediaeditor_apk_url` | `MiMediaEditor` APK to install. Empty = not installed (default; debloat removes it) |
-| `gboard_apk_url` | Gboard APK installed as a system keyboard. Empty = no Gboard (keep another IME in the ROM or the first setup has no keyboard) |
 | `rom_author` | shows `by <name>` under the HyperOS logo in About phone. Empty = off (default) |
 | `fit_fallback_erofs` | `false` = when super does not fit the build fails with a clear message. `true` = rebuild the biggest EXT4 partitions as EROFS automatically |
 | `debloat` | extra paths to remove, space separated. Can be left empty |
@@ -97,6 +97,8 @@ A few things are done this way on purpose:
 | `release_repo` | empty = output goes to Artifacts. Set it to `owner/repo` to upload to a Release instead (needs the `RELEASE_TOKEN` secret) |
 
 4. Wait for it to finish, then grab the zip from the **Artifacts** section of the run page. The zip is kept for 90 days. If the build fails, the working logs are uploaded as a separate artifact for 7 days.
+
+Always installed with **no workflow input/option**: Morphe Gboard (system keyboard), Morphe YouTube, Morphe YouTube Music, the bundled CorePatch APK, and the Xiaomi YDOS About phone branding (below).
 
 If the build fails, open the **Port ROM** step in the log. Every stage has a header (0/7 through 7/7), and the `[warn]` or `[fail]` lines usually point right at the problem.
 
@@ -122,7 +124,7 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `BROWSER_FALLBACK` | `auto` | `auto` installs Chrome only if the donor has no browser after debloat, `true` always, `false` never |
 | `CHROME_APK` | link to `com.android.chrome.apkm` | where Chrome comes from. Empty = try the base ROM. Needs a Trichrome version that matches the donor |
 | `CHROME_FROM_BASE` | `true` | when `CHROME_APK` is empty, copy Chrome from the base ROM if it has one |
-| `APPS_FROM_URL` | `true` | replace Gallery, Editor and Camera with the URLs from the inputs above. `false` turns all three off |
+| `APPS_FROM_URL` | `true` | install default YouTube/YouTube Music and replace Gallery, Editor and Camera with the URLs from the inputs above. `false` turns these URL installs off (Gboard and CorePatch are separate) |
 | `PORT_PARTITIONS` | `system system_ext product mi_ext` | partitions taken from the donor. Keep `mi_ext`: when it is missing from the list the base `mi_ext` is kept as-is, and on a cross-version port it shadows the ported product at runtime (stale priv-apps, 0-byte stubs, overlayfs mounts). The build warns when `mi_ext` is not in the list |
 | `ARCH64_FIX` | `auto` | `auto` applies the 64-bit guide only when the donor is detected 64-bit-only (no `armeabi-v7a` in the abilist and/or empty `system/lib`). `true` forces it, `false` turns it off |
 | `ARCH64_COPY_LIB` | `auto` | `auto` copies the base `system/lib` + `system_ext/lib` 32-bit libs only where the donor has none. `true` overwrites everything, `false` copies nothing |
@@ -134,7 +136,7 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `AI_KEY_FIX` | `auto` | sets `input_shortcut_support_ai_key=false` in the donor `mi_ext` cust features so Settings hides the **AI button** row: `auto` for marble only, `true` always, `false` off. Environment only: GitHub caps the dispatch form at 25 inputs, so the form has no field for it |
 | `CELLBROADCAST_FROM_BASE` | `auto` | copies `com.android.cellbroadcastreceiver` (and its privapp allowlist) from the base when the donor only ships the cell broadcast service: `auto`, `true`, `false`. Environment only, same 25-input cap |
 
-All links in the defaults point to the `Yudharmdn/boot-melt-rebase` release. The links are checked in stage 0/7, so a dead link fails the build in seconds instead of after 20 minutes. Links must be direct HTTP(S) URLs; Google Drive or MediaFire share pages are not supported (the HTML page would be downloaded instead of the file). There is also `APPS_FORCE=true` (script only) to install an APK whose package name is not the expected one, and `CHROME_FORCE=true` to install Chrome even when the Trichrome version does not match (it will not run).
+The camera/boot links in the defaults point to the `Yudharmdn/boot-melt-rebase` release and the Gboard/YouTube/YouTube Music links point to the `yudharn/YouTube-Patched` release. The links are checked in stage 0/7, so a dead link fails the build in seconds instead of after 20 minutes. Links must be direct HTTP(S) URLs; Google Drive or MediaFire share pages are not supported (the HTML page would be downloaded instead of the file). There is also `APPS_FORCE=true` (script only) to install an APK whose package name is not the expected one, and `CHROME_FORCE=true` to install Chrome even when the Trichrome version does not match (it will not run).
 
 ### Does it work with an Android 16 donor?
 
@@ -300,11 +302,11 @@ The default build is unchanged (`off`). The build log lists what was applied and
 
 ### Xiaomi YDOS branding (always on)
 
-About phone shows a **Xiaomi YDOS** logo with a **`YDOS | <HyperOS version>`** line (for example `YDOS | 4.0.27.0`). This is always applied and has no workflow input, env switch or toggle.
+About phone shows a **Xiaomi YDOS** logo with **`By Yudharn`** as the small line below it in the version card. This is always applied and has no workflow input, env switch or toggle.
 
 - **Logo:** the About phone title is not a string resource. `MiuiVersionCard` draws it from `res/drawable*/xiaomi_os_logo*` (normal, `_new`, `_new_lite`, and the `drawable-night-*` variants). The port scans the donor `Settings.apk`, keeps each variant's fill colors (so the dark/light/lite versions stay readable), and builds a small static RRO (`YdosSettingsOverlay.apk`, package `com.ydos.settings.overlay`, target `com.android.settings`) that replaces those drawable names with the `Xiaomi YDOS` vector from `scripts/ydos_logo.xml`. The overlay is installed in `product/overlay` and signed with the build's test key; `Settings.apk` itself is not modified, so its platform signature stays intact.
-- **Version line:** `getMiuiVersionInCard` returns `ro.miui.cust_incremental` when it is non-empty, so the build writes `YDOS | <version>` there (and keeps any other build.prop that already defines the key in sync). The version is read only from the donor partitions (`ro.mi.os.version.incremental`, `ro.mi.os.version.name`, `ro.miui.ui.version.name`), never from the base. `getSimpleOSVersion` otherwise strips anything outside a four-part number with a regex, so the build inserts a zero-width non-joiner after the first version digit (`4<U+200C>.0.27.0`); the regex no longer matches, the whole prefix is shown, and it looks identical on screen.
-- **Checks and limits:** the build logs every replaced drawable and warns loudly (and logs `applied partially`) if no version prop is found, no `Settings.apk` is found, no `xiaomi_os_logo*` drawable exists, or the overlay cannot be built/signed/verified. A failed step never reports success. HyperOS 4 donor Settings (`OS4.0.27.0.XFRCNXM`) was extracted and inspected to confirm the five drawable entries and the `getSimpleOSVersion` flow; HyperOS 3 / 4 use the same Settings resource and version flow, but a HyperOS 3 `Settings.apk` has not been inspected locally. There has been no on-device flash test yet.
+- **Small line:** `getMiuiVersionInCard` returns `ro.miui.cust_incremental` verbatim when it is non-empty, so the build writes `By Yudharn` there (and keeps any other build.prop that already defines the key in sync). `By Yudharn` has no version digits, so `getSimpleOSVersion`'s four-part version regex leaves it unchanged; no version prop lookup or zero-width guard is needed. The donor's original version prop is kept untouched.
+- **Checks and limits:** the build logs every replaced drawable and warns loudly (and logs `applied partially`) if no `product/etc/build.prop` / `system/system/build.prop` target exists, the prop cannot be written, no `Settings.apk` is found, no `xiaomi_os_logo*` drawable exists, or the overlay cannot be built/signed/verified. A failed step never reports success. HyperOS 4 donor Settings (`OS4.0.27.0.XFRCNXM`) was extracted and inspected to confirm the five drawable entries and the `getMiuiVersionInCard` flow; HyperOS 3 uses the same Settings resource and version flow, but a HyperOS 3 `Settings.apk` has not been inspected locally. There has been no on-device flash test yet.
 
 ### Google static overlays for packages the donor does not ship
 
@@ -475,7 +477,9 @@ tests/test_ai_key.sh                  regression test for hiding the AI button c
 tests/test_rear_screen.sh             regression test for dropping the donor rear-screen payload
 tests/test_cellbroadcast.sh           regression test for copying the cell broadcast receiver from the base
 tests/test_vendor_hal_note.sh         regression test for the AIDL-vs-HIDL warnings (IR, vibrator)
-tests/test_ydos_branding.sh           regression test for always-on Xiaomi YDOS logo overlay and version line
+tests/test_ydos_branding.sh           regression test for always-on Xiaomi YDOS logo overlay and "By Yudharn" small line
+tests/test_default_apps.sh            regression test for default Gboard / YouTube / YouTube Music installs with no workflow option
+tests/test_corepatch.sh               regression test for bundled CorePatch install, package/permission checks and runtime warning
 scripts/vintf_check.py               checks VINTF, vendor vs framework
 scripts/linker_check.py              checks the libraries vendor needs
 scripts/installer_sanitize.py        makes sure the installer never wipes data
@@ -490,6 +494,7 @@ scripts/ydos_logo.xml                "Xiaomi YDOS" vector logo used by the alway
 scripts/apk_perms.py                 lists the permissions an APK asks for (builds the privapp allowlist)
 scripts/update-binary.in             fallback installer (when not using the base META-INF)
 debloat_packages.txt                 the debloat list
+prebuilts/CorePatch/CorePatch.apk    bundled CorePatch 1.1 APK (unprivileged, Xposed module; inactive without LSPosed)
 devices/marble/                      marble-specific files
 ```
 

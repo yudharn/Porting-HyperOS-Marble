@@ -100,8 +100,15 @@ jobs:
 
       - name: Xiaomi YDOS branding regression test
         # Always-on About phone brand: logo RRO generated from the donor
-        # Settings drawables and "YDOS | <version>" via ro.miui.cust_incremental.
+        # Settings drawables and "By Yudharn" via ro.miui.cust_incremental.
         run: bash tests/test_ydos_branding.sh
+
+      - name: Default apps (Gboard / YouTube / YouTube Music) regression test
+        # Default-installed apps with no workflow input/toggle.
+        run: bash tests/test_default_apps.sh
+
+      - name: CorePatch bundled module regression test
+        run: bash tests/test_corepatch.sh
 
       - name: Repack verification regression test
         # Ubuntu's erofs-utils 1.7.1 is built without libselinux, so it has no

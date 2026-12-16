@@ -17,7 +17,8 @@
 #    cellbroadcast_from_base    donor without the cell broadcast receiver -> take the base one, issue #8
 #    files_from_base            bootanimation, VoiceTrigger (base A15), light props (HyperOS-Port-Python)
 #    rom_branding               "by xiaomi.eu" / "by %s" in About phone -> "by $ROM_AUTHOR" (RRO overlay)
-#    ydos_branding              default-on "Xiaomi YDOS" About phone logo + version line (RRO + prop)
+#    ydos_branding              always-on "Xiaomi YDOS" About phone logo + "By Yudharn" small line (RRO + prop)
+#    corepatch_install          install bundled CorePatch 1.1 APK unprivileged; warn if LSPosed/libxposed is absent
 # =============================================================================
 
 AOD_FIX=${AOD_FIX:-auto}            # auto | true | false
@@ -552,44 +553,29 @@ rom_branding() {
 
 # ------------------------------------------------------------------ Xiaomi YDOS About phone brand
 # Always on (no input/toggle): About phone shows the "Xiaomi YDOS" logo and
-# "YDOS | <HyperOS version>" in the version card.
+# "By Yudharn" as the small line below it in the version card.
 #
 # MiuiVersionCard draws the title from drawable/xiaomi_os_logo* (vector XML, not a
 # string) and fills the version TextView from MiuiAboutPhoneUtils.getSimpleOSVersion().
 # The logo is replaced by a static RRO overlay (Settings.apk stays untouched, platform
-# signature stays). The version line uses ro.miui.cust_incremental, returned verbatim
-# by getMiuiVersionInCard before the four-part version regex in getSimpleOSVersion;
-# a zero-width non-joiner after the first version digit keeps that regex from matching
-# and stripping the "YDOS | " prefix (visually identical).
+# signature stays). The small line uses ro.miui.cust_incremental, which
+# getMiuiVersionInCard returns verbatim when non-empty before the four-part version
+# regex in getSimpleOSVersion; "By Yudharn" has no version number, so it is shown as-is.
 ydos_branding() {
-    local f k v disp="" guard=$'\u200c' val target src out logf apk dir
-    local version_ok=0 logo_ok=0 line
+    local target src out logf apk dir line
+    local line_ok=0 logo_ok=0
 
-    for f in "$P_FS/mi_ext/etc/build.prop" "$P_FS/product/etc/build.prop" \
-             "$P_FS/system/system/build.prop" "$P_FS/system_ext/etc/build.prop"; do
-        [[ -f $f ]] || continue
-        for k in ro.mi.os.version.incremental ro.mi.os.version.name ro.miui.ui.version.name; do
-            v=$(get_prop "$f" "$k")
-            [[ -n $v ]] || continue
-            disp=$(printf '%s\n' "$v" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)
-            [[ -n $disp ]] && break 2
-        done
-    done
     target="$P_FS/product/etc/build.prop"
     [[ -f $target ]] || target="$P_FS/system/system/build.prop"
-    if [[ -z $disp ]]; then
-        warn "YDOS branding: no HyperOS 3/4 version found (ro.mi.os.version.*) -> About phone version line NOT changed"
-    elif [[ ! -f $target ]]; then
-        warn "YDOS branding: neither product/etc/build.prop nor system/system/build.prop exists -> About phone version line NOT changed ('YDOS | $disp')"
+    if [[ ! -f $target ]]; then
+        warn "YDOS branding: neither product/etc/build.prop nor system/system/build.prop exists -> About phone small line NOT changed ('By Yudharn')"
     else
-        # 4<ZWNJ>.0.27.0: getSimpleOSVersion's regex needs \d+\.\d+\.\d+\.\d+ contiguously
-        val="YDOS | ${disp%%.*}$guard.${disp#*.}"
-        set_port_prop ro.miui.cust_incremental "$val" "$target"
-        if [[ $(get_prop "$target" ro.miui.cust_incremental) == "$val" ]]; then
-            ok "YDOS branding: About phone version line -> 'YDOS | $disp' (ro.miui.cust_incremental)"
-            version_ok=1
+        set_port_prop ro.miui.cust_incremental "By Yudharn" "$target"
+        if [[ $(get_prop "$target" ro.miui.cust_incremental) == "By Yudharn" ]]; then
+            ok "YDOS branding: About phone small line -> 'By Yudharn' (ro.miui.cust_incremental)"
+            line_ok=1
         else
-            warn "YDOS branding: ro.miui.cust_incremental was NOT written -> About phone version line NOT changed"
+            warn "YDOS branding: ro.miui.cust_incremental was NOT written -> About phone small line NOT changed"
         fi
     fi
 
@@ -628,7 +614,64 @@ ydos_branding() {
             fi
         fi
     fi
-    [[ $version_ok -eq 1 && $logo_ok -eq 1 ]] || log "YDOS branding: applied partially (version=$version_ok logo=$logo_ok)"
+    [[ $line_ok -eq 1 && $logo_ok -eq 1 ]] || log "YDOS branding: applied partially (line=$line_ok logo=$logo_ok)"
+}
+
+# ------------------------------------------------------------------ CorePatch 1.1 (bundled Xposed module)
+# CorePatch (package org.lsposed.corepatch) is an Xposed/libxposed module, not a standalone
+# app: it hooks PackageManagerService only when LSPosed/libxposed loads it. The bundled APK is
+# installed unprivileged in product/app/CorePatch with no requested permissions, and the build
+# warns when no LSPosed/libxposed runtime is present (the module stays inactive then).
+corepatch_install() {
+    local src="$SCRIPT_DIR/../prebuilts/CorePatch/CorePatch.apk"
+    local dir=product/app/CorePatch dst pkg perms runtime="" pkgs f d
+    if [[ ! -s $src ]]; then
+        die "CorePatch: bundled APK missing ($src)"
+    fi
+    pkg=$(python3 "$SCRIPT_DIR/apk_index.py" --apk "$src" 2>/dev/null || true)
+    if [[ $pkg != "org.lsposed.corepatch" ]]; then
+        die "CorePatch: expected package org.lsposed.corepatch, got '${pkg:-unreadable}' ($src)"
+    fi
+    perms=$(python3 "$SCRIPT_DIR/apk_perms.py" "$src" 2>/dev/null || true)
+    if [[ -n ${perms//$'\n'/} ]]; then
+        die "CorePatch: bundled APK unexpectedly requests permissions (${perms//$'\n'/ }); refusing to install"
+    fi
+    if [[ ! -d $P_FS/product ]]; then
+        warn "CorePatch: product partition missing -> CorePatch skipped"
+        return 0
+    fi
+
+    # Detect the runtime before copying, so CorePatch itself is not mistaken for LSPosed.
+    pkgs=$(python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null | cut -f1 || true)
+    if grep -qxE 'org\.lsposed\.manager|io\.github\.lsposed\.manager|org\.lsposed\.lspd|org\.lsposed\.lspars|de\.robv\.android\.xposed\.installer' <<< "$pkgs"; then
+        runtime="LSPosed manager package"
+    else
+        f=$(find "$P_FS/system" "$P_FS/system_ext" "$P_FS/product" -maxdepth 6 \
+                \( -name 'XposedBridge.jar' -o -name 'libxposed*.so' -o -name 'liblspd*.so' -o -name 'lspd' -o -name 'app_process_xposed*' \) \
+                -print -quit 2>/dev/null || true)
+        [[ -n $f ]] && runtime=${f#"$P_FS"/}
+    fi
+
+    # drop duplicate org.lsposed.corepatch copies elsewhere so PackageManager sees one
+    python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null \
+        | awk -F'\t' -v p=org.lsposed.corepatch '$1 == p {print $2}' > "$WORK/corepatch_dirs.txt" || true
+    while IFS= read -r d; do
+        [[ -n $d && $d != "$dir" ]] || continue
+        rm -rf "${P_FS:?}/$d"
+        warn "CorePatch: duplicate copy in $d removed"
+    done < "$WORK/corepatch_dirs.txt"
+
+    rm -rf "${P_FS:?}/$dir"
+    mkdir -p "$P_FS/$dir"
+    dst="$P_FS/$dir/CorePatch.apk"
+    cp -f "$src" "$dst"
+    chmod 0644 "$dst"
+    ok "CorePatch: $pkg -> $dir/CorePatch.apk (unprivileged, 0 permissions)"
+    if [[ -n $runtime ]]; then
+        log "CorePatch: LSPosed/libxposed runtime detected ($runtime); enable the module in the manager"
+    else
+        warn "CorePatch: no LSPosed/libxposed runtime detected in the ROM -> APK installed but inactive; it does not enable system-app install/downgrade/update without LSPosed"
+    fi
 }
 
 # branding_probe: find in which code the About phone "by ..." text is built (framework.jar + Settings)

@@ -116,11 +116,6 @@ on:
         required: false
         default: ""
         type: string
-      gboard_apk_url:
-        description: "Gboard APK URL (installed as a system keyboard). Empty = no Gboard"
-        required: false
-        default: "https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/LatinImeGoogle.apk"
-        type: string
       rom_author:
         description: "Branding: show 'by <name>' under the HyperOS logo in About phone. Empty = off"
         required: false
@@ -181,7 +176,7 @@ env:
   ARCH64_RUNTIME: auto         # auto = donor detected 64-bit-only -> overlay base 32-bit linker+libs into /system | off = keep donor runtime | base32 = force overlay (input arch64_runtime overrides)
   GMS_FROM_BASE: auto          # auto = donor without gms/gsf/Play Store -> copy from the base product | true = always fill in | false = off
   GMS_SCOPE: core              # core = gms + gsf + vending + support apps | all = every com.google.android.* (except WebView/Chrome/keyboards)
-  APPS_FROM_URL: "true"        # replace MiuiGallery, MiMediaEditor, MiuiCamera with the URLs from the workflow inputs (empty URL = skip that app)
+  APPS_FROM_URL: "true"        # install default YouTube/YouTube Music and replace MiuiGallery/MiMediaEditor/MiuiCamera from URLs (empty URL = skip that app)
   BROWSER_FALLBACK: auto       # auto = donor ROM (after debloat) without a browser -> install Chrome | true = always | false = off
   CHROME_APK: "https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/com.android.chrome.apkm"               # Chrome APK URL (com.android.chrome; .apkm/.xapk bundles also work). Empty = try Chrome from the base ROM
   CHROME_FROM_BASE: "true"     # CHROME_APK empty -> copy Chrome from the base product if present
@@ -191,7 +186,7 @@ env:
   MILLET_FIX: "true"           # set ro.millet.netlink to the marble value
   RECOVERY_SUPER: raw          # INSTALLER=ours only: raw = images/super.img | zst = compressed
   SUPER_SINGLE: "true"         # INSTALLER=base: single images/super.img (raw) | false = super.img.0..8 like the base zip
-  GBOARD_PACKAGE: com.charlie.android.inputmethod.latin   # package expected from the gboard_apk_url input
+  GBOARD_PACKAGE: com.google.android.inputmethod.latin   # package expected from the bundled default Morphe Gboard APK
   # from the base ROM: overlay = Devices* + Aosp/Miui framework, Settings, biometric, telephony (like toraidl)
   REPLACE_FROM_BASE: "device_features displayconfig overlay camera misound biometric"
   EU_SYSTEMSERVER_PATCH: "true"  # xiaomi.eu donor: empty the SystemServerImpl constructor (miui-services.jar), like toraidl
@@ -313,7 +308,6 @@ jobs:
           CAMERA_APK: ${{ inputs.camera_apk_url }}
           GALLERY_APK: ${{ inputs.gallery_apk_url }}
           MEDIAEDITOR_APK: ${{ inputs.mediaeditor_apk_url }}
-          GBOARD_APK: ${{ inputs.gboard_apk_url }}
           ROM_AUTHOR: ${{ inputs.rom_author }}
           FIT_FALLBACK_EROFS: ${{ inputs.fit_fallback_erofs }}
         run: |
