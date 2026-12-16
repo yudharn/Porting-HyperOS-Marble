@@ -103,12 +103,14 @@ jobs:
         # Settings drawables and "By Yudharn" via ro.miui.cust_incremental.
         run: bash tests/test_ydos_branding.sh
 
-      - name: Default apps (Gboard / YouTube / YouTube Music) regression test
+      - name: Default apps (Gboard / YouTube / YouTube Music + system APKs) regression test
         # Default-installed apps with no workflow input/toggle.
         run: bash tests/test_default_apps.sh
 
-      - name: CorePatch bundled module regression test
-        run: bash tests/test_corepatch.sh
+      - name: Framework signature bypass regression test
+        # Build-time smali patch for framework.jar, services.jar, miui-services.jar
+        # (from DisableApkSignatureVerification @kashis_cringey_stuffs)
+        run: bash tests/test_framework_sigpatch.sh
 
       - name: MIUISystemUIPlugin HyperOS 3/4 default install regression test
         run: bash tests/test_systemui_plugin.sh

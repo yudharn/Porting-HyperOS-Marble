@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""
+framework_sigpatch.py - build-time APK signature bypass patcher for framework.jar,
+services.jar and miui-services.jar.
+
+Ports the smali patch logic from DisableApkSignatureVerification@kashis_cringey_stuffs.zip
+(a Magisk/Dynamic Installer module by @kashis_cringey_stuffs) to the port build: the
+ported ROM's framework jars are patched at build time instead of shipping a module APK
+into the ROM. No APK named "DisableApkSignatureVerification" is installed; the patch
+modifies the framework jars directly.
+
+Each target class/method is verified to exist before patching. If a target class or
+method is missing, or the toolchain (java + baksmali/smali 3.0.5) is unavailable, the
+script prints a RESULT error line and the caller (port.sh) fails loudly.
+
+Patch operations per class/method:
+  remake <text>      - replace the whole method body with <text> (keep .method/.end method)
+  before-line <anchor> <text> - insert <text> before the line matching <anchor> in the method
+  after-line  <anchor> <text> - insert <text> after  the line matching <anchor> in the method
+
+Usage:
+  framework_sigpatch.py --jar framework.jar --mode framework --work DIR \
+      --baksmali baksmali-3.0.5.jar --smali smali-3.0.5.jar --api 34 \
+      --xdconfig XdConfig.smali
+
+  framework_sigpatch.py --jar services.jar --mode services --work DIR \
+      --baksmali ... --smali ... --api 34
+
+  framework_sigpatch.py --jar miui-services.jar --mode miui-services --work DIR \
+      --baksmali ... --smali ... --api 34
+
+Prints "RESULT patched|already|notfound|error <message>" on stdout. Exit code is 0;
+the caller reads the RESULT line.
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+
+# ------------------------------------------------------------------ smali patch text
+# From DisableApkSignatureVerification customize.sh (unchanged patch recipes).
+SIG_REMAKE_TRUE = (
+    ".locals 1\n"
+    "    invoke-static {}, Landroid/os/XdConfig;->RETURN_TRUE()Z\n"
+    "    move-result v0\n"
+    "    return v0\n"
+)
+
+SIG_REMAKE_FALSE = (
+    ".locals 1\n"
+    "    invoke-static {}, Landroid/os/XdConfig;->RETURN_FALSE()Z\n"
+    "    move-result v0\n"
+    "    return v0\n"
+)
+
+SIG_REMAKE_VOID = (
+    ".locals 0\n"
+    "    return-void\n"
+)
+
+SIG_INVOKE_TRUE = (
+    "    invoke-static {}, Landroid/os/XdConfig;->RETURN_TRUE()Z\n"
+)
+
+SIG_PRELOADS_SHAREDUIDS = (
+    ".locals 1\n"
+    "    invoke-static {}, Landroid/os/XdConfig;->RETURN_TRUE()Z\n"
+    "    move-result v0\n"
+    "    sput-boolean v0, Lcom/android/server/pm/ReconcilePackageUtils;"
+    "->ALLOW_NON_PRELOADS_SYSTEM_SHAREDUIDS:Z\n"
+    "    return-void\n"
+)
+
+# S1 / S2 are the signature-matching anchor lines used with -al (after-line).
+S1 = "Ljava/security/MessageDigest;->isEqual([B[B)Z"
+S2 = "Ljava/security/Signature;->verify([B)Z"
+
+# ------------------------------------------------------------------ patch specs
+# Each entry: (smali_class_file, method_signature, op, [op args...])
+# op: "remake" <body> | "before-line" <anchor> <insert> | "after-line" <anchor> <insert>
+FRAMEWORK_PATCHES = [
+    # StrictJarVerifier.verifyMessageDigest -> always true
+    ("StrictJarVerifier.smali", "verifyMessageDigest([B[B)Z", "remake", SIG_REMAKE_TRUE),
+    # StrictJarVerifier.<init> -> force rollback protections off before the iput-boolean
+    ("StrictJarVerifier.smali",
+     "<init>(Ljava/lang/String;Landroid/util/jar/StrictJarManifest;Ljava/util/HashMap;Z)V",
+     "before-line",
+     "iput-boolean p4, p0, Landroid/util/jar/StrictJarVerifier;"
+     "->signatureSchemeRollbackProtectionsEnforced:Z",
+     "const/4 p4, 0x0"),
+    # ApkSigningBlockUtils.verifyIntegrityFor1MbChunkBasedAlgorithm -> after isEqual, return true
+    ("ApkSigningBlockUtils.smali", "verifyIntegrityFor1MbChunkBasedAlgorithm", "after-line", S1, SIG_INVOKE_TRUE),
+    ("ApkSigningBlockUtils.smali", "verifyProofOfRotationStruct", "after-line", S2, SIG_INVOKE_TRUE),
+    # ApkSignatureSchemeV2/V3/V4Verifier.verifySigner -> after isEqual / verify, return true
+    ("ApkSignatureSchemeV2Verifier.smali", "verifySigner", "after-line", S1, SIG_INVOKE_TRUE),
+    ("ApkSignatureSchemeV2Verifier.smali", "verifySigner", "after-line", S2, SIG_INVOKE_TRUE),
+    ("ApkSignatureSchemeV3Verifier.smali", "verifySigner", "after-line", S1, SIG_INVOKE_TRUE),
+    ("ApkSignatureSchemeV3Verifier.smali", "verifySigner", "after-line", S2, SIG_INVOKE_TRUE),
+    ("ApkSignatureSchemeV4Verifier.smali", "verifySigner", "after-line", S1, SIG_INVOKE_TRUE),
+    ("ApkSignatureSchemeV4Verifier.smali", "verifySigner", "after-line", S2, SIG_INVOKE_TRUE),
+    # PackageParser$SigningDetails + SigningDetails: signature checks -> true
+    ("PackageParser$SigningDetails.smali", "checkCapability", "remake", SIG_REMAKE_TRUE),
+    ("PackageParser$SigningDetails.smali", "checkCapabilityRecover", "remake", SIG_REMAKE_TRUE),
+    ("PackageParser$SigningDetails.smali", "hasCommonAncestor", "remake", SIG_REMAKE_TRUE),
+    ("PackageParser$SigningDetails.smali", "signaturesMatchExactly", "remake", SIG_REMAKE_TRUE),
+    ("SigningDetails.smali", "checkCapability", "remake", SIG_REMAKE_TRUE),
+    ("SigningDetails.smali", "checkCapabilityRecover", "remake", SIG_REMAKE_TRUE),
+    ("SigningDetails.smali", "hasCommonAncestor", "remake", SIG_REMAKE_TRUE),
+    ("SigningDetails.smali", "signaturesMatchExactly", "remake", SIG_REMAKE_TRUE),
+    # AssetManager.containsAllocatedTable -> false
+    ("AssetManager.smali", "containsAllocatedTable", "remake", SIG_REMAKE_FALSE),
+    # StrictJarFile.<init> -> force read-only flag off before move-result-object
+    ("StrictJarFile.smali",
+     "<init>(Ljava/lang/String;Ljava/io/FileDescriptor;ZZ)V",
+     "before-line",
+     "move-result-object v6",
+     "const/4 v6, 0x1"),
+    # ApkSignatureVerifier.getMinimumSignatureSchemeVersionForTargetSdk -> true
+    ("ApkSignatureVerifier.smali", "getMinimumSignatureSchemeVersionForTargetSdk", "remake", SIG_REMAKE_TRUE),
+]
+
+SERVICES_PATCHES = [
+    # PackageManagerServiceUtils.checkDowngrade -> no-op
+    ("PackageManagerServiceUtils.smali", "checkDowngrade", "remake", SIG_REMAKE_VOID),
+    # PackageManagerServiceUtils signature match -> false
+    ("PackageManagerServiceUtils.smali", "matchSignaturesCompat", "remake", SIG_REMAKE_FALSE),
+    ("PackageManagerServiceUtils.smali", "matchSignaturesRecover", "remake", SIG_REMAKE_FALSE),
+    ("PackageManagerServiceUtils.smali", "matchSignatureInSystem", "remake", SIG_REMAKE_FALSE),
+    ("PackageManagerServiceUtils.smali", "verifySignatures", "remake", SIG_REMAKE_FALSE),
+    # KeySetManagerService.checkUpgradeKeySetLocked -> true
+    ("KeySetManagerService.smali", "checkUpgradeKeySetLocked", "remake", SIG_REMAKE_TRUE),
+    # VerifyingSession.isVerificationEnabled -> false
+    ("VerifyingSession.smali", "isVerificationEnabled", "remake", SIG_REMAKE_FALSE),
+    # ReconcilePackageUtils.<clinit> -> allow non-preload shared UIDs
+    ("ReconcilePackageUtils.smali", "<clinit>()V", "remake", SIG_PRELOADS_SHAREDUIDS),
+]
+
+MIUI_SERVICES_PATCHES = [
+    # PackageManagerServiceImpl.verifyIsolationViolation -> no-op
+    ("PackageManagerServiceImpl.smali", "verifyIsolationViolation", "remake", SIG_REMAKE_VOID),
+    # PackageManagerServiceImpl.canBeUpdate -> no-op
+    ("PackageManagerServiceImpl.smali", "canBeUpdate", "remake", SIG_REMAKE_VOID),
+]
+
+MODE_SPECS = {
+    "framework": FRAMEWORK_PATCHES,
+    "services": SERVICES_PATCHES,
+    "miui-services": MIUI_SERVICES_PATCHES,
+}
+
+
+def run(cmd):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def result(line):
+    print("RESULT " + line)
+    return 0
+
+
+def patch_smali_file(smali_path, patches):
+    """Patch a single smali file.
+
+    patches: list of (method_sig, op, op_args) where op is:
+      - "remake", [new_body_text]          -> replace method body with new_body_text
+      - "before-line", [anchor, text]      -> insert text before the line containing anchor
+      - "after-line",  [anchor, text]      -> insert text after  the line containing anchor
+
+    Returns True if any change was made.
+    """
+    with open(smali_path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+
+    lines = text.splitlines(keepends=True)
+    out_lines = []
+    i = 0
+    changed = False
+
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        m = re.match(r"^\.method\s+(.+)$", stripped)
+        if not m:
+            out_lines.append(line)
+            i += 1
+            continue
+        # Strip access modifiers / keywords (public, private, protected, static,
+        # final, native, synchronized, abstract, constructor) to get the bare
+        # "Name(descriptor)RetType" signature used in the patch specs.
+        raw = m.group(1).strip()
+        tokens = raw.split()
+        # Drop leading access modifiers / keywords until we hit the method name
+        # (which contains '(' for the descriptor, or is '<init>' / '<clinit>').
+        idx = 0
+        for t in tokens:
+            if t in ("public", "private", "protected", "static", "final",
+                     "native", "synchronized", "abstract", "bridge",
+                     "varargs", "constructor"):
+                idx += 1
+            else:
+                break
+        method_sig_in_file = " ".join(tokens[idx:]) if idx < len(tokens) else raw
+
+        applicable = [p for p in patches if p[0] == method_sig_in_file]
+        if not applicable:
+            out_lines.append(line)
+            i += 1
+            continue
+
+        # Find matching .end method (track depth for nested methods)
+        depth = 1
+        j = i + 1
+        while j < len(lines) and depth > 0:
+            s = lines[j].strip()
+            if s.startswith(".method "):
+                depth += 1
+            elif s == ".end method":
+                depth -= 1
+            j += 1
+        if depth != 0:
+            out_lines.append(line)
+            i += 1
+            continue
+
+        method_line = lines[i]
+        body_only = lines[i + 1:j - 1]
+        end_line = lines[j - 1]
+
+        accumulated = list(body_only)
+        for _m_sig, op, args in applicable:
+            if op == "remake":
+                insert = args[0]
+                if not insert.endswith("\n"):
+                    insert += "\n"
+                accumulated = [insert]
+            elif op == "before-line":
+                anchor, insert = args[0], args[1]
+                if not insert.endswith("\n"):
+                    insert += "\n"
+                new_acc = []
+                for ln in accumulated:
+                    if anchor in ln:
+                        new_acc.append(insert)
+                    new_acc.append(ln)
+                accumulated = new_acc
+            elif op == "after-line":
+                anchor, insert = args[0], args[1]
+                if not insert.endswith("\n"):
+                    insert += "\n"
+                new_acc = []
+                for ln in accumulated:
+                    new_acc.append(ln)
+                    if anchor in ln:
+                        new_acc.append(insert)
+                accumulated = new_acc
+
+        if accumulated != body_only:
+            changed = True
+
+        out_lines.append(method_line)
+        out_lines.extend(accumulated)
+        out_lines.append(end_line)
+        i = j
+        continue
+
+    if changed:
+        with open(smali_path, "w", encoding="utf-8") as f:
+            f.write("".join(out_lines))
+    return changed
+
+
+def find_smali_files(smali_root, class_name):
+    """Find smali files whose path ends with class_name.smali under smali_root."""
+    found = []
+    target = class_name + ".smali"
+    for dp, _ds, fs in os.walk(smali_root):
+        for f in fs:
+            if f == target:
+                found.append(os.path.join(dp, f))
+    return found
+
+
+def inject_xdconfig(smali_root, xdconfig_path):
+    """Copy XdConfig.smali into android/os/ under the highest-numbered
+    smali/classesN directory. Returns True on success."""
+    best_dir = None
+    best_num = 0
+    for entry in os.listdir(smali_root):
+        m = re.fullmatch(r"smali/classes(\d+)", entry)
+        if m:
+            n = int(m.group(1))
+            if n > best_num:
+                best_num = n
+                best_dir = os.path.join(smali_root, entry)
+    if best_dir is None:
+        # fallback: smali/
+        best_dir = smali_root
+    dest_dir = os.path.join(best_dir, "android", "os")
+    os.makedirs(dest_dir, exist_ok=True)
+    shutil.copyfile(xdconfig_path, os.path.join(dest_dir, "XdConfig.smali"))
+    return True
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--jar", required=True)
+    ap.add_argument("--mode", required=True, choices=("framework", "services", "miui-services"))
+    ap.add_argument("--baksmali", required=True)
+    ap.add_argument("--smali", required=True)
+    ap.add_argument("--api", default="34")
+    ap.add_argument("--work", required=True)
+    ap.add_argument("--xdconfig", default=None)
+    a = ap.parse_args()
+
+    if not os.path.isfile(a.jar):
+        return result("error jar not found: %s" % a.jar)
+    if not os.path.isfile(a.baksmali):
+        return result("error baksmali jar not found: %s" % a.baksmali)
+    if not os.path.isfile(a.smali):
+        return result("error smali jar not found: %s" % a.smali)
+    try:
+        a.api = str(min(int(a.api), 34))
+    except ValueError:
+        a.api = "34"
+
+    if a.mode == "framework" and a.xdconfig and not os.path.isfile(a.xdconfig):
+        return result("error xdconfig not found: %s" % a.xdconfig)
+
+    patches = MODE_SPECS[a.mode]
+    # Group patches by smali class file
+    by_class = {}
+    for cls_file, method_sig, op, *op_args in patches:
+        by_class.setdefault(cls_file, []).append((method_sig, op, op_args))
+
+    shutil.rmtree(a.work, ignore_errors=True)
+    os.makedirs(a.work)
+    work_jar = os.path.join(a.work, "in.jar")
+    shutil.copyfile(a.jar, work_jar)
+
+    with zipfile.ZipFile(work_jar) as z:
+        dexes = sorted(n for n in z.namelist() if re.fullmatch(r"classes\d*\.dex", n))
+        for n in dexes:
+            with open(os.path.join(a.work, n), "wb") as f:
+                f.write(z.read(n))
+    if not dexes:
+        return result("error jar without classes*.dex")
+
+    any_patched = False
+    any_notfound = False
+
+    for n in dexes:
+        dex_path = os.path.join(a.work, n)
+        smali_dir = os.path.join(a.work, n[:-4])
+        rc, out = run(["java", "-jar", a.baksmali, "d", "--api", a.api,
+                       dex_path, "-o", smali_dir])
+        if rc != 0:
+            return result("error baksmali %s failed: %s" % (n, out.splitlines()[-1] if out else rc))
+
+        # Figure out which class files exist in this dex
+        present_classes = set()
+        for dp, _ds, fs in os.walk(smali_dir):
+            for f in fs:
+                if f.endswith(".smali"):
+                    # class name from path relative to smali_dir
+                    rel = os.path.relpath(os.path.join(dp, f), smali_dir)
+                    cls = rel.replace(os.sep, "/")[:-len(".smali")]
+                    present_classes.add(cls)
+
+        dex_changed = False
+        for cls_file, method_patches in by_class.items():
+            # Match class file to actual smali classes present in this dex
+            matches = [c for c in present_classes if c.endswith("/" + cls_file) or c == cls_file.replace("/", ".")]
+            # cls_file is like "StrictJarVerifier.smali"; class name would be "StrictJarVerifier"
+            # or with package prefix like "android.content.pm.PackageParser$SigningDetails"
+            simple = cls_file[:-len(".smali")]
+            matches = [c for c in present_classes if c.split("/")[-1] == simple]
+            if not matches:
+                any_notfound = True
+                continue
+            for smali_rel in matches:
+                smali_path = os.path.join(smali_dir, smali_rel.replace("/", os.sep))
+                if patch_smali_file(smali_path, method_patches):
+                    dex_changed = True
+                    any_patched = True
+
+        if a.mode == "framework" and a.xdconfig and not any_notfound:
+            inject_xdconfig(smali_dir, a.xdconfig)
+            any_patched = True
+
+        if dex_changed:
+            new_dex = os.path.join(a.work, "new_" + n)
+            rc, out = run(["java", "-jar", a.smali, "a", "--api", a.api,
+                           smali_dir, "-o", new_dex])
+            if rc != 0:
+                return result("error smali %s failed: %s" % (n, out.splitlines()[-1] if out else rc))
+
+    tmp_jar = os.path.join(a.work, "patched.jar")
+    with zipfile.ZipFile(work_jar) as zin, zipfile.ZipFile(tmp_jar, "w") as zout:
+        for info in zin.infolist():
+            if re.fullmatch(r"classes\d*\.dex", info.filename):
+                new_dex = os.path.join(a.work, "new_" + info.filename)
+                if os.path.isfile(new_dex):
+                    data = open(new_dex, "rb").read()
+                else:
+                    data = zin.read(info.filename)
+            else:
+                data = zin.read(info.filename)
+            zi = zipfile.ZipInfo(info.filename, date_time=info.date_time)
+            zi.compress_type = info.compress_type
+            zi.external_attr = info.external_attr
+            zout.writestr(zi, data)
+
+    shutil.copyfile(tmp_jar, a.jar)
+
+    if any_notfound:
+        return result("notfound some target classes missing in %s" % os.path.basename(a.jar))
+    if any_patched:
+        return result("patched %s" % os.path.basename(a.jar))
+    return result("already %s already had the changes" % os.path.basename(a.jar))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2374,7 +2374,8 @@ main() {
     apply_device_files
     apps_from_url      # default YouTube/YouTube Music + Gallery/Editor/Camera from URLs (APPS_FROM_URL), overrides debloat, devices/ and the base
     systemui_plugin_install  # default HyperOS 3/4 MIUISystemUIPlugin from prebuilts (no option), replaces the donor plugin
-    corepatch_install  # bundled CorePatch 1.1 APK (inactive without LSPosed/libxposed; warns loudly)
+    framework_sigpatch_install  # build-time APK signature bypass patch (framework.jar, services.jar, miui-services.jar)
+    default_apps_install  # default system APKs: launcher (HyperOS 3/4), Security Center, Theme Manager, Package Installer, AppVault
     browser_fallback   # after debloat: ROM without a browser -> install Chrome (BROWSER_FALLBACK=auto|true|false)
     drop_broken_google_overlays   # GMS static overlays whose package the donor does not ship (issue #2)
     shared_lib_fix # A17 strict multiArch check: workers lose their shared libraries (issue #2)

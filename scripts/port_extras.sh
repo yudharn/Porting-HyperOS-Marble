@@ -617,60 +617,110 @@ ydos_branding() {
     [[ $line_ok -eq 1 && $logo_ok -eq 1 ]] || log "YDOS branding: applied partially (line=$line_ok logo=$logo_ok)"
 }
 
-# ------------------------------------------------------------------ CorePatch 1.1 (bundled Xposed module)
-# CorePatch (package org.lsposed.corepatch) is an Xposed/libxposed module, not a standalone
-# app: it hooks PackageManagerService only when LSPosed/libxposed loads it. The bundled APK is
-# installed unprivileged in product/app/CorePatch with no requested permissions, and the build
-# warns when no LSPosed/libxposed runtime is present (the module stays inactive then).
-corepatch_install() {
-    local src="$SCRIPT_DIR/../prebuilts/CorePatch/CorePatch.apk"
-    local dir=product/app/CorePatch dst pkg perms runtime="" pkgs f d
-    if [[ ! -s $src ]]; then
-        die "CorePatch: bundled APK missing ($src)"
-    fi
-    pkg=$(python3 "$SCRIPT_DIR/apk_index.py" --apk "$src" 2>/dev/null || true)
-    if [[ $pkg != "org.lsposed.corepatch" ]]; then
-        die "CorePatch: expected package org.lsposed.corepatch, got '${pkg:-unreadable}' ($src)"
-    fi
-    perms=$(python3 "$SCRIPT_DIR/apk_perms.py" "$src" 2>/dev/null || true)
-    if [[ -n ${perms//$'\n'/} ]]; then
-        die "CorePatch: bundled APK unexpectedly requests permissions (${perms//$'\n'/ }); refusing to install"
-    fi
-    if [[ ! -d $P_FS/product ]]; then
-        warn "CorePatch: product partition missing -> CorePatch skipped"
+# ------------------------------------------------------------------ Framework signature bypass (build-time)
+# Applies the DisableApkSignatureVerification smali patch logic (from the
+# @kashis_cringey_stuffs Magisk module) to the ported ROM's framework.jar,
+# services.jar and miui-services.jar at build time. No APK is installed into the
+# ROM; the framework jars are modified directly so signature verification is
+# bypassed for sideloaded / updated system apps. Requires java + baksmali-3.0.5.jar
+# / smali-3.0.5.jar from the toolkit.
+FRAMEWORK_SIGPATCH=${FRAMEWORK_SIGPATCH:-auto}   # auto | true | false
+
+framework_sigpatch_install() {
+    local mode=${FRAMEWORK_SIGPATCH,,}
+    case $mode in
+        ""|auto) mode=auto ;;
+        true|1|yes) mode=true ;;
+        false|0|no|off)
+            log "Framework signature patch: disabled (FRAMEWORK_SIGPATCH=$FRAMEWORK_SIGPATCH)"; return 0 ;;
+        *)
+            warn "Framework signature patch: FRAMEWORK_SIGPATCH '$FRAMEWORK_SIGPATCH' unknown (auto|true|false), using auto"; mode=auto ;;
+    esac
+    local bj="$TOOLS_DIR/bin/apktool/baksmali-3.0.5.jar"
+    local sj="$TOOLS_DIR/bin/apktool/smali-3.0.5.jar"
+    if ! command -v java >/dev/null || [[ ! -f $bj || ! -f $sj ]]; then
+        if [[ $mode == true ]]; then
+            die "Framework signature patch: FRAMEWORK_SIGPATCH=true but java / baksmali / smali not available in $TOOLS_DIR/bin/apktool/"
+        fi
+        warn "Framework signature patch: java / smali not available -> framework jars NOT patched (signature verification stays enabled)"
         return 0
     fi
+    local xdconfig="$SCRIPT_DIR/../prebuilts/default_apps/DisableApkSignatureVerification/XdConfig.smali"
+    if [[ ! -s $xdconfig ]]; then
+        warn "Framework signature patch: XdConfig.smali not found ($xdconfig) -> patch skipped"
+        return 0
+    fi
+    local work="$WORK/framework_sigpatch"; rm -rf "$work"; mkdir -p "$work"
+    local jar f patched=0 skipped=0 failed=0 log_line
 
-    # Detect the runtime before copying, so CorePatch itself is not mistaken for LSPosed.
-    pkgs=$(python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null | cut -f1 || true)
-    if grep -qxE 'org\.lsposed\.manager|io\.github\.lsposed\.manager|org\.lsposed\.lspd|org\.lsposed\.lspars|de\.robv\.android\.xposed\.installer' <<< "$pkgs"; then
-        runtime="LSPosed manager package"
+    # framework.jar
+    jar=$(find "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name framework.jar 2>/dev/null | head -n1)
+    if [[ -n $jar ]]; then
+        f=$(readlink -f "$jar")
+        python3 "$SCRIPT_DIR/framework_sigpatch.py" --jar "$f" --mode framework --work "$work/framework" \
+            --baksmali "$bj" --smali "$sj" --api 34 --xdconfig "$xdconfig" > "$work/framework.log" 2>&1 || true
+        log_line=$(sed -n 's/^RESULT //p' "$work/framework.log" | tail -n1)
+        case $log_line in
+            patched*) ok "Framework signature patch: framework.jar patched"; patched=$((patched + 1)) ;;
+            already*) log "Framework signature patch: framework.jar already patched"; skipped=$((skipped + 1)) ;;
+            notfound*) warn "Framework signature patch: framework.jar target classes not found -> not patched"; failed=$((failed + 1)) ;;
+            *) warn "Framework signature patch: framework.jar patch failed (see $work/framework.log)"; failed=$((failed + 1)) ;;
+        esac
+        # drop stale oat/vdex built from the old jar
+        local o
+        while IFS= read -r -d '' o; do
+            rm -f "$o"; log "Framework signature patch: ${o#"$P_FS"/} dropped (built from the old jar)"
+        done < <(find "$(dirname "$jar")/oat" -type f -name 'framework.*' -print0 2>/dev/null || true)
     else
-        f=$(find "$P_FS/system" "$P_FS/system_ext" "$P_FS/product" -maxdepth 6 \
-                \( -name 'XposedBridge.jar' -o -name 'libxposed*.so' -o -name 'liblspd*.so' -o -name 'lspd' -o -name 'app_process_xposed*' \) \
-                -print -quit 2>/dev/null || true)
-        [[ -n $f ]] && runtime=${f#"$P_FS"/}
+        warn "Framework signature patch: framework.jar not found in the port, skipped"
     fi
 
-    # drop duplicate org.lsposed.corepatch copies elsewhere so PackageManager sees one
-    python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null \
-        | awk -F'\t' -v p=org.lsposed.corepatch '$1 == p {print $2}' > "$WORK/corepatch_dirs.txt" || true
-    while IFS= read -r d; do
-        [[ -n $d && $d != "$dir" ]] || continue
-        rm -rf "${P_FS:?}/$d"
-        warn "CorePatch: duplicate copy in $d removed"
-    done < "$WORK/corepatch_dirs.txt"
-
-    rm -rf "${P_FS:?}/$dir"
-    mkdir -p "$P_FS/$dir"
-    dst="$P_FS/$dir/CorePatch.apk"
-    cp -f "$src" "$dst"
-    chmod 0644 "$dst"
-    ok "CorePatch: $pkg -> $dir/CorePatch.apk (unprivileged, 0 permissions)"
-    if [[ -n $runtime ]]; then
-        log "CorePatch: LSPosed/libxposed runtime detected ($runtime); enable the module in the manager"
+    # services.jar
+    jar=$(find "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name services.jar 2>/dev/null | head -n1)
+    if [[ -n $jar ]]; then
+        f=$(readlink -f "$jar")
+        python3 "$SCRIPT_DIR/framework_sigpatch.py" --jar "$f" --mode services --work "$work/services" \
+            --baksmali "$bj" --smali "$sj" --api 34 > "$work/services.log" 2>&1 || true
+        log_line=$(sed -n 's/^RESULT //p' "$work/services.log" | tail -n1)
+        case $log_line in
+            patched*) ok "Framework signature patch: services.jar patched"; patched=$((patched + 1)) ;;
+            already*) log "Framework signature patch: services.jar already patched"; skipped=$((skipped + 1)) ;;
+            notfound*) warn "Framework signature patch: services.jar target classes not found -> not patched"; failed=$((failed + 1)) ;;
+            *) warn "Framework signature patch: services.jar patch failed (see $work/services.log)"; failed=$((failed + 1)) ;;
+        esac
+        local o
+        while IFS= read -r -d '' o; do
+            rm -f "$o"; log "Framework signature patch: ${o#"$P_FS"/} dropped (built from the old jar)"
+        done < <(find "$(dirname "$jar")/oat" -type f -name 'services.*' -print0 2>/dev/null || true)
     else
-        warn "CorePatch: no LSPosed/libxposed runtime detected in the ROM -> APK installed but inactive; it does not enable system-app install/downgrade/update without LSPosed"
+        warn "Framework signature patch: services.jar not found in the port, skipped"
+    fi
+
+    # miui-services.jar
+    jar=$(find "$P_FS/system_ext/framework" "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name miui-services.jar 2>/dev/null | head -n1)
+    if [[ -n $jar ]]; then
+        f=$(readlink -f "$jar")
+        python3 "$SCRIPT_DIR/framework_sigpatch.py" --jar "$f" --mode miui-services --work "$work/miui-services" \
+            --baksmali "$bj" --smali "$sj" --api 34 > "$work/miui-services.log" 2>&1 || true
+        log_line=$(sed -n 's/^RESULT //p' "$work/miui-services.log" | tail -n1)
+        case $log_line in
+            patched*) ok "Framework signature patch: miui-services.jar patched"; patched=$((patched + 1)) ;;
+            already*) log "Framework signature patch: miui-services.jar already patched"; skipped=$((skipped + 1)) ;;
+            notfound*) warn "Framework signature patch: miui-services.jar target classes not found -> not patched"; failed=$((failed + 1)) ;;
+            *) warn "Framework signature patch: miui-services.jar patch failed (see $work/miui-services.log)"; failed=$((failed + 1)) ;;
+        esac
+        local o
+        while IFS= read -r -d '' o; do
+            rm -f "$o"; log "Framework signature patch: ${o#"$P_FS"/} dropped (built from the old jar)"
+        done < <(find "$(dirname "$jar")/oat" -type f -name 'miui-services.*' -print0 2>/dev/null || true)
+    else
+        log "Framework signature patch: miui-services.jar not found in the port, skipped (non-xiaomi.eu donor)"
+    fi
+
+    if [[ $failed -gt 0 ]]; then
+        warn "Framework signature patch: $failed jar(s) failed, $patched patched, $skipped already patched"
+    else
+        ok "Framework signature patch: $patched jar(s) patched, $skipped already patched"
     fi
 }
 

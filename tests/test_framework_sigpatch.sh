@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Regression test for scripts/framework_sigpatch.py: the build-time APK signature
+# bypass patcher (replaces the old bundled CorePatch APK). Tests the smali
+# transformation logic directly (without Java/baksmali) by importing the Python
+# module and checking that each patch operation rewrites smali method bodies as
+# expected from DisableApkSignatureVerification@kashis_cringey_stuffs.zip.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+fail=0
+check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then echo "ok: $d"; else echo "FAIL: $d"; fail=1; fi; }
+
+python3 - "$repo" "$work" <<'PY'
+import sys, os, importlib.util
+repo = sys.argv[1]
+work = sys.argv[2]
+spec = importlib.util.spec_from_file_location("framework_sigpatch",
+    os.path.join(repo, "scripts", "framework_sigpatch.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+# A synthetic StrictJarVerifier.smali with verifyMessageDigest returning false
+sjv = os.path.join(work, "StrictJarVerifier.smali")
+with open(sjv, "w") as f:
+    f.write('''.class public LStrictJarVerifier;
+.super Ljava/lang/Object;
+
+.method public constructor <init>()V
+    .locals 0
+    invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+    return-void
+.end method
+
+.method public verifyMessageDigest([B[B)Z
+    .locals 2
+    invoke-static {p1, p2}, Ljava/security/MessageDigest;->isEqual([B[B)Z
+    move-result v0
+    return v0
+.end method
+''')
+
+# Patch: remake verifyMessageDigest -> always true
+changed = mod.patch_smali_file(sjv, [
+    ("verifyMessageDigest([B[B)Z", "remake", [mod.SIG_REMAKE_TRUE]),
+])
+with open(sjv) as f:
+    patched = f.read()
+assert changed, "verifyMessageDigest should be changed"
+assert "Landroid/os/XdConfig;->RETURN_TRUE()Z" in patched, "XdConfig.RETURN_TRUE should be injected"
+assert "return v0" in patched
+assert patched.count(".end method") == 2
+
+# A synthetic ApkSignatureSchemeV2Verifier.smali with verifySigner
+v2 = os.path.join(work, "ApkSignatureSchemeV2Verifier.smali")
+with open(v2, "w") as f:
+    f.write('''.class public LApkSignatureSchemeV2Verifier;
+.super Ljava/lang/Object;
+
+.method public verifySigner(Ljava/security/PublicKey;)Z
+    .locals 3
+    invoke-virtual {p1, p2}, Ljava/security/MessageDigest;->isEqual([B[B)Z
+    move-result v0
+    return v0
+.end method
+''')
+
+# Patch: after-line S1, insert invoke-static XdConfig.RETURN_TRUE
+changed = mod.patch_smali_file(v2, [
+    ("verifySigner(Ljava/security/PublicKey;)Z", "after-line",
+     ["Ljava/security/MessageDigest;->isEqual([B[B)Z",
+      "    invoke-static {}, Landroid/os/XdConfig;->RETURN_TRUE()Z"]),
+])
+with open(v2) as f:
+    patched = f.read()
+assert changed, "verifySigner should be changed"
+# The invoke-static should be inserted after the isEqual line
+lines = patched.splitlines()
+iseq_idx = [i for i, l in enumerate(lines) if "isEqual" in l][0]
+assert "RETURN_TRUE" in lines[iseq_idx + 1], "RETURN_TRUE should follow isEqual line"
+
+# before-line test: insert const/4 before iput-boolean
+sjf = os.path.join(work, "StrictJarFile.smali")
+with open(sjf, "w") as f:
+    f.write('''.class public LStrictJarFile;
+.super Ljava/lang/Object;
+
+.method public <init>(Ljava/lang/String;Ljava/io/FileDescriptor;ZZ)V
+    .locals 4
+    invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+    iput-boolean p4, p0, Ljava/util/jar/StrictJarFile;->signatureSchemeRollbackProtectionsEnforced:Z
+    return-void
+.end method
+''')
+changed = mod.patch_smali_file(sjf, [
+    ("<init>(Ljava/lang/String;Ljava/io/FileDescriptor;ZZ)V", "before-line",
+     ["iput-boolean p4, p0, Ljava/util/jar/StrictJarFile;->signatureSchemeRollbackProtectionsEnforced:Z",
+      "const/4 p4, 0x0"]),
+])
+with open(sjf) as f:
+    patched = f.read()
+assert changed, "StrictJarFile.<init> should be changed"
+lines = patched.splitlines()
+iput_idx = [i for i, l in enumerate(lines) if "iput-boolean" in l][0]
+assert "const/4 p4, 0x0" in lines[iput_idx - 1], "const/4 should precede iput-boolean"
+
+# No-op test: method not present -> no change
+nom = os.path.join(work, "NoSuch.smali")
+with open(nom, "w") as f:
+    f.write('''.class public LNoSuch;
+.super Ljava/lang/Object;
+.method public doesNotExist()V
+    return-void
+.end method
+''')
+changed = mod.patch_smali_file(nom, [
+    ("verifyMessageDigest([B[B)Z", "remake", [mod.SIG_REMAKE_TRUE]),
+])
+assert not changed, "non-matching method should not change the file"
+with open(nom) as f:
+    assert "doesNotExist" in f.read()
+
+print("all framework_sigpatch smali patch checks passed")
+PY
+check "framework_sigpatch smali transformations work" true
+
+# port.sh calls framework_sigpatch_install instead of corepatch_install
+check "port.sh calls framework_sigpatch_install" \
+    grep -qE '^[[:space:]]+framework_sigpatch_install[[:space:]]*#' "$repo/scripts/port.sh"
+check "port.sh no longer calls corepatch_install" \
+    bash -c "! grep -q 'corepatch_install' '$repo/scripts/port.sh'"
+check "port_extras.sh no longer defines corepatch_install" \
+    bash -c "! grep -q '^corepatch_install()' '$repo/scripts/port_extras.sh'"
+check "port_extras.sh defines framework_sigpatch_install" \
+    grep -q '^framework_sigpatch_install()' "$repo/scripts/port_extras.sh"
+
+# no CorePatch remnants anywhere (excluding git)
+check "no prebuilts/CorePatch directory" bash -c "test ! -e '$repo/prebuilts/CorePatch'"
+check "no tests/test_corepatch.sh" bash -c "test ! -e '$repo/tests/test_corepatch.sh'"
+
+# Workflow: no CorePatch / signature workflow toggle, input cap still <=25
+python3 - "$repo/.github/workflows/port-hyperos.yml" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+block = text.split("  workflow_dispatch:", 1)[1].split("\npermissions:", 1)[0]
+names = re.findall(r"^      ([A-Za-z0-9_-]+):\s*$", block, re.M)
+assert len(names) <= 25, "workflow_dispatch inputs = %d (>25): %s" % (len(names), names)
+assert not any("corepatch" in n.lower() or "sigpatch" in n.lower() for n in names), names
+print("ok: no CorePatch/sigpatch workflow toggle, %d inputs" % len(names))
+PY
+check "no CorePatch/sigpatch workflow option, input cap respected" true
+
+# README: CorePatch removed, signature patch documented
+check "README no longer lists CorePatch as bundled APK" \
+    bash -c "! grep -q 'CorePatch (bundled APK)' '$repo/README.md'"
+check "README mentions framework signature patch" \
+    grep -qi 'signature' "$repo/README.md"
+
+exit "$fail"

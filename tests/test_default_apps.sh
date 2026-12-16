@@ -124,4 +124,93 @@ print("ok: no Gboard/YouTube workflow options, %d inputs" % len(names))
 PY
 check "workflow has no app options and stays under input cap" true
 
+# ------------------------------------------------------------------ default_apps_install (new default system APKs)
+# Stub apps_install + helpers to record calls, then verify default_apps_install
+# selects HyperOS 3 vs HyperOS 4 launcher by donor version and installs every
+# default app unconditionally.
+INSTALL_CALLS="$work/default_apps_calls"
+: > "$INSTALL_CALLS"
+apps_install() {
+    printf 'INSTALL %s|%s|%s|%s\n' "$1" "$2" "$3" "$4" >> "$INSTALL_CALLS"
+}
+install_overlay_apk() { printf 'OVERLAY %s\n' "$1" >> "$INSTALL_CALLS"; }
+install_privapp_xml() { printf 'PRIVAPP_XML %s %s\n' "$1" "$2" >> "$INSTALL_CALLS"; }
+install_launcher_perms() { printf 'LAUNCHER_PERMS %s\n' "$1" >> "$INSTALL_CALLS"; }
+donor_hyperos_major() { echo "$DONOR_MAJOR|fake build.prop key=value"; }
+
+log()  { :; }
+ok()   { :; }
+warn() { :; }
+die()  { echo "DIE $*" >&2; exit 1; }
+
+# Need P_FS + WORK for default_apps_install (it calls install_* helpers that use P_FS)
+P_FS="$work/default_fs"; mkdir -p "$P_FS/product" "$P_FS/product/etc/permissions" "$P_FS/work"
+WORK="$work/default_work"; mkdir -p "$WORK"
+
+# HyperOS 3 donor
+DONOR_MAJOR=3
+default_apps_install > "$work/os3.out" 2>&1 || true
+check "OS3: MiuiHome installed to product/priv-app/MiuiHome" \
+    grep -q "INSTALL launcher_hyperos3|com.miui.home|.*/prebuilts/default_apps/launcher/hyperos3/MiuiHome.apk|product/priv-app/MiuiHome" "$INSTALL_CALLS"
+check "OS3: XiaomiEUExt installed" \
+    grep -q "INSTALL xiaomi_eu_ext|eu.xiaomi.ext|.*/prebuilts/default_apps/launcher/hyperos3/XiaomiEUExt.apk|product/priv-app/XiaomiEuExt" "$INSTALL_CALLS"
+check "OS3: KashiMiuiHomeOverlay copied to overlay" \
+    grep -q "OVERLAY .*/prebuilts/default_apps/launcher/hyperos3/KashiMiuiHomeOverlay.apk" "$INSTALL_CALLS"
+check "OS3: launcher perms XMLs installed" \
+    grep -q 'LAUNCHER_PERMS' "$INSTALL_CALLS"
+
+# HyperOS 4 donor
+: > "$INSTALL_CALLS"
+DONOR_MAJOR=4
+default_apps_install > "$work/os4.out" 2>&1 || true
+check "OS4: MiuiHome installed to product/priv-app/MiuiHome" \
+    grep -q "INSTALL launcher_hyperos4|com.miui.home|.*/prebuilts/default_apps/launcher/hyperos4/MiuiHome.apk|product/priv-app/MiuiHome" "$INSTALL_CALLS"
+check "OS4: HyperLauncherExt installed" \
+    grep -q "INSTALL hyperlauncherext|com.miui.home.kashi.ext|.*/prebuilts/default_apps/launcher/hyperos4/HyperLauncherExt.apk|product/priv-app/HyperLauncherExt" "$INSTALL_CALLS"
+check "OS4: KashiMiuiHomeOverlay copied to overlay" \
+    grep -q "OVERLAY .*/prebuilts/default_apps/launcher/hyperos4/KashiMiuiHomeOverlay.apk" "$INSTALL_CALLS"
+
+# All default apps installed regardless of HyperOS generation
+: > "$INSTALL_CALLS"
+DONOR_MAJOR=3
+default_apps_install > "$work/all.out" 2>&1 || true
+check "Security Center installed" \
+    grep -q "INSTALL security_center|com.miui.securitycenter|.*/prebuilts/default_apps/security/MIUISecurityCenter.apk|product/priv-app/MIUISecurityCenter" "$INSTALL_CALLS"
+check "Theme Manager installed" \
+    grep -q "INSTALL theme_manager|com.android.thememanager|.*/prebuilts/default_apps/theme/MIUIThemeManager.apk|product/app/MIUIThemeManager" "$INSTALL_CALLS"
+check "MiuiPackageInstaller installed" \
+    grep -q "INSTALL package_installer_miui|com.miui.packageinstaller|.*/prebuilts/default_apps/package_installer/MiuiPackageInstaller.apk|product/priv-app/MiuiPackageInstaller" "$INSTALL_CALLS"
+check "GooglePackageInstaller installed" \
+    grep -q "INSTALL package_installer_google|com.google.android.packageinstaller|.*/prebuilts/default_apps/package_installer/GooglePackageInstaller.apk|product/priv-app/GooglePackageInstaller" "$INSTALL_CALLS"
+check "AppVault installed" \
+    grep -q "INSTALL appvault|com.miui.personalassistant|.*/prebuilts/default_apps/appvault/AppVault.apk|product/priv-app/MIUIPersonalAssistantPhoneOS2NoBeta" "$INSTALL_CALLS"
+check "Privapp XMLs installed for security/package installer/appvault" \
+    grep -qc 'PRIVAPP_XML' "$INSTALL_CALLS"
+
+# port.sh calls default_apps_install unconditionally
+check "port.sh calls default_apps_install" \
+    grep -qE '^[[:space:]]+default_apps_install[[:space:]]*#' "$repo/scripts/port.sh"
+
+# prebuilts/default_apps tree contains all expected APKs
+check "prebuilts: HyperOS 3 MiuiHome present" test -s "$repo/prebuilts/default_apps/launcher/hyperos3/MiuiHome.apk"
+check "prebuilts: HyperOS 4 MiuiHome present" test -s "$repo/prebuilts/default_apps/launcher/hyperos4/MiuiHome.apk"
+check "prebuilts: HyperLauncherExt present" test -s "$repo/prebuilts/default_apps/launcher/hyperos4/HyperLauncherExt.apk"
+check "prebuilts: XiaomiEUExt present" test -s "$repo/prebuilts/default_apps/launcher/hyperos3/XiaomiEUExt.apk"
+check "prebuilts: KashiMiuiHomeOverlay (OS3) present" test -s "$repo/prebuilts/default_apps/launcher/hyperos3/KashiMiuiHomeOverlay.apk"
+check "prebuilts: KashiMiuiHomeOverlay (OS4) present" test -s "$repo/prebuilts/default_apps/launcher/hyperos4/KashiMiuiHomeOverlay.apk"
+check "prebuilts: MIUISecurityCenter present" test -s "$repo/prebuilts/default_apps/security/MIUISecurityCenter.apk"
+check "prebuilts: MIUIThemeManager present" test -s "$repo/prebuilts/default_apps/theme/MIUIThemeManager.apk"
+check "prebuilts: MiuiPackageInstaller present" test -s "$repo/prebuilts/default_apps/package_installer/MiuiPackageInstaller.apk"
+check "prebuilts: GooglePackageInstaller present" test -s "$repo/prebuilts/default_apps/package_installer/GooglePackageInstaller.apk"
+check "prebuilts: AppVault present" test -s "$repo/prebuilts/default_apps/appvault/AppVault.apk"
+check "prebuilts: XdConfig.smali present" test -s "$repo/prebuilts/default_apps/DisableApkSignatureVerification/XdConfig.smali"
+
+# prebuilts: permission XMLs present
+check "prebuilts: launcher perms XML (OS3)" test -s "$repo/prebuilts/default_apps/launcher/hyperos3/privapp-permissions-com.miui.home-kashi.xml"
+check "prebuilts: launcher perms XML (OS4 mod)" test -s "$repo/prebuilts/default_apps/launcher/hyperos4/privapp-permissions-com.miui.home-mod.xml"
+check "prebuilts: launcher perms XML (OS4 ext)" test -s "$repo/prebuilts/default_apps/launcher/hyperos4/privapp-permissions-com.miui.home.kashi.ext.xml"
+check "prebuilts: security privapp allowlist" test -s "$repo/prebuilts/default_apps/security/privapp_whitelist_com.miui.securitycenter.xml"
+check "prebuilts: package installer privapp allowlist" test -s "$repo/prebuilts/default_apps/package_installer/privapp_whitelist_kashi.miuipkginstaller.xml"
+check "prebuilts: appvault privapp allowlist" test -s "$repo/prebuilts/default_apps/appvault/privapp_whitelist_com.miui.personalassistant.xml"
+
 exit "$fail"

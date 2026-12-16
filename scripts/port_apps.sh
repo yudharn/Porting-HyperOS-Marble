@@ -211,6 +211,128 @@ systemui_plugin_install() {
     ok "MIUISystemUIPlugin: HyperOS $major plugin installed at $found"
 }
 
+# ------------------------------------------------------------------ Default system APKs
+# Installed unconditionally (no workflow input/toggle), always:
+#   HyperOS 3 vs HyperOS 4 launcher (chosen by donor_hyperos_major), including
+#   XiaomiEUExt (OS3) or HyperLauncherExt (OS4) + KashiMiuiHomeOverlay fallback
+#   Security Center (com.miui.securitycenter) with libs + privapp allowlist
+#   Theme Manager (com.android.thememanager) with libs
+#   Package Installer: MiuiPackageInstaller + GooglePackageInstaller with allowlist
+#   AppVault (com.miui.personalassistant) with libs + privapp allowlist
+# All APKs are bundled byte-for-byte under prebuilts/default_apps/ and installed
+# after debloat/devices, independently of APPS_FROM_URL. Missing files are skipped
+# with a warning; a missing launcher APK for the detected donor generation fails
+# loudly because the wrong launcher must not be silently installed.
+
+# install_overlay_apk <apk> [pkg] : copy a fallback overlay APK into product/overlay
+install_overlay_apk() {
+    local apk=$1
+    [[ -s $apk ]] || return 0
+    apk=$(readlink -f "$apk")
+    if [[ ! -d $P_FS/product ]]; then
+        warn "default_apps: product partition missing, overlay $apk skipped"; return 0
+    fi
+    mkdir -p "$P_FS/product/overlay"
+    cp -f "$apk" "$P_FS/product/overlay/${apk##*/}"
+    chmod 0644 "$P_FS/product/overlay/${apk##*/}"
+    ok "default_apps: overlay ${apk##*/} -> product/overlay/"
+}
+
+# install_privapp_xml <xml> <part> : copy a supplied privapp-permissions XML into <part>/etc/permissions
+install_privapp_xml() {
+    local xml=$1 part=${2:-product}
+    [[ -s $xml ]] || return 0
+    xml=$(readlink -f "$xml")
+    if [[ ! -d $P_FS/$part ]]; then
+        warn "default_apps: $part partition missing, permission XML $xml skipped"; return 0
+    fi
+    mkdir -p "$P_FS/$part/etc/permissions"
+    cp -f "$xml" "$P_FS/$part/etc/permissions/${xml##*/}"
+    chmod 0644 "$P_FS/$part/etc/permissions/${xml##*/}"
+    ok "default_apps: permission XML ${xml##*/} -> $part/etc/permissions/"
+}
+
+# install_launcher_perms <dir> : copy the supplied launcher privapp-permissions XMLs
+install_launcher_perms() {
+    local dir=$1
+    local f
+    for f in "$dir"/privapp-permissions-*.xml "$dir"/privapp_whitelist_*.xml; do
+        [[ -f $f ]] || continue
+        install_privapp_xml "$f" product
+    done
+}
+
+# Default system APKs, always installed (no workflow input/toggle).
+default_apps_install() {
+    local pick major src
+    local pre="$SCRIPT_DIR/../prebuilts/default_apps"
+
+    # ---- Launcher: HyperOS 3 vs HyperOS 4, selected by donor HyperOS major ----
+    if ! pick=$(donor_hyperos_major 2>/dev/null); then
+        warn "default_apps: cannot determine donor HyperOS version -> launcher not replaced"
+    else
+        major=${pick%%|*}
+        if [[ $major == 3 ]]; then
+            src="$pre/launcher/hyperos3/MiuiHome.apk"
+            if [[ ! -s $src ]]; then die "default_apps: HyperOS 3 launcher APK missing ($src)"; fi
+            apps_install launcher_hyperos3 com.miui.home "$src" product/priv-app/MiuiHome
+            local xext="$pre/launcher/hyperos3/XiaomiEUExt.apk"
+            if [[ -s $xext ]]; then apps_install xiaomi_eu_ext eu.xiaomi.ext "$xext" product/priv-app/XiaomiEuExt; fi
+            install_overlay_apk "$pre/launcher/hyperos3/KashiMiuiHomeOverlay.apk"
+        else
+            src="$pre/launcher/hyperos4/MiuiHome.apk"
+            if [[ ! -s $src ]]; then die "default_apps: HyperOS 4 launcher APK missing ($src)"; fi
+            apps_install launcher_hyperos4 com.miui.home "$src" product/priv-app/MiuiHome
+            local hle="$pre/launcher/hyperos4/HyperLauncherExt.apk"
+            if [[ -s $hle ]]; then apps_install hyperlauncherext com.miui.home.kashi.ext "$hle" product/priv-app/HyperLauncherExt; fi
+            install_overlay_apk "$pre/launcher/hyperos4/KashiMiuiHomeOverlay.apk"
+        fi
+        install_launcher_perms "$pre/launcher/hyperos$major"
+        ok "default_apps: HyperOS $major launcher replaced (donor_hyperos_major=$pick)"
+    fi
+
+    # ---- Security Center ----
+    src="$pre/security/MIUISecurityCenter.apk"
+    if [[ -s $src ]]; then
+        apps_install security_center com.miui.securitycenter "$src" product/priv-app/MIUISecurityCenter
+        install_privapp_xml "$pre/security/privapp_whitelist_com.miui.securitycenter.xml" product
+    else
+        warn "default_apps: Security Center APK missing ($src), skipped"
+    fi
+
+    # ---- Theme Manager ----
+    src="$pre/theme/MIUIThemeManager.apk"
+    if [[ -s $src ]]; then
+        apps_install theme_manager com.android.thememanager "$src" product/app/MIUIThemeManager
+    else
+        warn "default_apps: Theme Manager APK missing ($src), skipped"
+    fi
+
+    # ---- Package Installer: Miui + Google ----
+    src="$pre/package_installer/MiuiPackageInstaller.apk"
+    if [[ -s $src ]]; then
+        apps_install package_installer_miui com.miui.packageinstaller "$src" product/priv-app/MiuiPackageInstaller
+    else
+        warn "default_apps: MiuiPackageInstaller APK missing ($src), skipped"
+    fi
+    src="$pre/package_installer/GooglePackageInstaller.apk"
+    if [[ -s $src ]]; then
+        apps_install package_installer_google com.google.android.packageinstaller "$src" product/priv-app/GooglePackageInstaller
+    else
+        warn "default_apps: GooglePackageInstaller APK missing ($src), skipped"
+    fi
+    install_privapp_xml "$pre/package_installer/privapp_whitelist_kashi.miuipkginstaller.xml" product
+
+    # ---- AppVault ----
+    src="$pre/appvault/AppVault.apk"
+    if [[ -s $src ]]; then
+        apps_install appvault com.miui.personalassistant "$src" product/priv-app/MIUIPersonalAssistantPhoneOS2NoBeta
+        install_privapp_xml "$pre/appvault/privapp_whitelist_com.miui.personalassistant.xml" product
+    else
+        warn "default_apps: AppVault APK missing ($src), skipped"
+    fi
+}
+
 apps_from_url() {
     if ! is_true "$APPS_FROM_URL"; then log "Apps: app replacement from URLs is disabled (APPS_FROM_URL=false)"; return 0; fi
     mkdir -p "$WORK/apps"
