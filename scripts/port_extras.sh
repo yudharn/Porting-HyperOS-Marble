@@ -654,7 +654,7 @@ framework_sigpatch_install() {
     local jar f patched=0 skipped=0 failed=0 log_line
 
     # framework.jar
-    jar=$(find "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name framework.jar 2>/dev/null | head -n1)
+    jar=$(find "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name framework.jar 2>/dev/null | head -n1 || true)
     if [[ -n $jar ]]; then
         f=$(readlink -f "$jar")
         python3 "$SCRIPT_DIR/framework_sigpatch.py" --jar "$f" --mode framework --work "$work/framework" \
@@ -676,7 +676,7 @@ framework_sigpatch_install() {
     fi
 
     # services.jar
-    jar=$(find "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name services.jar 2>/dev/null | head -n1)
+    jar=$(find "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name services.jar 2>/dev/null | head -n1 || true)
     if [[ -n $jar ]]; then
         f=$(readlink -f "$jar")
         python3 "$SCRIPT_DIR/framework_sigpatch.py" --jar "$f" --mode services --work "$work/services" \
@@ -697,7 +697,7 @@ framework_sigpatch_install() {
     fi
 
     # miui-services.jar
-    jar=$(find "$P_FS/system_ext/framework" "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name miui-services.jar 2>/dev/null | head -n1)
+    jar=$(find "$P_FS/system_ext/framework" "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name miui-services.jar 2>/dev/null | head -n1 || true)
     if [[ -n $jar ]]; then
         f=$(readlink -f "$jar")
         python3 "$SCRIPT_DIR/framework_sigpatch.py" --jar "$f" --mode miui-services --work "$work/miui-services" \
