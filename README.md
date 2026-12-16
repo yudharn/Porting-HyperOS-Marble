@@ -234,7 +234,7 @@ A donor that ships `com.android.cellbroadcastservice` but no `com.android.cellbr
 
 ### IR blaster and vibration: the two hardware gaps the build cannot close
 
-The Android 16/17 framework asks `ServiceManager` for AIDL HAL instances, while the marble base vendor (A15) exposes some of them as HIDL or under a Xiaomi instance name:
+The Android 16/17 framework asks `ServiceManager` for AIDL HAL instances, while the marble base vendor (the HyperOS 3 xiaomi.eu base, whose vendor blobs report `ro.vendor.build.version.release=12`) exposes some of them as HIDL or under a Xiaomi instance name:
 
 | Feature | Base vendor provides | Framework waits for | Result |
 |---|---|---|---|
@@ -253,6 +253,20 @@ So the build does not ship either, and instead says it clearly: `vendor_hal_note
 If you supply your own bridge, drop it into `devices/marble/vendor/` (binary, rc and VINTF fragment); `apply_device_files` copies that tree over the vendor partition. The SELinux labels come from the vendor `file_contexts`, so a binary with a new name needs its own entry there (e.g. `vendor/bin/hw/vibrator-bridge u:object_r:hal_vibrator_default_exec:s0`) — otherwise the repack gives it `vendor_file` and `init` cannot start it. Reusing an existing path, such as `vendor/bin/hw/android.hardware.ir@1.0-service`, picks up the stock `hal_ir_default_exec` label automatically.
 
 The checks to run on the phone after adding a bridge: `service call consumer_ir 1` must return `true` and `cmd vibrator_manager synced -f oneshot 600 255` must finish (about 0.6 s) with `dumpsys vibrator_manager` showing `vibratorIds = [0]`.
+
+### Other logcat findings intentionally left alone (issue #8)
+
+The same logcat review lists problems that a port-time script cannot fix safely. They are collected here so the next reader knows they are known, not new:
+
+- **AIDL probes of vendor HALs** (`qspmhal.IGQspmhal`, `perf2.IPerf`, `IMiCharge`, `misys.common.IMiSysImpl`, `IMiHwcExtension`, `ISwap`, `alarm.IAlarm`, `IVideoService`, `IFbo`): the framework keeps retrying instances the Android 12-era vendor does not register. Fixing them means porting the matching vendor HALs (or the framework fallbacks), not editing a prop; the fallbacks the donor already has (HIDL `micharge`, `misys`, `touchfeature`, `perf`) keep charging, cameras and touch working.
+- **`com.miui.securitycenter` crash on `PeepProtectionPageProvider`**: the donor APK declares a provider authority twice (`...provider.bugreport`). That is a donor packaging bug inside a signed APK; fixing it needs the app source/rebuild, not the image tree.
+- **`HyperOSCustFeatureResolve` `find` denials** for 11 app domains: the service is labelled in `system_ext`, but those domains have no `find` rule. Adding it needs a recompiled `system_ext` policy (or a local sepolicy patch), which this build does not produce; the affected apps fall back to the feature defaults.
+- **`MiuiFrameworkResOverlay.apk` without a v2 signature**: the overlay is only v1-signed by the donor. `apksigner` can add a v2 signature only with the original private key, which the port does not have, so the overlay stays unapplied instead of being re-signed with a foreign key.
+- **netd `iptables-restore` chain errors** (`onelink_nat_chain`, `tc_limiter`, `qos_reset_OUTPUT`): the donor netd expects chains the base kernel/xtables never creates; they are cleanup failures at boot, not a broken network.
+- **Missing HIDL `android.system.suspend@1.0::ISystemSuspend/default`**: the AIDL version is the one running; vendor-side stats callers just lose wakelock counters.
+- **SystemUI / launcher noise** (`dock_switch_status`, missing `Trusted.ogg`, `AHardwareBuffer`/gralloc pixel formats `0x38`/`0x3b`, `Provider not found for recent tasks`): missing optional resources and pixel formats the base gralloc does not know; the launcher still works.
+- **`micharge` sysfs nodes** (`fan_support`, `board_sensor_temp`, `cell1_volt`, `lpd_update_en`): those nodes do not exist on marble hardware; wired 67 W charging works through the HIDL path.
+- **0-byte APK placeholders**: `apk_stub_note` now lists them (`/system/priv-app/SystemHelper/SystemHelper.apk`, `/product/app/messaging/messaging.apk` in the current donor). They are shipped empty by the donor (xiaomi.eu style stubs); the build reports them instead of inventing an APK, because PackageManager logs `Failed to parse` for each one on every boot.
 
 ### Optional CraftyOS RC1.0 prop tweaks (reference only)
 
