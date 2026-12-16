@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Regression test for scripts/settings_zk_patch.py: adds the ZK thermal UI
+# activity + Additional settings preference to a decoded Settings tree and
+# replaces private framework drawable refs that aapt2 rejects.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fail=0
+check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then echo "ok: $d"; else echo "FAIL: $d"; fail=1; fi; }
+
+mkdec() { # dir
+    local d=$1
+    rm -rf "$d"
+    mkdir -p "$d/res/values" "$d/res/xml"
+    cat > "$d/AndroidManifest.xml" <<'XML'
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.android.settings">
+    <application android:label="Settings">
+    </application>
+</manifest>
+XML
+    cat > "$d/res/values/strings.xml" <<'XML'
+<resources>
+    <string name="additional_settings">Additional settings</string>
+    <string name="other">Other</string>
+</resources>
+XML
+    cat > "$d/res/xml/additional_settings.xml" <<'XML'
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android" android:title="@string/additional_settings">
+    <Preference android:title="@string/other" />
+</PreferenceScreen>
+XML
+    cat > "$d/res/xml/other.xml" <<'XML'
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+    <Preference android:title="@string/other" />
+</PreferenceScreen>
+XML
+    cat > "$d/res/values/arrays.xml" <<'XML'
+<resources>
+    <array name="x">
+        <item>@android:drawable/numberpicker_up_holo_light</item>
+        <item>@android:drawable/panel_bg_holo_dark</item>
+        <item>@android:drawable/ic_menu_add</item>
+    </array>
+</resources>
+XML
+}
+
+mkdec "$work/dec"
+python3 "$repo/scripts/settings_zk_patch.py" --decoded "$work/dec" > "$work/out1" 2>&1
+check "activity added" grep -q 'android:name="com.thermalzk.ThermalProfiles"' "$work/dec/AndroidManifest.xml"
+check "activity is exported" grep -q 'android:exported="true"' "$work/dec/AndroidManifest.xml"
+check "activity uses the Settings theme" grep -q 'Theme.DeviceDefault.Settings' "$work/dec/AndroidManifest.xml"
+check "preference added to the Additional settings xml" grep -q 'com.thermalzk.ThermalProfiles' "$work/dec/res/xml/additional_settings.xml"
+check "preference has the MAIN action" grep -q 'android.intent.action.MAIN' "$work/dec/res/xml/additional_settings.xml"
+check "other xml untouched" bash -c "! grep -q thermalzk '$work/dec/res/xml/other.xml'"
+check "private drawables replaced" bash -c "! grep -qE '@android:drawable/(numberpicker|panel_bg)' '$work/dec/res/values/arrays.xml'"
+check "public drawable kept" grep -q '@android:drawable/ic_menu_add' "$work/dec/res/values/arrays.xml"
+
+# idempotent: a second run does not duplicate anything
+python3 "$repo/scripts/settings_zk_patch.py" --decoded "$work/dec" > "$work/out2" 2>&1
+check "second run keeps one activity" bash -c "test \$(grep -c 'com.thermalzk.ThermalProfiles' '$work/dec/AndroidManifest.xml') -eq 1"
+check "second run keeps one preference" bash -c "test \$(grep -c 'com.thermalzk.ThermalProfiles' '$work/dec/res/xml/additional_settings.xml') -eq 1"
+
+# fails loudly when the Additional settings screen is missing
+mkdec "$work/bad"
+rm -f "$work/bad/res/xml/additional_settings.xml"
+sed -i 's/Additional settings/Something else/' "$work/bad/res/values/strings.xml"
+check "missing Additional settings fails the build" \
+    bash -c "! python3 '$repo/scripts/settings_zk_patch.py' --decoded '$work/bad'"
+
+# smali payload and the zk_thermal prebuilts are in the repo
+check "ZK settings smali present" test -s "$repo/prebuilts/zk_thermal/settings_smali/com/thermalzk/ThermalProfiles.smali"
+check "ZK services smali present" test -s "$repo/prebuilts/zk_thermal/services_smali/com/thermalzk/ThermalManager.smali"
+check "ZK workflow calls the script" grep -q 'settings_zk_patch.py' "$repo/.github/workflows/patch-settings-zk.yml"
+
+exit "$fail"

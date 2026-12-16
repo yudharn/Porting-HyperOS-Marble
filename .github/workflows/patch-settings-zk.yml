@@ -1,0 +1,142 @@
+name: Patch Settings APK for ZK Thermal UI
+
+# Manual workflow that adds the ZK PerApp Thermal profiles UI
+# (com.thermalzk.ThermalProfiles from ZK PerApp Thermal V2 by @zuri153 x
+# ProjectZK) to a Settings APK and uploads the result as an artifact only.
+#
+# The services.jar half of ZK is applied by the port (thermal_zk input).
+# This workflow builds the Settings half:
+#   - smali classes imported into a Settings dex
+#   - <activity> added to AndroidManifest.xml (exported)
+#   - "PerApp Thermal Profiles" entry added to the Additional settings screen
+#   - rebuilt with apktool, zipaligned and signed
+#
+# A HyperOS Settings APK is signed with Xiaomi's MIUI key, so the rebuilt APK
+# only replaces it when the ROM framework signature bypass is active (or it is
+# signed with the matching platform key via the secrets below). Treat it as a
+# test artifact: keep the original APK to restore it with adb.
+
+on:
+  workflow_dispatch:
+    inputs:
+      settings_apk_url:
+        description: "Direct download URL to Settings.apk (e.g. GitHub Release asset URL)"
+        required: true
+        type: string
+      output_name:
+        description: "Output APK filename"
+        required: false
+        default: "Settings_ZK.apk"
+        type: string
+      ydos_logo:
+        description: "Also swap the About phone logo to Xiaomi YDOS"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  patch-settings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repo (for scripts)
+        uses: actions/checkout@v7
+
+      - name: Install apktool
+        run: |
+          cd /tmp
+          curl -sL --fail https://github.com/iBotPeaches/Apktool/releases/download/v2.9.0/apktool_2.9.0.jar -o apktool.jar
+          java -jar /tmp/apktool.jar version
+
+      - name: Download Settings APK
+        id: download
+        run: |
+          url="${{ github.event.inputs.settings_apk_url }}"
+          out=/tmp/input-settings.apk
+          echo "Downloading from: $url"
+          curl -sL --fail "$url" -o "$out"
+          [ -s "$out" ] || { echo "ERROR: download failed"; exit 1; }
+          echo "Downloaded: $(ls -lh "$out")"
+          echo "apk_path=$out" >> "$GITHUB_OUTPUT"
+
+      - name: Decode Settings APK
+        run: |
+          set -euo pipefail
+          java -jar /tmp/apktool.jar d -f "${{ steps.download.outputs.apk_path }}" -o /tmp/settings_decoded
+          ls /tmp/settings_decoded
+          echo "smali dirs: $(ls -d /tmp/settings_decoded/smali* | wc -l)"
+
+      - name: Import ZK thermal smali classes
+        run: |
+          set -euo pipefail
+          dest=$(ls -d /tmp/settings_decoded/smali_classes* 2>/dev/null | sort -V | tail -n1)
+          [ -n "$dest" ] || dest=/tmp/settings_decoded/smali
+          cp -r "$GITHUB_WORKSPACE/prebuilts/zk_thermal/settings_smali/com" "$dest/"
+          echo "imported $(find "$dest/com/thermalzk" -name '*.smali' | wc -l) classes into ${dest#/tmp/settings_decoded/}"
+
+      - name: Patch AndroidManifest, Additional settings entry, arrays
+        run: |
+          set -euo pipefail
+          python3 scripts/settings_zk_patch.py --decoded /tmp/settings_decoded
+
+      - name: Rebuild Settings APK
+        run: |
+          set -euo pipefail
+          java -jar /tmp/apktool.jar b /tmp/settings_decoded -o /tmp/settings_rebuilt.apk
+          ls -lh /tmp/settings_rebuilt.apk
+
+      - name: Optional YDOS logo swap
+        if: ${{ github.event.inputs.ydos_logo == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/apk_logo_patch.py --apk /tmp/settings_rebuilt.apk --out /tmp/settings_logo.apk
+          mv /tmp/settings_logo.apk /tmp/settings_rebuilt.apk
+
+      - name: Sign Settings APK
+        env:
+          PLATFORM_KEYSTORE_B64: ${{ secrets.PLATFORM_KEYSTORE_B64 }}
+          PLATFORM_KEYSTORE_PASSWORD: ${{ secrets.PLATFORM_KEYSTORE_PASSWORD }}
+          PLATFORM_KEY_ALIAS: ${{ secrets.PLATFORM_KEY_ALIAS }}
+          PLATFORM_KEY_PASSWORD: ${{ secrets.PLATFORM_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n1)
+          if [ -n "$PLATFORM_KEYSTORE_B64" ]; then
+            printf '%s' "$PLATFORM_KEYSTORE_B64" | base64 -d > /tmp/sign.jks
+            kspass=$PLATFORM_KEYSTORE_PASSWORD; alias=$PLATFORM_KEY_ALIAS; keypass=$PLATFORM_KEY_PASSWORD
+            echo "Signing with the platform keystore from secrets"
+          else
+            keytool -genkeypair -keystore /tmp/sign.jks -storepass ydosdebug -keypass ydosdebug \
+              -alias ydos -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=YDOS Debug, O=YDOS, C=ID" >/dev/null 2>&1
+            kspass=ydosdebug; alias=ydos; keypass=ydosdebug
+            echo "::warning::No PLATFORM_KEYSTORE_B64 secret: debug-signed. It only replaces the system Settings when the framework signature bypass accepts it."
+          fi
+          "$bt/zipalign" -f -p 4 /tmp/settings_rebuilt.apk /tmp/settings_aligned.apk
+          "$bt/apksigner" sign --ks /tmp/sign.jks --ks-pass "pass:$kspass" \
+            --key-pass "pass:$keypass" --ks-key-alias "$alias" \
+            --v1-signing-enabled true --v2-signing-enabled true \
+            --out "${{ github.event.inputs.output_name }}" /tmp/settings_aligned.apk
+          "$bt/apksigner" verify --verbose "${{ github.event.inputs.output_name }}" | head -6
+
+      - name: Upload Settings APK as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: patched-settings-zk
+          path: "${{ github.event.inputs.output_name }}"
+          retention-days: 7
+
+      - name: Summary
+        run: |
+          echo "## Settings APK with ZK PerApp Thermal UI"
+          echo ""
+          echo "**Input:** ${{ github.event.inputs.settings_apk_url }}"
+          echo "**Output:** ${{ github.event.inputs.output_name }}"
+          echo "**YDOS logo:** ${{ github.event.inputs.ydos_logo }}"
+          echo ""
+          echo "The UI appears under Settings -> Additional settings -> PerApp Thermal Profiles"
+          echo "(or: am start -n com.android.settings/com.thermalzk.ThermalProfiles)."
+          echo "Keep the original Settings.apk to restore it through adb if the phone misbehaves."

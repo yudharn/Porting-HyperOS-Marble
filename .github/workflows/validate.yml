@@ -117,6 +117,11 @@ jobs:
         # Patch Settings APK for YDOS workflow.
         run: bash tests/test_apk_logo_patch.sh
 
+      - name: ZK thermal Settings patch regression test
+        # scripts/settings_zk_patch.py: activity + Additional settings entry
+        # for the ZK PerApp Thermal UI (Patch Settings APK for ZK Thermal UI).
+        run: bash tests/test_settings_zk_patch.sh
+
       - name: boot_img boolean / Melt-Rebase URL regression test
         # boot_img boolean -> Melt-Rebase 5.10.276 URL with the epoll_pwait2
         # backport, selected by the boot_img boolean.
