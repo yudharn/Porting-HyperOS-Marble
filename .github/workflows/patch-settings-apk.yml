@@ -57,6 +57,18 @@ jobs:
           echo "Downloaded: $(ls -lh "$out")"
           echo "apk_path=$out" >> "$GITHUB_OUTPUT"
 
+      - name: Inspect original Settings signature
+        # An APK only carries the certificate (public key), never the private
+        # key, so the original signature cannot be reused after any change.
+        # This prints which key signed the input, for matching it with the
+        # platform keystore secret.
+        run: |
+          set -euo pipefail
+          apk="${{ steps.download.outputs.apk_path }}"
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n1)
+          echo "Original signer certificate of $apk:"
+          "$bt/apksigner" verify --print-certs "$apk" 2>/dev/null | head -12 || echo "(APK is unsigned)"
+
       - name: Prepare signing key
         # Optional platform keystore (repo secrets), so the patched Settings can
         # actually replace the platform-signed system Settings and the overlay
@@ -128,6 +140,17 @@ jobs:
             --out "${{ github.event.inputs.output_name }}" /tmp/settings_aligned.apk
           "$bt/apksigner" verify --verbose "${{ github.event.inputs.output_name }}"
           echo "Signed with: $SIGN_LABEL"
+          # The output can only replace the system Settings if it carries the
+          # same signer certificate as the original one.
+          orig=$("$bt/apksigner" verify --print-certs "${{ steps.download.outputs.apk_path }}" 2>/dev/null | grep -m1 'SHA-256 digest' || true)
+          new=$("$bt/apksigner" verify --print-certs "${{ github.event.inputs.output_name }}" 2>/dev/null | grep -m1 'SHA-256 digest' || true)
+          echo "original: $orig"
+          echo "new:      $new"
+          if [ -n "$orig" ] && [ "$orig" != "$new" ]; then
+            echo "::warning::The signer certificate differs from the original Settings APK. Do NOT push this APK into the ROM - only the overlay can be used (or provide the matching platform keystore secret)."
+          elif [ -n "$orig" ]; then
+            echo "Signer certificate matches the original Settings APK."
+          fi
 
       - name: Upload patched Settings APK as artifact
         uses: actions/upload-artifact@v4
