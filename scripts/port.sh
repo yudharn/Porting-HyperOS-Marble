@@ -48,7 +48,15 @@ INSTALLER=${INSTALLER:-auto}                # auto | base (META-INF from the bas
 RECOVERY_SUPER=${RECOVERY_SUPER:-raw}      # INSTALLER=ours only: raw = images/super.img | zst = images/super.img.zst
 SUPER_SINGLE=${SUPER_SINGLE:-true}         # INSTALLER=base: true = single images/super.img (raw) | false = super.img.0..N like the base zip
 RECOVERY_IMG=${RECOVERY_IMG:-}              # optional: URL/path of a custom recovery.img (OrangeFox etc.)
-BOOT_IMG=${BOOT_IMG:-}                      # optional: URL/path of a custom boot.img (kernel), replaces the base boot.img
+BOOT_IMG=${BOOT_IMG:-}                      # optional: boot.img URL/path, "bundled"/true = prebuilts/boot/boot.img (Melt-Rebase 5.10.276). false/empty = base boot.img
+# The bundled kernel is Melt-Rebase 5.10.276 (rebuilt by @Yudharn). It is still
+# Linux 5.10 but the epoll_pwait2 syscall is backported, which the Android 17
+# donor framework needs (the stock marble 5.10.236 kernel lacks it and the boot
+# hangs). "true" is what the workflow's boot_img boolean passes.
+case ${BOOT_IMG,,} in
+    ""|false|0|no|off) BOOT_IMG="" ;;
+    bundled|true|1|yes) BOOT_IMG="$SCRIPT_DIR/../prebuilts/boot/boot.img" ;;
+esac
 GBOARD_APK=${GBOARD_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/Gboard-18.8.3.1022711984-Morphe-5.1.0-ROOT.apk}  # default Gboard (Morphe) installed as a system keyboard
 GBOARD_DIR=${GBOARD_DIR:-product/app/LatinImeGoogle}
 GBOARD_PACKAGE=${GBOARD_PACKAGE:-com.google.android.inputmethod.latin}   # package expected from GBOARD_APK
@@ -1886,6 +1894,10 @@ build_super() {
 # ------------------------------------------------------------------ boot custom
 replace_boot() { # path of the base boot.img in the package
     local dst=$1 src magic ssz dsz hv
+    # a relative repo path (prebuilts/boot/boot.img) is resolved against the repo root
+    if [[ ! $BOOT_IMG =~ ^https?:// && ! -f $BOOT_IMG && -f $SCRIPT_DIR/../$BOOT_IMG ]]; then
+        BOOT_IMG="$SCRIPT_DIR/../$BOOT_IMG"
+    fi
     src=$(fetch "$BOOT_IMG" "$WORK/dl" boot_custom.img)
     magic=$(head -c 8 "$src" | od -An -c | tr -d ' ')
     [[ $magic == "ANDROID!" ]] || die "BOOT_IMG is not an Android boot image (first 8 bytes: $(head -c 8 "$src" | od -An -tx1 | tr -d '\n'))"
