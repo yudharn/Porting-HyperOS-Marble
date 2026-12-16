@@ -252,7 +252,53 @@ def remake_body(method_sig, text):
     return ".locals 1\n    const/4 v0, 0x0\n    return v0\n"
 
 
-def patch_smali_file(smali_path, patches):
+def _apply_specs(body, specs):
+    """Apply specs (method_sig, op, args) to a method body; returns the new body."""
+    out = list(body)
+    for _m_sig, op, args in specs:
+        if op == "remake":
+            insert = remake_body(_m_sig, args[0])
+            if not insert.endswith("\n"):
+                insert += "\n"
+            out = [insert]
+        elif op in ("before-line", "after-line"):
+            anchor, insert = args[0], args[1]
+            if not insert.endswith("\n"):
+                insert += "\n"
+            new_out = []
+            for ln in out:
+                if op == "before-line" and anchor in ln:
+                    indent = ln[:len(ln) - len(ln.lstrip())]
+                    new_out.append(insert if insert[:1] in (" ", "\t") else indent + insert)
+                new_out.append(ln)
+                if op == "after-line" and anchor in ln:
+                    indent = ln[:len(ln) - len(ln.lstrip())]
+                    new_out.append(insert if insert[:1] in (" ", "\t") else indent + insert)
+            out = new_out
+        elif op == "replace-line":
+            old_s, new_s = args[0], args[1]
+            new_out = []
+            for ln in out:
+                if old_s in ln:
+                    indent = ln[:len(ln) - len(ln.lstrip())]
+                    new_out.append(indent + new_s + "\n")
+                else:
+                    new_out.append(ln)
+            out = new_out
+        elif op == "before-last":
+            anchor, insert = args[0], args[1]
+            if not insert.endswith("\n"):
+                insert += "\n"
+            idx = None
+            for i, ln in enumerate(out):
+                if anchor in ln:
+                    idx = i
+            if idx is not None:
+                out = out[:idx] + [insert] + out[idx:]
+    return out
+
+
+def patch_smali_file(smali_path, patches, applied=None):
     """Patch a single smali file.
 
     patches: list of (method_sig, op, op_args) where op is:
@@ -374,6 +420,15 @@ def patch_smali_file(smali_path, patches):
 
         if accumulated != body_only:
             changed = True
+        if applied is not None:
+            # report which specs had no effect (e.g. an anchor that does not
+            # exist in this framework version) instead of silently skipping
+            body = list(body_only)
+            for spec in applicable:
+                trial = _apply_specs(body, [spec])
+                if trial != body:
+                    applied.add((spec[0], spec[1], tuple(spec[2])))
+                body = trial
 
         out_lines.append(method_line)
         out_lines.extend(accumulated)
@@ -485,6 +540,7 @@ def main():
     any_patched = False
     found_classes = set()
     xd_injected = False
+    applied = set()
 
     for n in dexes:
         dex_path = os.path.join(a.work, n)
@@ -513,9 +569,11 @@ def main():
             found_classes.add(simple)
             for smali_rel in matches:
                 smali_path = os.path.join(smali_dir, smali_rel.replace("/", os.sep) + ".smali")
-                if patch_smali_file(smali_path, method_patches):
+                local_applied = set()
+                if patch_smali_file(smali_path, method_patches, local_applied):
                     dex_changed = True
                     any_patched = True
+                applied |= {(cls_file,) + x for x in local_applied}
 
         # helper classes: inject once, into the first dex
         if a.mode == "framework" and a.xdconfig and not xd_injected:
@@ -562,9 +620,17 @@ def main():
                       % (", ".join(missing), os.path.basename(a.jar)))
 
     shutil.copyfile(tmp_jar, a.jar)
+    all_specs = {(c, m, o, tuple(args)) for c, m, o, *args in patches}
+    skipped = sorted(all_specs - applied)
+    note = ""
+    if skipped and not missing:
+        note = " (%d spec(s) had no effect: %s%s)" % (
+            len(skipped),
+            ", ".join("%s:%s" % (c[:-len(".smali")], m) for c, m, _o, _a in skipped[:6]),
+            " ..." if len(skipped) > 6 else "")
     if any_patched:
-        return result("patched %s" % os.path.basename(a.jar))
-    return result("already %s had the changes" % os.path.basename(a.jar))
+        return result("patched %s%s" % (os.path.basename(a.jar), note))
+    return result("already %s had the changes%s" % (os.path.basename(a.jar), note))
 
 
 def entry():
