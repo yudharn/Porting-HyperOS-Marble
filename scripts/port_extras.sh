@@ -623,6 +623,47 @@ ydos_branding() {
     ok "YDOS branding: verified (line 'By Yudharn' + product/overlay/YdosSettingsOverlay.apk)"
 }
 
+# ------------------------------------------------------------------ Per-app thermal profiles (ZK PerApp Thermal)
+# Optional (default off): ports the ZK PerApp Thermal V2 services.jar patch
+# (@zuri153 x ProjectZK): com/thermalzk is injected into services.jar, the
+# foreground package is reported on activity resume and the screen-off event is
+# forwarded to ThermalManager. ThermalManager reads its profiles from
+# /data/user_de/0/com.android.settings/shared_prefs/ThermalConfig.xml; the
+# Settings UI activity from the module is not included (a MIUI Settings.apk
+# rebuild is not reliable), so configure it by writing that XML or with an
+# own Settings build.
+THERMAL_PER_APP=${THERMAL_PER_APP:-off}   # off | true
+
+thermal_per_app_install() {
+    if ! is_true "$THERMAL_PER_APP"; then
+        log "Thermal per-app profiles: disabled (THERMAL_PER_APP=$THERMAL_PER_APP)"
+        return 0
+    fi
+    local jar f log_line
+    local inject="$SCRIPT_DIR/../prebuilts/zk_thermal/services_smali"
+    if [[ ! -d $inject ]]; then
+        warn "Thermal per-app profiles: prebuilts/zk_thermal/services_smali missing, skipped"
+        return 0
+    fi
+    jar=$(find "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name services.jar 2>/dev/null | head -n1 || true)
+    if [[ -z $jar ]]; then
+        warn "Thermal per-app profiles: services.jar not found, skipped"
+        return 0
+    fi
+    f=$(readlink -f "$jar")
+    log_line=$(_sigpatch_run "$f" thermal "$WORK/thermal_per_app" "$WORK/thermal_per_app.log" "" "$inject")
+    case $log_line in
+        patched*) ok "Thermal per-app profiles: services.jar patched (com/thermalzk injected, ActivityRecord + DisplayPowerController hooks)" ;;
+        already*) log "Thermal per-app profiles: already applied" ;;
+        notfound*) warn "Thermal per-app profiles: target classes not found -> not patched ($log_line)" ;;
+        *) warn "Thermal per-app profiles: patch failed (see $WORK/thermal_per_app.log)"; return 0 ;;
+    esac
+    local o
+    while IFS= read -r -d '' o; do
+        rm -f "$o"; log "Thermal per-app profiles: ${o#"$P_FS"/} dropped (built from the old jar)"
+    done < <(find "$(dirname "$jar")/oat" -type f -name 'services.*' -print0 2>/dev/null || true)
+}
+
 # ------------------------------------------------------------------ Framework signature bypass (build-time)
 # Applies the DisableApkSignatureVerification smali patch logic (from the
 # @kashis_cringey_stuffs Magisk module) to the ported ROM's framework.jar,
@@ -633,24 +674,26 @@ ydos_branding() {
 # when 3.0.5 crashes on a MIUI dex).
 FRAMEWORK_SIGPATCH=${FRAMEWORK_SIGPATCH:-auto}   # auto | true | false
 
-# _sigpatch_run <jar> <mode> <workdir> <logfile> [xdconfig]
+# _sigpatch_run <jar> <mode> <workdir> <logfile> [xdconfig] [inject_dir]
 # Runs framework_sigpatch.py with the toolkit smali 3.0.5 jars and retries with
 # the older toolkit baksmali.jar/smali.jar when 3.0.5 fails (smali 3.0.5 can
 # throw IndexOutOfBoundsException in DebugInfoCache on some MIUI dexes; the
 # older smali assembles them). Prints the RESULT line of the last run.
 _sigpatch_run() {
-    local jar=$1 m=$2 w=$3 lg=$4 xd=${5:-}
+    local jar=$1 m=$2 w=$3 lg=$4 xd=${5:-} inj=${6:-}
     local bj="$TOOLS_DIR/bin/apktool/baksmali-3.0.5.jar"
     local sj="$TOOLS_DIR/bin/apktool/smali-3.0.5.jar"
     local bj_old="$TOOLS_DIR/bin/apktool/baksmali.jar"
     local sj_old="$TOOLS_DIR/bin/apktool/smali.jar"
     local args=(--jar "$jar" --mode "$m" --work "$w" --baksmali "$bj" --smali "$sj" --api 34)
     [[ -n $xd ]] && args+=(--xdconfig "$xd")
+    [[ -n $inj ]] && args+=(--inject-dir "$inj")
     python3 "$SCRIPT_DIR/framework_sigpatch.py" "${args[@]}" > "$lg" 2>&1 || true
     if grep -q '^RESULT error' "$lg" && [[ -f $bj_old && -f $sj_old ]]; then
         log "Framework signature patch: smali 3.0.5 failed for $(basename "$jar"), retrying with the older toolkit smali" >&2
         args=(--jar "$jar" --mode "$m" --work "$w" --baksmali "$bj_old" --smali "$sj_old" --api 34)
         [[ -n $xd ]] && args+=(--xdconfig "$xd")
+        [[ -n $inj ]] && args+=(--inject-dir "$inj")
         python3 "$SCRIPT_DIR/framework_sigpatch.py" "${args[@]}" > "$lg" 2>&1 || true
     fi
     sed -n 's/^RESULT //p' "$lg" | tail -n1

@@ -165,11 +165,35 @@ VIBRATOR_PATCHES = [
      "int-to-long v2, v1", "and-int/lit8 v1, v1, -0x4"),
 ]
 
+# Per-app thermal profiles (ZK PerApp Thermal V2 by @zuri153 x ProjectZK):
+# injects com/thermalzk/* into services.jar and reports the foreground package on
+# activity resume + the screen-off event to ThermalManager.
+THERMAL_PATCHES = [
+    ("ActivityRecord.smali", "setState", "before-last",
+     "return-void",
+     "    sget-object v0, Lcom/android/server/wm/ActivityRecord$State;->RESUMED:Lcom/android/server/wm/ActivityRecord$State;\n"
+     "    if-ne p1, v0, :cond_skip_thermal\n"
+     "    iget-object v0, p0, Lcom/android/server/wm/ActivityRecord;->packageName:Ljava/lang/String;\n"
+     "    invoke-static {}, Lcom/thermalzk/ThermalManager;->getInstance()Lcom/thermalzk/ThermalManager;\n"
+     "    move-result-object v1\n"
+     "    invoke-virtual {v1, v0}, Lcom/thermalzk/ThermalManager;->onActivityResumed(Ljava/lang/String;)V\n"
+     "    :cond_skip_thermal"),
+    ("DisplayPowerController.smali", "requestPowerState", "before-line",
+     "sget-boolean v0, Lcom/android/server/display/DisplayPowerController;->DEBUG:Z",
+     "    iget v0, p1, Landroid/hardware/display/DisplayManagerInternal$DisplayPowerRequest;->policy:I\n"
+     "    if-nez v0, :cond_skip_thermal\n"
+     "    invoke-static {}, Lcom/thermalzk/ThermalManager;->getInstance()Lcom/thermalzk/ThermalManager;\n"
+     "    move-result-object v0\n"
+     "    invoke-virtual {v0}, Lcom/thermalzk/ThermalManager;->onScreenOff()V\n"
+     "    :cond_skip_thermal"),
+]
+
 MODE_SPECS = {
     "framework": FRAMEWORK_PATCHES,
     "services": SERVICES_PATCHES,
     "miui-services": MIUI_SERVICES_PATCHES,
     "vibrator": VIBRATOR_PATCHES,
+    "thermal": THERMAL_PATCHES,
 }
 
 
@@ -330,6 +354,17 @@ def patch_smali_file(smali_path, patches):
                     else:
                         new_acc.append(ln)
                 accumulated = new_acc
+            elif op == "before-last":
+                anchor, insert = args[0], args[1]
+                if not insert.endswith("\n"):
+                    insert += "\n"
+                idx = None
+                for i, ln in enumerate(accumulated):
+                    if anchor in ln:
+                        idx = i
+                if idx is not None:
+                    accumulated = (accumulated[:idx] + [insert]
+                                   + accumulated[idx:])
 
         if accumulated != body_only:
             changed = True
@@ -357,6 +392,23 @@ def find_smali_files(smali_root, class_name):
     return found
 
 
+def inject_smali_tree(smali_root, src_dir):
+    """Copy every .smali under src_dir into smali_root, keeping the package
+    paths (e.g. src_dir/com/thermalzk/ThermalManager.smali ->
+    smali_root/com/thermalzk/ThermalManager.smali). Returns the file count."""
+    n = 0
+    for dp, _ds, fs in os.walk(src_dir):
+        for f in fs:
+            if not f.endswith(".smali"):
+                continue
+            rel = os.path.relpath(os.path.join(dp, f), src_dir)
+            dst = os.path.join(smali_root, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(os.path.join(dp, f), dst)
+            n += 1
+    return n
+
+
 def inject_xdconfig(smali_root, xdconfig_path):
     """Copy XdConfig.smali into android/os/ under the highest-numbered
     smali/classesN directory. Returns True on success."""
@@ -381,12 +433,14 @@ def inject_xdconfig(smali_root, xdconfig_path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--jar", required=True)
-    ap.add_argument("--mode", required=True, choices=("framework", "services", "miui-services", "vibrator"))
+    ap.add_argument("--mode", required=True, choices=("framework", "services", "miui-services", "vibrator", "thermal"))
     ap.add_argument("--baksmali", required=True)
     ap.add_argument("--smali", required=True)
     ap.add_argument("--api", default="34")
     ap.add_argument("--work", required=True)
     ap.add_argument("--xdconfig", default=None)
+    ap.add_argument("--inject-dir", default=None,
+                    help="smali tree injected into the first dex (thermal mode)")
     a = ap.parse_args()
 
     if not os.path.isfile(a.jar):
@@ -457,9 +511,16 @@ def main():
                     dex_changed = True
                     any_patched = True
 
-        # XdConfig helper class: inject it once, into the first dex
+        # helper classes: inject once, into the first dex
         if a.mode == "framework" and a.xdconfig and not xd_injected:
             inject_xdconfig(smali_dir, a.xdconfig)
+            xd_injected = True
+            dex_changed = True
+            any_patched = True
+        if a.mode == "thermal" and a.inject_dir and not xd_injected:
+            count = inject_smali_tree(smali_dir, a.inject_dir)
+            if count:
+                print("injected %d thermal smali classes" % count)
             xd_injected = True
             dex_changed = True
             any_patched = True

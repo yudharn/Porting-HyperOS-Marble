@@ -160,6 +160,8 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `AI_KEY_FIX` | `auto` | sets `input_shortcut_support_ai_key=false` in the donor `mi_ext` cust features so Settings hides the **AI button** row: `auto` for marble only, `true` always, `false` off. Environment only: GitHub caps the dispatch form at 25 inputs, so the form has no field for it |
 | `CELLBROADCAST_FROM_BASE` | `auto` | copies `com.android.cellbroadcastreceiver` (and its privapp allowlist) from the base when the donor only ships the cell broadcast service: `auto`, `true`, `false`. Environment only, same 25-input cap |
 | `FRAMEWORK_SIGPATCH` | `auto` | build-time APK signature bypass patch for `framework.jar`, `services.jar` and `miui-services.jar` (from `DisableApkSignatureVerification`): `auto` runs when java + baksmali/smali are available, `true` requires them and fails the build if missing, `false` turns it off. Environment only (no workflow input due to the 25-input cap) |
+| `LUNARIS_DOLBY` | `off` | `true` installs Lunaris Dolby Atmos (`org.lunaris.dolby`, from the reference CraftyOS build) into `product/priv-app` with its privapp allowlist and hiddenapi whitelist. Environment only |
+| `THERMAL_PER_APP` | `off` | `true` applies the ZK PerApp Thermal V2 patch (`@zuri153 x ProjectZK`) to `services.jar`: `com/thermalzk` is injected and the foreground package / screen-off events are forwarded. Profiles are read from `/data/user_de/0/com.android.settings/shared_prefs/ThermalConfig.xml`; the module's Settings UI activity is not included (a MIUI Settings.apk rebuild is not reliable). Environment only |
 
 The camera/boot links in the defaults point to the `Yudharmdn/boot-melt-rebase` release and the Gboard/YouTube/YouTube Music links point to the `yudharn/YouTube-Patched` release. The links are checked in stage 0/7, so a dead link fails the build in seconds instead of after 20 minutes. Links must be direct HTTP(S) URLs; Google Drive or MediaFire share pages are not supported (the HTML page would be downloaded instead of the file). There is also `APPS_FORCE=true` (script only) to install an APK whose package name is not the expected one, and `CHROME_FORCE=true` to install Chrome even when the Trichrome version does not match (it will not run).
 
@@ -369,6 +371,8 @@ The build can succeed (zip created, integrity OK) while these warnings remain; t
 
 ### SELinux labels and owners
 
+SELinux stays **enforcing**: the port never sets a permissive flag or patches the policy to permissive. It keeps the donor policy, checks that the base vendor policy version has a matching donor mapping (`sepolicy mapping <ver>.cil present`), and fixes the labels/owners of the repacked images (below) so enforcing actually works.
+
 The repackers take uid/gid/mode from `fs_config` and the SELinux label from `file_contexts`. `extract.erofs` builds disagree on the key format: the toolkit's extractor writes `system/bin/init`, while the 2.0.0 build from erofs-utils 1.9.4 writes `/bin/init` (mount point stripped). With the second form every lookup in `fspatch.py`/`contextpatch.py` missed, so both `e2fsdroid` and `mkfs.erofs` fell back to `root:root` and `u:object_r:system_file` for **every** file. The images packed and flashed fine and could not boot with SELinux enforcing (issue #2).
 
 The build now normalizes the keys right after extraction, verifies `fs_config`/`file_contexts` against the extracted tree, and aborts before repacking if either one is empty or lost the labels. The log shows the result per partition:
@@ -531,6 +535,8 @@ LICENSE.txt                          MIT + the YDOS branding condition (forks mu
 prebuilts/MIUISystemUIPlugin/HyperOS3-MIUISystemUIPlugin.apk   bundled HyperOS 3 MIUISystemUIPlugin (credit: @kashis_cringey_stuffs and Mebey)
 prebuilts/MIUISystemUIPlugin/HyperOS4-MIUISystemUIPlugin.apk   bundled HyperOS 4 MIUISystemUIPlugin (credit: @kashis_cringey_stuffs and Mebey)
 prebuilts/default_apps/              default system APKs (launcher HyperOS 3/4, Security Center, Theme Manager, Package Installer, AppVault) + XdConfig.smali for framework signature patch, all from @kashis_cringey_stuffs modules
+prebuilts/zk_thermal/               ZK PerApp Thermal V2 services.jar smali (THERMAL_PER_APP=off|true, default off)
+prebuilts/lunaris_dolby/             Lunaris Dolby Atmos APK + privapp/hiddenapi allowlists (LUNARIS_DOLBY=off|true, default off)
 devices/marble/                      marble-specific files
 ```
 

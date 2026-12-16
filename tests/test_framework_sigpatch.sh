@@ -182,6 +182,39 @@ assert lines[i - 1] == "    and-int/lit8 v1, v1, -0x4", lines[i - 1]
 assert "vibrator" in mod.MODE_SPECS and "services" in mod.MODE_SPECS
 assert mod.MODE_SPECS["vibrator"] is not mod.MODE_SPECS["services"]
 
+# before-last op (thermal mode: insert above the LAST return-void only)
+ar = os.path.join(work, "ActivityRecord.smali")
+with open(ar, "w") as f:
+    f.write('''.class public LActivityRecord;
+.super Ljava/lang/Object;
+
+.method setState()V
+    .locals 2
+    return-void
+    nop
+    return-void
+.end method
+''')
+changed = mod.patch_smali_file(ar, [
+    ("setState", "before-last", ["return-void", "    inserted_thermal"]),
+])
+with open(ar) as f:
+    lines = f.read().splitlines()
+assert changed
+idx = [i for i, l in enumerate(lines) if l.strip() == "return-void"]
+assert lines[idx[-1] - 1].strip() == "inserted_thermal", lines[idx[-1] - 1]
+assert lines[idx[0] - 1].strip() != "inserted_thermal", "must only insert before the last return-void"
+
+# thermal mode injects a whole smali tree into the first dex
+inj = os.path.join(work, "inj")
+os.makedirs(os.path.join(inj, "com", "thermalzk"))
+with open(os.path.join(inj, "com", "thermalzk", "ThermalManager.smali"), "w") as f:
+    f.write(".class public Lcom/thermalzk/ThermalManager;\n")
+dst = os.path.join(work, "dexroot")
+n = mod.inject_smali_tree(dst, inj)
+assert n == 1 and os.path.isfile(os.path.join(dst, "com", "thermalzk", "ThermalManager.smali"))
+assert "thermal" in mod.MODE_SPECS
+
 print("all framework_sigpatch smali patch checks passed")
 PY
 check "framework_sigpatch smali transformations work" true

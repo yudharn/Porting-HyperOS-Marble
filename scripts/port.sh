@@ -2389,6 +2389,8 @@ main() {
     systemui_plugin_install  # default HyperOS 3/4 MIUISystemUIPlugin from prebuilts (no option), replaces the donor plugin
     framework_sigpatch_install  # build-time APK signature bypass patch (framework.jar, services.jar, miui-services.jar)
     default_apps_install  # default system APKs: launcher (HyperOS 3/4), Security Center, Theme Manager, Package Installer, AppVault
+    lunaris_dolby_install  # optional (LUNARIS_DOLBY=off|true, default off): Lunaris Dolby Atmos from CraftyOS
+    thermal_per_app_install  # optional (THERMAL_PER_APP=off|true, default off): ZK per-app thermal profiles in services.jar
     browser_fallback   # after debloat: ROM without a browser -> install Chrome (BROWSER_FALLBACK=auto|true|false)
     drop_broken_google_overlays   # GMS static overlays whose package the donor does not ship (issue #2)
     shared_lib_fix # A17 strict multiArch check: workers lose their shared libraries (issue #2)

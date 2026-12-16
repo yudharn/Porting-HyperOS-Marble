@@ -333,6 +333,28 @@ default_apps_install() {
     fi
 }
 
+# ------------------------------------------------------------------ Lunaris Dolby
+# Optional (default off): Lunaris Dolby Atmos (org.lunaris.dolby) from the
+# reference CraftyOS build, with its privapp allowlist and hiddenapi whitelist.
+# LUNARIS_DOLBY=off (default) | true
+LUNARIS_DOLBY=${LUNARIS_DOLBY:-off}
+
+lunaris_dolby_install() {
+    if ! is_true "$LUNARIS_DOLBY"; then
+        log "Lunaris Dolby: disabled (LUNARIS_DOLBY=$LUNARIS_DOLBY)"
+        return 0
+    fi
+    local pre="$SCRIPT_DIR/../prebuilts/lunaris_dolby"
+    local apk="$pre/LunarisDolby.apk"
+    if [[ ! -s $apk ]]; then
+        warn "Lunaris Dolby: APK missing ($apk), skipped"
+        return 0
+    fi
+    apps_install lunaris_dolby org.lunaris.dolby "$apk" product/priv-app/LunarisDolby
+    install_privapp_xml "$pre/privapp-permissions-dolby.xml" product
+    install_privapp_xml "$pre/hiddenapi-whitelist-dolby.xml" product
+}
+
 apps_from_url() {
     if ! is_true "$APPS_FROM_URL"; then log "Apps: app replacement from URLs is disabled (APPS_FROM_URL=false)"; return 0; fi
     mkdir -p "$WORK/apps"

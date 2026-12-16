@@ -191,6 +191,34 @@ check "Privapp XMLs installed for security/package installer/appvault" \
 check "port.sh calls default_apps_install" \
     grep -qE '^[[:space:]]+default_apps_install[[:space:]]*#' "$repo/scripts/port.sh"
 
+# ------------------------------------------------------------------ Lunaris Dolby (optional, default off)
+log() { printf 'LOG %s\n' "$*"; }
+: > "$INSTALL_CALLS"
+lunaris_dolby_install > "$work/lunaris_off.out" 2>&1 || true
+check "Lunaris Dolby off: nothing installed" \
+    bash -c "! grep -q Lunaris '$INSTALL_CALLS'"
+check "Lunaris Dolby off: logged disabled" \
+    grep -q 'Lunaris Dolby: disabled' "$work/lunaris_off.out"
+
+: > "$INSTALL_CALLS"
+# shellcheck disable=SC2034  # consumed by the sourced lunaris_dolby_install()
+LUNARIS_DOLBY=true
+lunaris_dolby_install > "$work/lunaris_on.out" 2>&1 || true
+check "Lunaris Dolby on: APK installed to product/priv-app" \
+    grep -q "INSTALL lunaris_dolby|org.lunaris.dolby|.*/prebuilts/lunaris_dolby/LunarisDolby.apk|product/priv-app/LunarisDolby" "$INSTALL_CALLS"
+check "Lunaris Dolby on: privapp allowlist installed" \
+    grep -q "PRIVAPP_XML .*/prebuilts/lunaris_dolby/privapp-permissions-dolby.xml product" "$INSTALL_CALLS"
+check "Lunaris Dolby on: hiddenapi whitelist installed" \
+    grep -q "PRIVAPP_XML .*/prebuilts/lunaris_dolby/hiddenapi-whitelist-dolby.xml product" "$INSTALL_CALLS"
+
+check "port.sh calls lunaris_dolby_install" \
+    grep -qE '^[[:space:]]+lunaris_dolby_install[[:space:]]*#' "$repo/scripts/port.sh"
+check "port.sh calls thermal_per_app_install" \
+    grep -qE '^[[:space:]]+thermal_per_app_install[[:space:]]*#' "$repo/scripts/port.sh"
+check "prebuilts: Lunaris Dolby APK present" test -s "$repo/prebuilts/lunaris_dolby/LunarisDolby.apk"
+check "prebuilts: ZK thermal smali present" \
+    test -s "$repo/prebuilts/zk_thermal/services_smali/com/thermalzk/ThermalManager.smali"
+
 # prebuilts/default_apps tree contains all expected APKs
 check "prebuilts: HyperOS 3 MiuiHome present" test -s "$repo/prebuilts/default_apps/launcher/hyperos3/MiuiHome.apk"
 check "prebuilts: HyperOS 4 MiuiHome present" test -s "$repo/prebuilts/default_apps/launcher/hyperos4/MiuiHome.apk"
