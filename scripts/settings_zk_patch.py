@@ -37,9 +37,11 @@ PREFERENCE = (
 )
 
 # aapt2 rejects references to private framework resources when linking;
-# the @*android: / ?*android: form references the same resource without the
-# private check (standard in AOSP resources), so nothing changes at runtime
-FRAMEWORK_REF = re.compile(r"([@?])(?!\*)android:")
+# the @*android: form references the same resource without the private check
+# (standard in AOSP resources), so nothing changes at runtime. Only @ form is
+# starred: aapt2 does not accept ?*android:attr/... and theme attributes are
+# public anyway.
+FRAMEWORK_REF = re.compile(r"@(?!\*)android:")
 
 
 def add_activity(d):
@@ -93,7 +95,7 @@ def add_preference(d):
 
 
 def fix_private_drawables(d):
-    """Prefix every @android: / ?android: reference with * (private-safe)."""
+    """Prefix every @android: reference with * (private-safe)."""
     n = 0
     files = [os.path.join(d, "AndroidManifest.xml")]
     for dp, _ds, fs in os.walk(os.path.join(d, "res")):
@@ -103,7 +105,7 @@ def fix_private_drawables(d):
             s = open(p, encoding="utf-8").read()
         except (UnicodeDecodeError, OSError):
             continue
-        t = FRAMEWORK_REF.sub(r"\1*android:", s)
+        t = FRAMEWORK_REF.sub(r"@*android:", s)
         if t != s:
             with open(p, "w", encoding="utf-8") as fh:
                 fh.write(t)

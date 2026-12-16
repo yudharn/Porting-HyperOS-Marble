@@ -74,7 +74,12 @@ check "private-safe prefix added to private drawables" \
 check "private-safe prefix added to public drawables too (same resource)" \
     grep -q '@\*android:drawable/ic_menu_add' "$work/dec/res/values/arrays.xml"
 check "no unstarred framework reference left in values" \
-    bash -c "! grep -rqE '[@?](\*)?[^\*]android:' '$work/dec/res/values/arrays.xml' '$work/dec/res/values/colors.xml'"
+    python3 -c "
+import sys
+for f in ['$work/dec/res/values/arrays.xml', '$work/dec/res/values/colors.xml']:
+    s = open(f).read().replace('@*android:', '')
+    assert '@android:' not in s, f
+"
 check "private color kept by name" \
     grep -q '@\*android:color/accent_material_dark' "$work/dec/res/values/colors.xml"
 check "own color untouched" grep -q '#FF123456' "$work/dec/res/values/colors.xml"
