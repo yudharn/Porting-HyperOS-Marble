@@ -95,20 +95,19 @@ def add_preference(d):
 def fix_private_drawables(d):
     """Prefix every @android: / ?android: reference with * (private-safe)."""
     n = 0
+    files = [os.path.join(d, "AndroidManifest.xml")]
     for dp, _ds, fs in os.walk(os.path.join(d, "res")):
-        for f in sorted(fs):
-            if not f.endswith(".xml"):
-                continue
-            p = os.path.join(dp, f)
-            try:
-                s = open(p, encoding="utf-8").read()
-            except (UnicodeDecodeError, OSError):
-                continue
-            t = FRAMEWORK_REF.sub(r"\1*android:", s)
-            if t != s:
-                with open(p, "w", encoding="utf-8") as fh:
-                    fh.write(t)
-                n += 1
+        files += [os.path.join(dp, f) for f in sorted(fs) if f.endswith(".xml")]
+    for p in files:
+        try:
+            s = open(p, encoding="utf-8").read()
+        except (UnicodeDecodeError, OSError):
+            continue
+        t = FRAMEWORK_REF.sub(r"\1*android:", s)
+        if t != s:
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(t)
+            n += 1
     print("made framework references private-safe in %d file(s)" % n)
 
 PRIVATE_ATTR = re.compile(r"style attribute 'android:attr/([A-Za-z0-9_]+)' is private")

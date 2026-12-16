@@ -16,6 +16,7 @@ mkdec() { # dir
     cat > "$d/AndroidManifest.xml" <<'XML'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.android.settings">
     <application android:label="Settings">
+        <activity android:name=".X" android:theme="@android:style/Theme.Holo.Light.CompactMenu" />
     </application>
 </manifest>
 XML
@@ -77,6 +78,8 @@ check "no unstarred framework reference left in values" \
 check "private color kept by name" \
     grep -q '@\*android:color/accent_material_dark' "$work/dec/res/values/colors.xml"
 check "own color untouched" grep -q '#FF123456' "$work/dec/res/values/colors.xml"
+check "manifest framework style made private-safe" \
+    grep -q '@\*android:style/Theme.Holo.Light.CompactMenu' "$work/dec/AndroidManifest.xml"
 
 # idempotent: a second run does not duplicate anything
 python3 "$repo/scripts/settings_zk_patch.py" --decoded "$work/dec" > "$work/out2" 2>&1
