@@ -622,9 +622,33 @@ ydos_branding() {
 # @kashis_cringey_stuffs Magisk module) to the ported ROM's framework.jar,
 # services.jar and miui-services.jar at build time. No APK is installed into the
 # ROM; the framework jars are modified directly so signature verification is
-# bypassed for sideloaded / updated system apps. Requires java + baksmali-3.0.5.jar
-# / smali-3.0.5.jar from the toolkit.
+# bypassed for sideloaded / updated system apps. Requires java + baksmali/smali
+# from the toolkit (3.0.5, falling back to the older baksmali.jar/smali.jar
+# when 3.0.5 crashes on a MIUI dex).
 FRAMEWORK_SIGPATCH=${FRAMEWORK_SIGPATCH:-auto}   # auto | true | false
+
+# _sigpatch_run <jar> <mode> <workdir> <logfile> [xdconfig]
+# Runs framework_sigpatch.py with the toolkit smali 3.0.5 jars and retries with
+# the older toolkit baksmali.jar/smali.jar when 3.0.5 fails (smali 3.0.5 can
+# throw IndexOutOfBoundsException in DebugInfoCache on some MIUI dexes; the
+# older smali assembles them). Prints the RESULT line of the last run.
+_sigpatch_run() {
+    local jar=$1 m=$2 w=$3 lg=$4 xd=${5:-}
+    local bj="$TOOLS_DIR/bin/apktool/baksmali-3.0.5.jar"
+    local sj="$TOOLS_DIR/bin/apktool/smali-3.0.5.jar"
+    local bj_old="$TOOLS_DIR/bin/apktool/baksmali.jar"
+    local sj_old="$TOOLS_DIR/bin/apktool/smali.jar"
+    local args=(--jar "$jar" --mode "$m" --work "$w" --baksmali "$bj" --smali "$sj" --api 34)
+    [[ -n $xd ]] && args+=(--xdconfig "$xd")
+    python3 "$SCRIPT_DIR/framework_sigpatch.py" "${args[@]}" > "$lg" 2>&1 || true
+    if grep -q '^RESULT error' "$lg" && [[ -f $bj_old && -f $sj_old ]]; then
+        log "Framework signature patch: smali 3.0.5 failed for $(basename "$jar"), retrying with the older toolkit smali" >&2
+        args=(--jar "$jar" --mode "$m" --work "$w" --baksmali "$bj_old" --smali "$sj_old" --api 34)
+        [[ -n $xd ]] && args+=(--xdconfig "$xd")
+        python3 "$SCRIPT_DIR/framework_sigpatch.py" "${args[@]}" > "$lg" 2>&1 || true
+    fi
+    sed -n 's/^RESULT //p' "$lg" | tail -n1
+}
 
 framework_sigpatch_install() {
     local mode=${FRAMEWORK_SIGPATCH,,}
@@ -657,9 +681,7 @@ framework_sigpatch_install() {
     jar=$(find "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name framework.jar 2>/dev/null | head -n1 || true)
     if [[ -n $jar ]]; then
         f=$(readlink -f "$jar")
-        python3 "$SCRIPT_DIR/framework_sigpatch.py" --jar "$f" --mode framework --work "$work/framework" \
-            --baksmali "$bj" --smali "$sj" --api 34 --xdconfig "$xdconfig" > "$work/framework.log" 2>&1 || true
-        log_line=$(sed -n 's/^RESULT //p' "$work/framework.log" | tail -n1)
+        log_line=$(_sigpatch_run "$f" framework "$work/framework" "$work/framework.log" "$xdconfig")
         case $log_line in
             patched*) ok "Framework signature patch: framework.jar patched"; patched=$((patched + 1)) ;;
             already*) log "Framework signature patch: framework.jar already patched"; skipped=$((skipped + 1)) ;;
@@ -679,9 +701,7 @@ framework_sigpatch_install() {
     jar=$(find "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name services.jar 2>/dev/null | head -n1 || true)
     if [[ -n $jar ]]; then
         f=$(readlink -f "$jar")
-        python3 "$SCRIPT_DIR/framework_sigpatch.py" --jar "$f" --mode services --work "$work/services" \
-            --baksmali "$bj" --smali "$sj" --api 34 > "$work/services.log" 2>&1 || true
-        log_line=$(sed -n 's/^RESULT //p' "$work/services.log" | tail -n1)
+        log_line=$(_sigpatch_run "$f" services "$work/services" "$work/services.log")
         case $log_line in
             patched*) ok "Framework signature patch: services.jar patched"; patched=$((patched + 1)) ;;
             already*) log "Framework signature patch: services.jar already patched"; skipped=$((skipped + 1)) ;;
@@ -700,9 +720,7 @@ framework_sigpatch_install() {
     jar=$(find "$P_FS/system_ext/framework" "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name miui-services.jar 2>/dev/null | head -n1 || true)
     if [[ -n $jar ]]; then
         f=$(readlink -f "$jar")
-        python3 "$SCRIPT_DIR/framework_sigpatch.py" --jar "$f" --mode miui-services --work "$work/miui-services" \
-            --baksmali "$bj" --smali "$sj" --api 34 > "$work/miui-services.log" 2>&1 || true
-        log_line=$(sed -n 's/^RESULT //p' "$work/miui-services.log" | tail -n1)
+        log_line=$(_sigpatch_run "$f" miui-services "$work/miui-services" "$work/miui-services.log")
         case $log_line in
             patched*) ok "Framework signature patch: miui-services.jar patched"; patched=$((patched + 1)) ;;
             already*) log "Framework signature patch: miui-services.jar already patched"; skipped=$((skipped + 1)) ;;

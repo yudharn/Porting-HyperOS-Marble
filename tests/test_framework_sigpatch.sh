@@ -121,6 +121,20 @@ assert not changed, "non-matching method should not change the file"
 with open(nom) as f:
     assert "doesNotExist" in f.read()
 
+# Partial method names match every overload (the module specs use bare names)
+assert mod._method_matches("canBeUpdate", "canBeUpdate(Ljava/lang/String;)V")
+assert mod._method_matches("verifySigner", "verifySigner(Ljava/security/PublicKey;)Z")
+assert mod._method_matches("verifyMessageDigest([B[B)Z", "verifyMessageDigest([B[B)Z")
+assert not mod._method_matches("canBeUpdate", "canBeUpdated(Ljava/lang/String;)V"), "prefix must not match another method"
+
+# The remake body adapts to the declared return type (a donor jar can declare
+# the same method with another return type; smali rejects return-void there)
+assert "return-void" in mod.remake_body("canBeUpdate(Ljava/lang/String;)V", mod.SIG_REMAKE_VOID)
+assert "RETURN_TRUE" in mod.remake_body("canBeUpdate(Ljava/lang/String;)Z", mod.SIG_REMAKE_TRUE)
+assert "RETURN_FALSE" in mod.remake_body("canBeUpdate(Ljava/lang/String;)Z", mod.SIG_REMAKE_FALSE)
+assert "return-object" in mod.remake_body("foo()Ljava/lang/String;", mod.SIG_REMAKE_VOID)
+assert "const/4 v0, 0x1" in mod.remake_body("foo()I", mod.SIG_REMAKE_TRUE)
+
 print("all framework_sigpatch smali patch checks passed")
 PY
 check "framework_sigpatch smali transformations work" true

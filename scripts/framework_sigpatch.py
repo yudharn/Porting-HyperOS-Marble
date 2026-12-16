@@ -162,6 +162,45 @@ def result(line):
     return 0
 
 
+def _method_matches(spec, method_sig_in_file):
+    """A patch spec is either a full smali signature
+    ("verifyMessageDigest([B[B)Z", "<init>(...)V") or just a method name
+    ("canBeUpdate", "verifySigner"), which matches every overload."""
+    if spec == method_sig_in_file:
+        return True
+    name = method_sig_in_file.split("(", 1)[0]
+    if "(" in spec:
+        return False
+    return spec == name
+
+
+def remake_body(method_sig, text):
+    """Build a valid method body for the method's return type.
+
+    The module patch text assumes the method shape it was written for; a
+    donor jar can declare the same method with another return type (e.g.
+    canBeUpdate returns boolean in some ROMs, void in others). Smali refuses
+    a return opcode that does not match the declaration, which would fail the
+    whole jar, so adapt the body to the declared return type.
+    """
+    ret = method_sig.split(")", 1)[-1] if ")" in method_sig else "V"
+    if "RETURN_TRUE" in text:
+        want = True
+    elif "RETURN_FALSE" in text:
+        want = False
+    else:
+        want = None
+    if ret == "V":
+        return SIG_REMAKE_VOID
+    if ret == "Z":
+        return SIG_REMAKE_TRUE if want else SIG_REMAKE_FALSE
+    if want is not None:
+        return ".locals 1\n    const/4 v0, 0x%x\n    return v0\n" % (1 if want else 0)
+    if ret.startswith("L") or ret.startswith("["):
+        return ".locals 1\n    const/4 v0, 0x0\n    return-object v0\n"
+    return ".locals 1\n    const/4 v0, 0x0\n    return v0\n"
+
+
 def patch_smali_file(smali_path, patches):
     """Patch a single smali file.
 
@@ -205,7 +244,7 @@ def patch_smali_file(smali_path, patches):
                 break
         method_sig_in_file = " ".join(tokens[idx:]) if idx < len(tokens) else raw
 
-        applicable = [p for p in patches if p[0] == method_sig_in_file]
+        applicable = [p for p in patches if _method_matches(p[0], method_sig_in_file)]
         if not applicable:
             out_lines.append(line)
             i += 1
@@ -233,7 +272,7 @@ def patch_smali_file(smali_path, patches):
         accumulated = list(body_only)
         for _m_sig, op, args in applicable:
             if op == "remake":
-                insert = args[0]
+                insert = remake_body(method_sig_in_file, args[0])
                 if not insert.endswith("\n"):
                     insert += "\n"
                 accumulated = [insert]
@@ -350,7 +389,8 @@ def main():
         return result("error jar without classes*.dex")
 
     any_patched = False
-    any_notfound = False
+    found_classes = set()
+    xd_injected = False
 
     for n in dexes:
         dex_path = os.path.join(a.work, n)
@@ -372,23 +412,22 @@ def main():
 
         dex_changed = False
         for cls_file, method_patches in by_class.items():
-            # Match class file to actual smali classes present in this dex
-            matches = [c for c in present_classes if c.endswith("/" + cls_file) or c == cls_file.replace("/", ".")]
-            # cls_file is like "StrictJarVerifier.smali"; class name would be "StrictJarVerifier"
-            # or with package prefix like "android.content.pm.PackageParser$SigningDetails"
             simple = cls_file[:-len(".smali")]
             matches = [c for c in present_classes if c.split("/")[-1] == simple]
             if not matches:
-                any_notfound = True
                 continue
+            found_classes.add(simple)
             for smali_rel in matches:
-                smali_path = os.path.join(smali_dir, smali_rel.replace("/", os.sep))
+                smali_path = os.path.join(smali_dir, smali_rel.replace("/", os.sep) + ".smali")
                 if patch_smali_file(smali_path, method_patches):
                     dex_changed = True
                     any_patched = True
 
-        if a.mode == "framework" and a.xdconfig and not any_notfound:
+        # XdConfig helper class: inject it once, into the first dex
+        if a.mode == "framework" and a.xdconfig and not xd_injected:
             inject_xdconfig(smali_dir, a.xdconfig)
+            xd_injected = True
+            dex_changed = True
             any_patched = True
 
         if dex_changed:
@@ -397,6 +436,8 @@ def main():
                            smali_dir, "-o", new_dex])
             if rc != 0:
                 return result("error smali %s failed: %s" % (n, out.splitlines()[-1] if out else rc))
+
+    missing = sorted(c[:-len(".smali")] for c in by_class if c[:-len(".smali")] not in found_classes)
 
     tmp_jar = os.path.join(a.work, "patched.jar")
     with zipfile.ZipFile(work_jar) as zin, zipfile.ZipFile(tmp_jar, "w") as zout:
@@ -414,14 +455,26 @@ def main():
             zi.external_attr = info.external_attr
             zout.writestr(zi, data)
 
-    shutil.copyfile(tmp_jar, a.jar)
+    if missing:
+        # all-or-nothing per jar: a half-patched framework can bootloop
+        return result("notfound %s missing in %s, jar left unchanged"
+                      % (", ".join(missing), os.path.basename(a.jar)))
 
-    if any_notfound:
-        return result("notfound some target classes missing in %s" % os.path.basename(a.jar))
+    shutil.copyfile(tmp_jar, a.jar)
     if any_patched:
         return result("patched %s" % os.path.basename(a.jar))
-    return result("already %s already had the changes" % os.path.basename(a.jar))
+    return result("already %s had the changes" % os.path.basename(a.jar))
+
+
+def entry():
+    try:
+        return main()
+    except SystemExit:
+        raise
+    except Exception as e:  # always leave a RESULT line for the caller
+        print("RESULT error %s: %s" % (type(e).__name__, e))
+        return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(entry())
