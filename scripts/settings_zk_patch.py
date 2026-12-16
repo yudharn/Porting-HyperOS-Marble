@@ -125,15 +125,19 @@ def fix_private_attr_refs(text):
         if not os.path.exists(f):
             continue
         s = open(f, encoding="utf-8").read()
+        # the decoded form can be ?android:attr/x, ?android:x or ?attr/x
+        ref = re.compile(r"\?(?:android:)?(?:attr/)?" + re.escape(attr) + r"\b")
         if "color" in attr.lower():
-            t = s.replace("?android:attr/%s" % attr, "?android:attr/colorAccent")
+            t = ref.sub("?android:attr/colorAccent", s)
         else:
-            t = re.sub(r"\s*<[^>]*\?android:attr/%s[^>]*>" % re.escape(attr), "", s)
+            t = re.sub(r"[^\n]*" + ref.pattern + r"[^\n]*\n?", "", s)
         if t != s:
             with open(f, "w", encoding="utf-8") as fh:
                 fh.write(t)
             n += 1
-            print("fixed %s: ?android:attr/%s" % (os.path.basename(f), attr))
+            print("fixed %s: %s" % (os.path.basename(f), attr))
+        else:
+            print("could not fix %s: no reference to %s" % (os.path.basename(f), attr))
     return n
 
 

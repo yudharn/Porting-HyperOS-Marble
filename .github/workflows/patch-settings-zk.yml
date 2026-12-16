@@ -85,7 +85,7 @@ jobs:
       - name: Rebuild Settings APK
         run: |
           set -euo pipefail
-          for i in 1 2 3 4 5; do
+          for i in 1 2 3 4 5 6 7 8; do
             if java -jar /tmp/apktool.jar b /tmp/settings_decoded -o /tmp/settings_rebuilt.apk > /tmp/rebuild.log 2>&1; then
               echo "rebuild ok on attempt $i"
               break
@@ -93,8 +93,8 @@ jobs:
             echo "rebuild failed (attempt $i), fixing private framework resources..."
             tail -n 5 /tmp/rebuild.log
             python3 scripts/settings_zk_patch.py --decoded /tmp/settings_decoded --fix-log /tmp/rebuild.log
-            if [ "$i" = 5 ]; then
-              echo "::error::rebuild failed after 5 attempts"
+            if [ "$i" = 8 ]; then
+              echo "::error::rebuild failed after 8 attempts"
               tail -n 40 /tmp/rebuild.log
               exit 1
             fi
