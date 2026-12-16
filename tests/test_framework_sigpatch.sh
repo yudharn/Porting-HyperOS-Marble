@@ -135,6 +135,53 @@ assert "RETURN_FALSE" in mod.remake_body("canBeUpdate(Ljava/lang/String;)Z", mod
 assert "return-object" in mod.remake_body("foo()Ljava/lang/String;", mod.SIG_REMAKE_VOID)
 assert "const/4 v0, 0x1" in mod.remake_body("foo()I", mod.SIG_REMAKE_TRUE)
 
+# replace-line op (vibrator mode: point the IVibrator lookup at the Xiaomi instance)
+vm = os.path.join(work, "VintfHalVibratorManager.smali")
+with open(vm, "w") as f:
+    f.write('''.class public LVintfHalVibratorManager;
+.super Ljava/lang/Object;
+
+.method static createHalVibratorManager()V
+    .locals 1
+    const-string v1, "/default"
+    return-void
+.end method
+''')
+changed = mod.patch_smali_file(vm, [
+    ("createHalVibratorManager", "replace-line",
+     ['const-string v1, "/default"', 'const-string v1, "/vibratorfeature"']),
+])
+with open(vm) as f:
+    text = f.read()
+assert changed and 'const-string v1, "/vibratorfeature"' in text
+assert 'const-string v1, "/default"' not in text
+
+# vibrator specs: capability mask inserted before int-to-long
+dv = os.path.join(work, "VintfHalVibrator$DefaultHalVibrator.smali")
+with open(dv, "w") as f:
+    f.write('''.class public LVintfHalVibrator$DefaultHalVibrator;
+.super Ljava/lang/Object;
+
+.method private loadVibratorInfo(I)V
+    .locals 3
+    move-result v1
+    int-to-long v2, v1
+    return-void
+.end method
+''')
+changed = mod.patch_smali_file(dv, [
+    ("loadVibratorInfo", "before-line", ["int-to-long v2, v1", "and-int/lit8 v1, v1, -0x4"]),
+])
+with open(dv) as f:
+    lines = f.read().splitlines()
+assert changed
+i = lines.index("    int-to-long v2, v1")
+assert lines[i - 1] == "    and-int/lit8 v1, v1, -0x4", lines[i - 1]
+
+# vibrator mode is separate so a missing class cannot disable the services patch
+assert "vibrator" in mod.MODE_SPECS and "services" in mod.MODE_SPECS
+assert mod.MODE_SPECS["vibrator"] is not mod.MODE_SPECS["services"]
+
 print("all framework_sigpatch smali patch checks passed")
 PY
 check "framework_sigpatch smali transformations work" true

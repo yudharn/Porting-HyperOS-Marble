@@ -29,6 +29,10 @@ Usage:
   framework_sigpatch.py --jar miui-services.jar --mode miui-services --work DIR \
       --baksmali ... --smali ... --api 34
 
+  framework_sigpatch.py --jar services.jar --mode vibrator --work DIR \
+      --baksmali ... --smali ... --api 34
+      (only for an old-vendor AIDL IVibrator/vibratorfeature instance)
+
 Prints "RESULT patched|already|notfound|error <message>" on stdout. Exit code is 0;
 the caller reads the RESULT line.
 """
@@ -145,10 +149,27 @@ MIUI_SERVICES_PATCHES = [
     ("PackageManagerServiceImpl.smali", "canBeUpdate", "remake", SIG_REMAKE_VOID),
 ]
 
+# Vibrator HAL instance workaround (marble base vendor, A16/17 donor):
+# the base vendor registers AIDL android.hardware.vibrator.IVibrator/vibratorfeature,
+# while the donor framework only looks for IVibrator/default and then falls back to the
+# native handler that only knows /default (vibration dead, issue #4). Point the lookup
+# at the Xiaomi instance and drop ON_CALLBACK (0x1) + PERFORM_CALLBACK (0x2) so the
+# dispatch uses the Java IVibrator.on/perform path. Proven on the device by the issue
+# reporter with a bind-mounted services.jar.
+VIBRATOR_PATCHES = [
+    ("VintfHalVibratorManager.smali", "createHalVibratorManager", "replace-line",
+     'const-string v1, "/default"', 'const-string v1, "/vibratorfeature"'),
+    ("VintfHalVibrator$DefaultVibratorSupplier.smali", "connectToService", "replace-line",
+     'const-string v1, "/default"', 'const-string v1, "/vibratorfeature"'),
+    ("VintfHalVibrator$DefaultHalVibrator.smali", "loadVibratorInfo", "before-line",
+     "int-to-long v2, v1", "and-int/lit8 v1, v1, -0x4"),
+]
+
 MODE_SPECS = {
     "framework": FRAMEWORK_PATCHES,
     "services": SERVICES_PATCHES,
     "miui-services": MIUI_SERVICES_PATCHES,
+    "vibrator": VIBRATOR_PATCHES,
 }
 
 
@@ -283,7 +304,9 @@ def patch_smali_file(smali_path, patches):
                 new_acc = []
                 for ln in accumulated:
                     if anchor in ln:
-                        new_acc.append(insert)
+                        # keep the anchor's indentation when the insert has none
+                        indent = ln[:len(ln) - len(ln.lstrip())]
+                        new_acc.append(insert if insert[:1] in (" ", "\t") else indent + insert)
                     new_acc.append(ln)
                 accumulated = new_acc
             elif op == "after-line":
@@ -294,7 +317,18 @@ def patch_smali_file(smali_path, patches):
                 for ln in accumulated:
                     new_acc.append(ln)
                     if anchor in ln:
-                        new_acc.append(insert)
+                        indent = ln[:len(ln) - len(ln.lstrip())]
+                        new_acc.append(insert if insert[:1] in (" ", "\t") else indent + insert)
+                accumulated = new_acc
+            elif op == "replace-line":
+                old, new = args[0], args[1]
+                new_acc = []
+                for ln in accumulated:
+                    if old in ln:
+                        indent = ln[:len(ln) - len(ln.lstrip())]
+                        new_acc.append(indent + new + "\n")
+                    else:
+                        new_acc.append(ln)
                 accumulated = new_acc
 
         if accumulated != body_only:
@@ -347,7 +381,7 @@ def inject_xdconfig(smali_root, xdconfig_path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--jar", required=True)
-    ap.add_argument("--mode", required=True, choices=("framework", "services", "miui-services"))
+    ap.add_argument("--mode", required=True, choices=("framework", "services", "miui-services", "vibrator"))
     ap.add_argument("--baksmali", required=True)
     ap.add_argument("--smali", required=True)
     ap.add_argument("--api", default="34")

@@ -261,27 +261,32 @@ adb shell su -c 'settings put secure ime_support_subscreen false'
 
 A donor that ships `com.android.cellbroadcastservice` but no `com.android.cellbroadcastreceiver` makes `MiuiPhoneUtils` log `IllegalArgumentException: Unknown component: ...CellBroadcastReceiver`, and emergency alerts cannot arrive. The receiver is a plain privileged app, so `cellbroadcast_from_base` (`CELLBROADCAST_FROM_BASE=auto`) copies it from the base ROM together with its privapp allowlist when the donor has none. `true` always copies, `false` turns it off. If the donor ships a *different* receiver package (for example `com.google.android.cellbroadcastreceiver`), `auto` does not add the AOSP one on top of it — two receivers for the same broadcasts mean duplicate alerts — and says so; `true` forces the copy anyway. The copy is the base app on top of a newer framework, so emergency-alert reception still needs a device test with a test alert.
 
-### IR blaster and vibration: the two hardware gaps the build cannot close
+### IR blaster and vibration: the hardware gaps (issue #3 / #4)
 
 The Android 16/17 framework asks `ServiceManager` for AIDL HAL instances, while the marble base vendor (the HyperOS 3 xiaomi.eu base, whose vendor blobs report `ro.vendor.build.version.release=12`) exposes some of them as HIDL or under a Xiaomi instance name:
 
 | Feature | Base vendor provides | Framework waits for | Result |
 |---|---|---|---|
 | IR blaster | HIDL `android.hardware.ir@1.0::IConsumerIr/default` | AIDL `android.hardware.ir.IConsumerIr/default` | `ConsumerIrManager.hasIrEmitter()` is `false`, `UnsupportedOperationException: IR emitter not available` |
-| Vibration | AIDL `android.hardware.vibrator.IVibrator/vibratorfeature` | AIDL `android.hardware.vibrator.IVibrator/default` | no vibrator id, every request `IGNORED_UNSUPPORTED` |
+| Vibration | AIDL `android.hardware.vibrator.IVibrator/vibratorfeature` | AIDL `android.hardware.vibrator.IVibrator/default` | **patched at build time** (see below) |
 
-Neither can be added at port time: an AIDL instance needs a vendor binary, an init rc, a VINTF fragment **and** `init` -> HAL domain SELinux rules, i.e. a recompiled vendor policy, which this build does not produce (and a globally permissive policy is not acceptable). The known working fixes are a vendor bridge binary (the reference CraftyOS build uses one; it has no public source or license) or a framework `services.jar` patch (which reintroduces an interface Android 17 removed).
+**Vibration is patched in `services.dex` at build time** (`framework_sigpatch.py --mode vibrator`, run by `framework_sigpatch_install` only when the vendor VINTF manifest really declares `IVibrator/vibratorfeature`):
 
-So the build does not ship either, and instead says it clearly: `vendor_hal_note` reads the base vendor/odm VINTF manifests (`scripts/vintf_hal_probe.py`) and for Android 16+ donors prints
+- `VintfHalVibratorManager.createHalVibratorManager` and `VintfHalVibrator$DefaultVibratorSupplier.connectToService` look up `/vibratorfeature` instead of `/default`;
+- `VintfHalVibrator$DefaultHalVibrator.loadVibratorInfo` clears `ON_CALLBACK` (0x1) and `PERFORM_CALLBACK` (0x2) before the capabilities are stored, so dispatch goes through the Java `IVibrator.on/perform` path instead of the native handler that only knows `/default`.
+
+This is the reporter's device-verified workaround from issue #4 (bind-mounted `services.jar`, `dumpsys vibrator_manager` then showed `vibratorIds = [0]` and `cmd vibrator_manager synced -f oneshot 600 255` finished with a physical vibration). A missing class leaves the jar unchanged and only warns, so the signature patch is never affected. The reference CraftyOS build uses a Rust AIDL bridge binary instead (`/vendor/bin/hw/vibrator-bridge` + `vibrator-bridge.rc` + a VINTF fragment, proxying to the vendor service); it has no public source or license, so this repo does not ship it. Not yet flashed.
+
+**IR stays a hardware gap**: an AIDL instance needs a vendor binary, an init rc, a VINTF fragment **and** `init` -> HAL domain SELinux rules, i.e. a recompiled vendor policy, which this build does not produce (and a globally permissive policy is not acceptable). The framework also has no HIDL Java classes left to fall back to. So the build says it clearly: `vendor_hal_note` reads the base vendor/odm VINTF manifests (`scripts/vintf_hal_probe.py`) and for Android 16+ donors prints
 
 ```
 [warn] HAL: the base vendor only declares android.hardware.vibrator.IVibrator/vibratorfeature, ... -> vibration stays dead (issue #4)
 [warn] HAL: the base vendor only provides the HIDL android.hardware.ir@1.0 HAL, ... -> ConsumerIrManager.hasIrEmitter() stays false (issue #3)
 ```
 
-If you supply your own bridge, drop it into `devices/marble/vendor/` (binary, rc and VINTF fragment); `apply_device_files` copies that tree over the vendor partition. The SELinux labels come from the vendor `file_contexts`, so a binary with a new name needs its own entry there (e.g. `vendor/bin/hw/vibrator-bridge u:object_r:hal_vibrator_default_exec:s0`) — otherwise the repack gives it `vendor_file` and `init` cannot start it. Reusing an existing path, such as `vendor/bin/hw/android.hardware.ir@1.0-service`, picks up the stock `hal_ir_default_exec` label automatically.
+If you supply your own IR bridge, drop it into `devices/marble/vendor/` (binary, rc and VINTF fragment); `apply_device_files` copies that tree over the vendor partition. The SELinux labels come from the vendor `file_contexts`, so a binary with a new name needs its own entry there (e.g. `vendor/bin/hw/vibrator-bridge u:object_r:hal_vibrator_default_exec:s0`) — otherwise the repack gives it `vendor_file` and `init` cannot start it. Reusing an existing path, such as `vendor/bin/hw/android.hardware.ir@1.0-service`, picks up the stock `hal_ir_default_exec` label automatically.
 
-The checks to run on the phone after adding a bridge: `service call consumer_ir 1` must return `true` and `cmd vibrator_manager synced -f oneshot 600 255` must finish (about 0.6 s) with `dumpsys vibrator_manager` showing `vibratorIds = [0]`.
+The checks to run on the phone after flashing: `service call consumer_ir 1` must return `true` for IR and `cmd vibrator_manager synced -f oneshot 600 255` must finish (about 0.6 s) with `dumpsys vibrator_manager` showing `vibratorIds = [0]` for vibration.
 
 ### Other logcat findings intentionally left alone (issue #8)
 

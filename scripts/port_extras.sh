@@ -718,6 +718,21 @@ framework_sigpatch_install() {
         while IFS= read -r -d '' o; do
             rm -f "$o"; log "Framework signature patch: ${o#"$P_FS"/} dropped (built from the old jar)"
         done < <(find "$(dirname "$jar")/oat" -type f -name 'services.*' -print0 2>/dev/null || true)
+
+        # Vibrator HAL instance workaround (issue #4): the base vendor registers
+        # AIDL IVibrator/vibratorfeature, the donor framework looks for /default.
+        # Only attempted when the vendor manifest really declares that instance.
+        if grep -q 'IVibrator/vibratorfeature' "$P_FS/vendor/etc/vintf"/manifest*.xml 2>/dev/null; then
+            log_line=$(_sigpatch_run "$f" vibrator "$work/vibrator" "$work/vibrator.log")
+            case $log_line in
+                patched*) ok "Vibrator HAL patch: services.jar points at IVibrator/vibratorfeature (Java on/perform path)" ;;
+                already*) log "Vibrator HAL patch: already applied" ;;
+                notfound*) warn "Vibrator HAL patch: VintfHalVibrator classes not found -> vibration stays dead" ;;
+                *) warn "Vibrator HAL patch: failed (see $work/vibrator.log)"; failed=$((failed + 1)) ;;
+            esac
+        else
+            log "Vibrator HAL patch: vendor does not declare IVibrator/vibratorfeature, skipped"
+        fi
     else
         warn "Framework signature patch: services.jar not found in the port, skipped"
     fi
