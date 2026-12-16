@@ -308,6 +308,11 @@ default_apps_install() {
     src="$pre/theme/MIUIThemeManager.apk"
     if [[ -s $src ]]; then
         apps_install theme_manager com.android.thememanager "$src" product/app/MIUIThemeManager
+        # installed in app/ but uses sharedUserId android.uid.theme and requests
+        # signature|privileged permissions -> Android 17 needs the allowlist
+        local tfound
+        tfound=$(python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null | awk -F'\t' -v p=com.android.thememanager '$1 == p {print $2; exit}' || true)
+        apps_privapp_allowlist "$src" com.android.thememanager "${tfound:-product/app/MIUIThemeManager}"
     else
         warn "default_apps: Theme Manager APK missing ($src), skipped"
     fi

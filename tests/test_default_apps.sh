@@ -136,6 +136,7 @@ apps_install() {
 install_overlay_apk() { printf 'OVERLAY %s\n' "$1" >> "$INSTALL_CALLS"; }
 install_privapp_xml() { printf 'PRIVAPP_XML %s %s\n' "$1" "$2" >> "$INSTALL_CALLS"; }
 install_launcher_perms() { printf 'LAUNCHER_PERMS %s\n' "$1" >> "$INSTALL_CALLS"; }
+apps_privapp_allowlist() { printf 'ALLOWLIST %s|%s|%s\n' "$1" "$2" "$3" >> "$INSTALL_CALLS"; }
 donor_hyperos_major() { echo "$DONOR_MAJOR|fake build.prop key=value"; }
 
 log()  { :; }
@@ -178,6 +179,8 @@ check "Security Center installed" \
     grep -q "INSTALL security_center|com.miui.securitycenter|.*/prebuilts/default_apps/security/MIUISecurityCenter.apk|product/priv-app/MIUISecurityCenter" "$INSTALL_CALLS"
 check "Theme Manager installed" \
     grep -q "INSTALL theme_manager|com.android.thememanager|.*/prebuilts/default_apps/theme/MIUIThemeManager.apk|product/app/MIUIThemeManager" "$INSTALL_CALLS"
+check "Theme Manager gets a privileged permission allowlist (android.uid.theme)" \
+    grep -q "ALLOWLIST .*/prebuilts/default_apps/theme/MIUIThemeManager.apk|com.android.thememanager|product/app/MIUIThemeManager" "$INSTALL_CALLS"
 check "MiuiPackageInstaller installed" \
     grep -q "INSTALL package_installer_miui|com.miui.packageinstaller|.*/prebuilts/default_apps/package_installer/MiuiPackageInstaller.apk|product/priv-app/MiuiPackageInstaller" "$INSTALL_CALLS"
 check "GooglePackageInstaller installed" \
