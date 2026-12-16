@@ -96,6 +96,22 @@ on:
         options:
           - "off"
           - "true"
+      lunaris_dolby:
+        description: "Lunaris Dolby Atmos (default off)"
+        required: false
+        default: "off"
+        type: choice
+        options:
+          - "off"
+          - "true"
+      thermal_zk:
+        description: "ZK per-app thermal profiles in services.jar (default off, Settings UI not included)"
+        required: false
+        default: "off"
+        type: choice
+        options:
+          - "off"
+          - "true"
       boot_img:
         description: "Use the Melt-Rebase boot.img (kernel 5.10.276, rebuilt by Yudharn, epoll_pwait2 backported) from its release URL. Needed for Android 17 donors. false (default) = stock marble kernel from the base ROM, safest for a first flash"
         required: false
@@ -113,11 +129,6 @@ on:
         type: string
       mediaeditor_apk_url:
         description: "MiMediaEditor APK URL. Empty = not installed"
-        required: false
-        default: ""
-        type: string
-      rom_author:
-        description: "Branding: show 'by <name>' under the HyperOS logo in About phone. Empty = off"
         required: false
         default: ""
         type: string
@@ -308,7 +319,8 @@ jobs:
           CAMERA_APK: ${{ inputs.camera_apk_url }}
           GALLERY_APK: ${{ inputs.gallery_apk_url }}
           MEDIAEDITOR_APK: ${{ inputs.mediaeditor_apk_url }}
-          ROM_AUTHOR: ${{ inputs.rom_author }}
+          LUNARIS_DOLBY: ${{ inputs.lunaris_dolby }}
+          THERMAL_PER_APP: ${{ inputs.thermal_zk }}
           FIT_FALLBACK_EROFS: ${{ inputs.fit_fallback_erofs }}
         run: |
           set -euo pipefail

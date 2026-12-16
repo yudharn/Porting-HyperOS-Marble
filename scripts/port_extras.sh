@@ -484,7 +484,7 @@ files_from_base() {
 # The "by xiaomi.eu" text in About phone -> "by $ROM_AUTHOR". App APKs (Settings etc.) are NOT modified
 # (platform signature stays): the string is overridden by a new RRO overlay in product/overlay.
 # If the text lives in an overlay APK, that overlay is patched directly and re-signed.
-ROM_AUTHOR=${ROM_AUTHOR:-}                                    # empty = off
+ROM_AUTHOR=${ROM_AUTHOR-Yudharn}                              # default Yudharn; ROM_AUTHOR= (empty) turns the text branding off
 BRANDING_FROM=${BRANDING_FROM:-xiaomi.eu}
 BRANDING_MATCH=${BRANDING_MATCH:-'(?i)\bby\s+xiaomi\.eu\b'}   # only strings matching this regex are replaced
 BRANDING_BUILD_HOST=${BRANDING_BUILD_HOST:-true}              # ro.build.host -> $ROM_AUTHOR ("by <host>" in About phone)
