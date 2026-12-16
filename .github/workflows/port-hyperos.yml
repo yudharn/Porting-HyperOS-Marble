@@ -88,6 +88,14 @@ on:
           - auto
           - "true"
           - "false"
+      crafty_props:
+        description: "Append the optional CraftyOS RC1.0 build.prop tweaks from issue #9 (safe subset only: scheduler/minfree, perf HAL/input boost, audio HIFI/offload, haptics; the not-recommended/risky props are never added): off = default | true = apply the safe subset"
+        required: false
+        default: "off"
+        type: choice
+        options:
+          - "off"
+          - "true"
       boot_img_url:
         description: "Custom boot.img URL (kernel). Empty (default) = stock marble kernel from the base ROM, safest for a first flash. Android 17 donors need a kernel with epoll_pwait2 (Glow-Kernel 5.10.265 works). Melt-Rebase example: https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/boot.img"
         required: false
@@ -300,6 +308,7 @@ jobs:
           BOOT_IMG: ${{ inputs.boot_img_url }}
           IORAPD: ${{ inputs.iorapd }}
           MATERIAL_PROPS: ${{ inputs.material_props }}
+          CRAFTY_PROPS: ${{ inputs.crafty_props }}
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
           CAMERA_APK: ${{ inputs.camera_apk_url }}
           GALLERY_APK: ${{ inputs.gallery_apk_url }}
@@ -395,6 +404,7 @@ jobs:
           ARCH64_RUNTIME: ${{ inputs.arch64_runtime }}
           IORAPD: ${{ inputs.iorapd }}
           MATERIAL_PROPS: ${{ inputs.material_props }}
+          CRAFTY_PROPS: ${{ inputs.crafty_props }}
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
         run: |
           {
@@ -413,6 +423,7 @@ jobs:
             echo "| arch64 runtime | ${ARCH64_RUNTIME:-auto} |"
             echo "| iorapd prop | ${IORAPD:-auto} |"
             echo "| material props | ${MATERIAL_PROPS:-auto} |"
+            echo "| crafty props | ${CRAFTY_PROPS:-off} |"
             echo "| shared libs | ${SHARED_LIB_FIX:-auto} |"
             echo "| Unlock features | ${UNLOCK_FEATURES:-default} |"
             if ls out/*.sha256 >/dev/null 2>&1; then

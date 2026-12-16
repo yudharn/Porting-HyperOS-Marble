@@ -11,6 +11,7 @@
 #    millet_fix                 set ro.millet.netlink to the marble value
 #    unlock_device_features     enable extra features in product/etc/device_features/*.xml
 #    material_props             HyperOS 4 material props (Advanced textures / Visual style), issue #5
+#    crafty_props               optional CraftyOS RC1.0 reference props, issue #9 (CRAFTY_PROPS=off default)
 #    hide_ai_key                hide the donor "AI button" Settings entry, issue #6
 #    drop_rear_screen           drop the donor rear-screen payload, issue #7
 #    cellbroadcast_from_base    donor without the cell broadcast receiver -> take the base one, issue #8
@@ -181,12 +182,14 @@ unlock_device_features() {
 MATERIAL_PROPS=${MATERIAL_PROPS:-auto}     # auto = Android 16+ donor with a blur-capable base | true | false
 AI_KEY_FIX=${AI_KEY_FIX:-auto}             # auto = marble only: hide the donor "AI button" Settings entry
 CELLBROADCAST_FROM_BASE=${CELLBROADCAST_FROM_BASE:-auto}  # auto = donor without the cell broadcast receiver -> take the base one
+CRAFTY_PROPS=${CRAFTY_PROPS:-off}          # off (default) | true: append the optional CraftyOS RC1.0 props (issue #9)
 
-# set_port_prop KEY VALUE: write KEY=VALUE into product/etc/build.prop and keep every
-# other build.prop that already carries KEY in sync. ro.* and persist.* props are
-# write-once, so a stale value in an earlier partition would otherwise win.
+# set_port_prop KEY VALUE [TARGET]: write KEY=VALUE into TARGET (default
+# product/etc/build.prop) and keep every other build.prop that already carries KEY in
+# sync. ro.* and persist.* props are write-once, so a stale value in an earlier
+# partition would otherwise win.
 set_port_prop() {
-    local key=$1 val=$2 ek f rel n=0 roots
+    local key=$1 val=$2 target=${3:-$P_FS/product/etc/build.prop} ek f rel n=0 roots
     ek=${key//./\\.}
     roots=("$P_FS/system" "$P_FS/system_ext" "$P_FS/product" "$P_FS/mi_ext")
     if [[ -n ${B_FS:-} ]]; then roots+=("$B_FS/vendor" "$B_FS/odm"); fi
@@ -199,9 +202,11 @@ set_port_prop() {
         ok "prop: $key=$val in $rel"
         n=$((n + 1))
     done < <(find "${roots[@]}" -type f -name '*build.prop' -print0 2>/dev/null)
-    if [[ -f $P_FS/product/etc/build.prop && $(get_prop "$P_FS/product/etc/build.prop" "$key") != "$val" ]]; then
-        set_prop "$P_FS/product/etc/build.prop" "$key" "$val"
-        ok "prop: $key=$val in product/etc/build.prop"
+    if [[ -f $target && $(get_prop "$target" "$key") != "$val" ]]; then
+        set_prop "$target" "$key" "$val"
+        rel=${target#"$P_FS"/}
+        if [[ -n ${B_FS:-} ]]; then rel=${rel#"$B_FS"/}; fi
+        ok "prop: $key=$val in $rel"
         n=$((n + 1))
     fi
     [[ $n -gt 0 ]] || log "prop: $key is already $val"
@@ -239,6 +244,99 @@ material_props() {
         set_port_prop "${kv%%=*}" "${kv#*=}"
     done
     ok "material props: Advanced textures + Visual style enabled (donor API ${sdk:-unknown}, base blur=${blur:-unset})"
+}
+
+# ------------------------------------------------------------------ CraftyOS reference props (issue #9)
+# A conservative subset of the optional CraftyOS RC1.0 build.prop tweaks:
+# scheduler/affinity/minfree, perf HAL / input boost, audio HIFI/offload, and the
+# haptics flags. Off by default; CRAFTY_PROPS=true (or the workflow input
+# crafty_props) applies the whole subset.
+# Deliberately NOT included, because they are flagged "not recommended" in issue
+# #9 or change a system limit/security/display behaviour:
+#   ro.control_privapp_permissions=log, debug.sf.hw, debug.egl.hw,
+#   debug.hwui.use_hint_manager, persist.sys.enable_templimit=false,
+#   persist.miui.density_v2=440, persist.sys.shutdown.mode=hibernate,
+#   ro.config.hw_quickpoweron, vendor.display.enable_dpps_dynamic_fps=0,
+#   ro.vendor.display.cwb.supported, ro.vendor.display.svi,
+#   vendor.display.enable_default_color_mode, video.disable.ubwc,
+#   audio.safemedia.bypass, the ro.surface_flinger.set_*_timer_ms overrides,
+#   and the CraftyOS identity/branding props.
+crafty_props() {
+    local mode=${CRAFTY_PROPS,,} pp="$P_FS/product/etc/build.prop"
+    local vb="$B_FS/vendor/build.prop" ob="" vendor_ok=1
+    local kv k v target n=0
+    case $mode in
+        ""|off|false|0|no) log "crafty props: disabled (CRAFTY_PROPS=${CRAFTY_PROPS:-off})"; return 0 ;;
+        true|on|1|yes) ;;
+        *) warn "crafty props: CRAFTY_PROPS '$CRAFTY_PROPS' unknown (off|true), keeping off"; return 0 ;;
+    esac
+    if [[ ! -f $pp ]]; then warn "crafty props: $pp does not exist, skipped"; return 0; fi
+    if [[ ! -f $vb ]]; then warn "crafty props: $vb does not exist, vendor props will be skipped"; vendor_ok=0; fi
+    ob=$(find "$B_FS/odm" -maxdepth 2 -type f -name '*build.prop' 2>/dev/null | head -n1 || true)
+    local props=(
+        # performance / scheduler / memory -> product
+        "persist.sys.miui_animator_sched.sched_threads=2"
+        "persist.sys.miui.sf_cores=4-7"
+        "ro.miui.affinity.sfui=4-6"
+        "ro.miui.affinity.sfre=4-6"
+        "ro.miui.affinity.sfuireset=0-6"
+        "persist.sys.minfree_def=73728,92160,110592,154832,482560,579072"
+        "persist.sys.minfree_6g=73728,92160,110592,258048,663552,903168"
+        "persist.sys.minfree_8g=73728,92160,110592,387072,1105920,1451520"
+        "dalvik.vm.image-dex2oat-threads=8"
+        "dalvik.vm.image-dex2oat-filter=speed"
+        # CPU / input boost / perf HAL -> vendor
+        "vendor.mm.enable.qcom_parser=16776951"
+        "persist.vendor.display.miui.composer_boost=4-7"
+        "persist.vendor.qti.input_boost_freq=0:1382400 4:1804800 7:2016000"
+        "persist.vendor.qti.input_boost_ms=120"
+        "vendor.perf.gesture_fling_boost.enable=true"
+        "persist.vendor.cpucore.device_level=3"
+        "ro.vendor.qti.soc_name=sm7475"
+        "ro.vendor.qti.soc_model=SM7475"
+        # audio -> vendor (ro.vendor.audio.* / vendor.audio.*) and product (the rest)
+        "ro.vendor.audio.sfx.harmankardon=1"
+        "ro.vendor.audio.speaker.surround.boost=110"
+        "ro.vendor.audio.surround.support=true"
+        "ro.vendor.audio.vocal.support=true"
+        "ro.vendor.audio.bass.enhancer.enable=true"
+        "ro.vendor.audio.virtualizer.enable=true"
+        "ro.vendor.audio.volume.modeler.enable=true"
+        "ro.vendor.audio.scenario.support=true"
+        "ro.vendor.audio.voice.volume.boost=none"
+        "ro.vendor.audio.ring.filter=false"
+        "ro.audio.hifi=true"
+        "persist.audio.hifi=true"
+        "persist.audio.hifi.volume=87"
+        "audio.offload.enable=true"
+        "audio.offload.pcm.enable=true"
+        "audio.offload.pcm.16bit.enable=true"
+        "audio.offload.pcm.24bit.enable=true"
+        "audio.offload.gapless.enabled=false"
+        "vendor.audio.offload.buffer.size.kb=64"
+        "aaudio.mmap_policy=2"
+        # haptics -> odm (ro.odm.*) and product
+        "ro.odm.mm.vibrator.audio_haptic_support=true"
+        "sys.haptic.media=true"
+        "sys.haptic.lowPowerMode=true"
+        "sys.haptic.onetrack=true"
+    )
+    for kv in "${props[@]}"; do
+        k=${kv%%=*}; v=${kv#*=}
+        case $k in
+            ro.vendor.*|vendor.*|persist.vendor.*) target=$vb ;;
+            ro.odm.*) target=${ob:-$vb} ;;
+            *) target=$pp ;;
+        esac
+        if [[ $vendor_ok -eq 0 && $target != "$pp" ]]; then
+            warn "crafty props: skipped $k (the base has no $vb)"
+            continue
+        fi
+        set_port_prop "$k" "$v" "$target"
+        n=$((n + 1))
+    done
+    ok "crafty props: $n CraftyOS RC1.0 props applied (CRAFTY_PROPS=$CRAFTY_PROPS)"
+    log "crafty props: not included (not recommended or risky in issue #9): privapp=log, debug.*, thermal limit, density 440, hibernate/fast poweron, dpps, display cwb/svi/color mode, ubwc, safemedia bypass, surface_flinger timers, branding"
 }
 
 # ------------------------------------------------------------------ AI key entry (issue #6)

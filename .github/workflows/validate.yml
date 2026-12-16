@@ -95,6 +95,8 @@ jobs:
         # Issues #3/#4: an A17 framework waits for AIDL IR/vibrator instances the
         # base vendor only provides as HIDL / with a Xiaomi instance name.
         run: bash tests/test_vendor_hal_note.sh
+      - name: CraftyOS prop tweaks regression test
+        run: bash tests/test_crafty_props.sh
 
       - name: Repack verification regression test
         # Ubuntu's erofs-utils 1.7.1 is built without libselinux, so it has no

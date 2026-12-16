@@ -268,16 +268,33 @@ The same logcat review lists problems that a port-time script cannot fix safely.
 - **`micharge` sysfs nodes** (`fan_support`, `board_sensor_temp`, `cell1_volt`, `lpd_update_en`): those nodes do not exist on marble hardware; wired 67 W charging works through the HIDL path.
 - **0-byte APK placeholders**: `apk_stub_note` now lists them (`/system/priv-app/SystemHelper/SystemHelper.apk`, `/product/app/messaging/messaging.apk` in the current donor). They are shipped empty by the donor (xiaomi.eu style stubs); the build reports them instead of inventing an APK, because PackageManager logs `Failed to parse` for each one on every boot.
 
-### Optional CraftyOS RC1.0 prop tweaks (reference only)
+### Optional CraftyOS RC1.0 prop tweaks
 
-The reference CraftyOS RC1.0 port appends a long list of extra props to `product/etc/build.prop` and `vendor/build.prop` (scheduler/`.sf_cores`, `persist.sys.minfree_*`, audio HIFI/offload block, `persist.miui.density_v2=440`, hibernate, haptic props, ...). Most of them are performance or preference tweaks with real trade-offs, so this build does **not** apply them by default:
+The reference CraftyOS RC1.0 port appends a long list of extra props to `product/etc/build.prop` and `vendor/build.prop`. Issue #9 lists them, including several marked "not recommended" or carrying real trade-offs. This build keeps a **safe subset** behind an opt-in switch, `CRAFTY_PROPS` (workflow input `crafty_props`), which defaults to `off`:
 
-- `ro.control_privapp_permissions=log` relaxes the privileged-permission allowlist (a security downgrade);
-- `persist.sys.enable_templimit=false` removes the thermal limit;
-- `persist.miui.density_v2=440` changes the UI density;
-- `debug.sf.hw=1`, `vendor.display.enable_dpps_dynamic_fps=0` and the `debug.*` props change display behaviour.
+```bash
+CRAFTY_PROPS=true ./scripts/port.sh ...   # workflow: crafty_props = true
+```
 
-If you want any of them, add them to the `devices/marble/product/` tree or to `unlock_features`-style props in your own fork; they are documented here so the comparison does not get lost, not because the default port needs them.
+`CRAFTY_PROPS=true` applies only:
+
+- **scheduler / affinity / memory**: `persist.sys.miui_animator_sched.sched_threads=2`, `persist.sys.miui.sf_cores=4-7`, `ro.miui.affinity.sfui/sfre=4-6`, `ro.miui.affinity.sfuireset=0-6`, `persist.sys.minfree_def/6g/8g`, `dalvik.vm.image-dex2oat-threads=8`, `dalvik.vm.image-dex2oat-filter=speed`;
+- **perf HAL / input boost**: `vendor.mm.enable.qcom_parser=16776951`, `persist.vendor.display.miui.composer_boost=4-7`, `persist.vendor.qti.input_boost_freq/ms`, `vendor.perf.gesture_fling_boost.enable=true`, `persist.vendor.cpucore.device_level=3`, `ro.vendor.qti.soc_name/model=sm7475/SM7475`;
+- **audio HIFI / offload**: the `ro.vendor.audio.*` HIFI/surround/bass/virtualizer/scenario block, `ro.audio.hifi=true`, `persist.audio.hifi=true`, `persist.audio.hifi.volume=87`, the `audio.offload.*` block, `vendor.audio.offload.buffer.size.kb=64`, `aaudio.mmap_policy=2`;
+- **haptics flags**: `ro.odm.mm.vibrator.audio_haptic_support=true` and `sys.haptic.media/lowPowerMode/onetrack=true`.
+
+Deliberately **not** included, because they are "not recommended" in #9 or remove a limit / weaken security / change display or power behaviour:
+
+- `ro.control_privapp_permissions=log` (relaxes the privileged-permission allowlist, a security downgrade);
+- `persist.sys.enable_templimit=false` (removes the thermal limit);
+- `persist.miui.density_v2=440` (changes the UI density; the port keeps marble's stock 480);
+- `persist.sys.shutdown.mode=hibernate` and `ro.config.hw_quickpoweron=true` (power behaviour);
+- `debug.sf.hw=1`, `debug.egl.hw=1`, `debug.hwui.use_hint_manager=true`;
+- `vendor.display.enable_dpps_dynamic_fps=0`, `ro.vendor.display.cwb.supported=1`, `ro.vendor.display.svi=1`, `vendor.display.enable_default_color_mode=1`, `video.disable.ubwc=0`;
+- `audio.safemedia.bypass=true` (DRM/capture policy) and the `ro.surface_flinger.set_*_timer_ms` overrides;
+- the CraftyOS identity/branding props (`ro.product.mod_device`, `ro.mi.xms.version.incremental`, `ro.miui.build.region`, ...), which describe another device rather than a tweak.
+
+The default build is unchanged (`off`). The build log lists what was applied and reminds that the excluded props were intentionally left out.
 
 ### Google static overlays for packages the donor does not ship
 

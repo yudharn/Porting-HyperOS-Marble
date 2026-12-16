@@ -2371,6 +2371,7 @@ main() {
     millet_fix
     unlock_device_features
     material_props     # HyperOS 4 "Advanced textures" / "Visual style" (issue #5)
+    crafty_props       # optional CraftyOS RC1.0 prop tweaks (issue #9, CRAFTY_PROPS=off|true, default off)
     hide_ai_key        # marble has no AI key: hide the donor Settings entry (issue #6)
     drop_rear_screen   # marble has no second display: drop the donor rear-screen app (issue #7)
     cellbroadcast_from_base  # donor without the cell broadcast receiver -> take the base one (issue #8)
