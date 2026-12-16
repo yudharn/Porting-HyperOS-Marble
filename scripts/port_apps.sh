@@ -26,7 +26,7 @@
 # =============================================================================
 
 YOUTUBE_APK=${YOUTUBE_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/YouTube-21.49.128-Morphe-2.7.0-dev.4-ROOT.apk}
-YOUTUBE_MUSIC_APK=${YOUTUBE_MUSIC_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/YouTube-Music-9.50.51-Morphe-2.7.0-dev.4-NONROOT.apk}
+YOUTUBE_MUSIC_APK=${YOUTUBE_MUSIC_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/YouTube-Music-9.50.51-Morphe-2.7.0-dev.4-ROOT.apk}
 GALLERY_APK=${GALLERY_APK-}
 MEDIAEDITOR_APK=${MEDIAEDITOR_APK-}
 CAMERA_APK=${CAMERA_APK-https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/Camera_6.7.000070.0.apk}
