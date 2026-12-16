@@ -208,6 +208,10 @@ systemui_plugin_install() {
     if [[ -z $found ]]; then
         die "MIUISystemUIPlugin: miui.systemui.plugin is not present after install"
     fi
+    # the plugin lives in product/app but shares android.uid.system and requests
+    # signature|privileged permissions: Android 17 kills system_server when the
+    # privileged permission allowlist is missing (issue #10)
+    apps_privapp_allowlist "$src" miui.systemui.plugin "$found"
     ok "MIUISystemUIPlugin: HyperOS $major plugin installed at $found"
 }
 

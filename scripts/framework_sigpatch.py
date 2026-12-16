@@ -95,16 +95,18 @@ FRAMEWORK_PATCHES = [
      "iput-boolean p4, p0, Landroid/util/jar/StrictJarVerifier;"
      "->signatureSchemeRollbackProtectionsEnforced:Z",
      "const/4 p4, 0x0"),
-    # ApkSigningBlockUtils.verifyIntegrityFor1MbChunkBasedAlgorithm -> after isEqual, return true
-    ("ApkSigningBlockUtils.smali", "verifyIntegrityFor1MbChunkBasedAlgorithm", "after-line", S1, SIG_INVOKE_TRUE),
-    ("ApkSigningBlockUtils.smali", "verifyProofOfRotationStruct", "after-line", S2, SIG_INVOKE_TRUE),
-    # ApkSignatureSchemeV2/V3/V4Verifier.verifySigner -> after isEqual / verify, return true
-    ("ApkSignatureSchemeV2Verifier.smali", "verifySigner", "after-line", S1, SIG_INVOKE_TRUE),
-    ("ApkSignatureSchemeV2Verifier.smali", "verifySigner", "after-line", S2, SIG_INVOKE_TRUE),
-    ("ApkSignatureSchemeV3Verifier.smali", "verifySigner", "after-line", S1, SIG_INVOKE_TRUE),
-    ("ApkSignatureSchemeV3Verifier.smali", "verifySigner", "after-line", S2, SIG_INVOKE_TRUE),
-    ("ApkSignatureSchemeV4Verifier.smali", "verifySigner", "after-line", S1, SIG_INVOKE_TRUE),
-    ("ApkSignatureSchemeV4Verifier.smali", "verifySigner", "after-line", S2, SIG_INVOKE_TRUE),
+    # ApkSigningBlockUtils.verifyIntegrityFor1MbChunkBasedAlgorithm -> before isEqual, return true
+    # (before, not after: an instruction between an invoke and its move-result is
+    # rejected by ART -> VerifyError/bootstrap loop, issue #10)
+    ("ApkSigningBlockUtils.smali", "verifyIntegrityFor1MbChunkBasedAlgorithm", "before-line", S1, SIG_INVOKE_TRUE),
+    ("ApkSigningBlockUtils.smali", "verifyProofOfRotationStruct", "before-line", S2, SIG_INVOKE_TRUE),
+    # ApkSignatureSchemeV2/V3/V4Verifier.verifySigner -> before isEqual / verify, return true
+    ("ApkSignatureSchemeV2Verifier.smali", "verifySigner", "before-line", S1, SIG_INVOKE_TRUE),
+    ("ApkSignatureSchemeV2Verifier.smali", "verifySigner", "before-line", S2, SIG_INVOKE_TRUE),
+    ("ApkSignatureSchemeV3Verifier.smali", "verifySigner", "before-line", S1, SIG_INVOKE_TRUE),
+    ("ApkSignatureSchemeV3Verifier.smali", "verifySigner", "before-line", S2, SIG_INVOKE_TRUE),
+    ("ApkSignatureSchemeV4Verifier.smali", "verifySigner", "before-line", S1, SIG_INVOKE_TRUE),
+    ("ApkSignatureSchemeV4Verifier.smali", "verifySigner", "before-line", S2, SIG_INVOKE_TRUE),
     # PackageParser$SigningDetails + SigningDetails: signature checks -> true
     ("PackageParser$SigningDetails.smali", "checkCapability", "remake", SIG_REMAKE_TRUE),
     ("PackageParser$SigningDetails.smali", "checkCapabilityRecover", "remake", SIG_REMAKE_TRUE),
@@ -116,10 +118,12 @@ FRAMEWORK_PATCHES = [
     ("SigningDetails.smali", "signaturesMatchExactly", "remake", SIG_REMAKE_TRUE),
     # AssetManager.containsAllocatedTable -> false
     ("AssetManager.smali", "containsAllocatedTable", "remake", SIG_REMAKE_FALSE),
-    # StrictJarFile.<init> -> force read-only flag off before move-result-object
+    # StrictJarFile.<init> -> force the read-only flag on AFTER the invoke's
+    # move-result-object (ART rejects an instruction between invoke and
+    # move-result: VerifyError in zygote, bootloop)
     ("StrictJarFile.smali",
      "<init>(Ljava/lang/String;Ljava/io/FileDescriptor;ZZ)V",
-     "before-line",
+     "after-line",
      "move-result-object v6",
      "const/4 v6, 0x1"),
     # ApkSignatureVerifier.getMinimumSignatureSchemeVersionForTargetSdk -> true

@@ -66,19 +66,21 @@ with open(v2, "w") as f:
 .end method
 ''')
 
-# Patch: after-line S1, insert invoke-static XdConfig.RETURN_TRUE
+# Patch: before-line S1, insert invoke-static XdConfig.RETURN_TRUE (never between
+# an invoke and its move-result: ART rejects that, issue #10)
 changed = mod.patch_smali_file(v2, [
-    ("verifySigner(Ljava/security/PublicKey;)Z", "after-line",
+    ("verifySigner(Ljava/security/PublicKey;)Z", "before-line",
      ["Ljava/security/MessageDigest;->isEqual([B[B)Z",
       "    invoke-static {}, Landroid/os/XdConfig;->RETURN_TRUE()Z"]),
 ])
 with open(v2) as f:
     patched = f.read()
 assert changed, "verifySigner should be changed"
-# The invoke-static should be inserted after the isEqual line
 lines = patched.splitlines()
 iseq_idx = [i for i, l in enumerate(lines) if "isEqual" in l][0]
-assert "RETURN_TRUE" in lines[iseq_idx + 1], "RETURN_TRUE should follow isEqual line"
+assert "RETURN_TRUE" in lines[iseq_idx - 1], "RETURN_TRUE should precede the isEqual line"
+assert "move-result" not in lines[iseq_idx - 1], "no instruction between invoke and move-result"
+assert lines[iseq_idx + 1].strip().startswith("move-result"), lines[iseq_idx + 1]
 
 # before-line test: insert const/4 before iput-boolean
 sjf = os.path.join(work, "StrictJarFile.smali")
@@ -177,6 +179,31 @@ with open(dv) as f:
 assert changed
 i = lines.index("    int-to-long v2, v1")
 assert lines[i - 1] == "    and-int/lit8 v1, v1, -0x4", lines[i - 1]
+
+# StrictJarFile: the const/4 must come AFTER move-result-object, never between
+# the invoke and its move-result (ART VerifyError in zygote -> bootloop, #10)
+sjf2 = os.path.join(work, "StrictJarFile2.smali")
+with open(sjf2, "w") as f:
+    f.write('''.class public LStrictJarFile;
+.super Ljava/lang/Object;
+
+.method public <init>(Ljava/lang/String;Ljava/io/FileDescriptor;ZZ)V
+    .locals 7
+    invoke-virtual {p1, p2}, Ljava/util/jar/StrictJarFile;->findEntry(Ljava/lang/String;)Ljava/util/zip/ZipEntry;
+    move-result-object v6
+    return-void
+.end method
+''')
+changed = mod.patch_smali_file(sjf2, [
+    ("<init>(Ljava/lang/String;Ljava/io/FileDescriptor;ZZ)V", "after-line",
+     ["move-result-object v6", "const/4 v6, 0x1"]),
+])
+with open(sjf2) as f:
+    lines = [l.strip() for l in f.read().splitlines()]
+assert changed
+mi = lines.index("move-result-object v6")
+assert lines[mi + 1] == "const/4 v6, 0x1", lines[mi:mi + 2]
+assert not lines[mi - 1].startswith("const/4"), "const/4 must not sit between invoke and move-result"
 
 # vibrator mode is separate so a missing class cannot disable the services patch
 assert "vibrator" in mod.MODE_SPECS and "services" in mod.MODE_SPECS

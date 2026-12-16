@@ -115,6 +115,10 @@ apps_install() {
     mkdir -p "$P_FS/$4"
     cp "$work/fake_plugin.apk" "$P_FS/$4/MIUISystemUIPlugin.apk"
 }
+# Stub allowlist generator: the plugin shares android.uid.system, so it needs one
+apps_privapp_allowlist() {
+    printf 'ALLOWLIST %s|%s|%s\n' "$1" "$2" "$3"
+}
 
 # OS3 donor -> HyperOS 3 APK, independent of APPS_FROM_URL
 make_fs "$work/i3"
@@ -126,6 +130,8 @@ check "OS3 donor installation logged" \
     grep -q 'MIUISystemUIPlugin: donor HyperOS 3 (mi_ext/etc/build.prop ro.mi.os.version.incremental=OS3.0.5.0.VMRCNXM) -> HyperOS3-MIUISystemUIPlugin.apk' "$work/i3.out"
 check "OS3 donor success logged with installed folder" \
     grep -q 'MIUISystemUIPlugin: HyperOS 3 plugin installed at product/app/MIUISystemUIPlugin' "$work/i3.out"
+check "OS3 donor generates the privileged permission allowlist" \
+    grep -qxF "ALLOWLIST $APK3|miui.systemui.plugin|product/app/MIUISystemUIPlugin" "$work/i3.out"
 check "plugin install ignores APPS_FROM_URL=false" \
     bash -c "! grep -q 'APPS_FROM_URL' '$work/i3.out'"
 
@@ -137,6 +143,8 @@ check "OS4 donor installs HyperOS 4 APK by default" \
     grep -qxF "INSTALL systemui_plugin|miui.systemui.plugin|$APK4|product/app/MIUISystemUIPlugin" "$work/i4.out"
 check "OS4 donor installation logged" \
     grep -q 'MIUISystemUIPlugin: donor HyperOS 4 (product/etc/build.prop ro.mi.os.version.incremental=OS4.0.27.0.XFRCNXM) -> HyperOS4-MIUISystemUIPlugin.apk' "$work/i4.out"
+check "OS4 donor generates the privileged permission allowlist" \
+    grep -qxF "ALLOWLIST $APK4|miui.systemui.plugin|product/app/MIUISystemUIPlugin" "$work/i4.out"
 
 # Unknown donor version -> fails loudly, no install call
 make_fs "$work/i5"
