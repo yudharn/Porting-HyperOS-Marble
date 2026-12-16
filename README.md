@@ -298,6 +298,14 @@ Deliberately **not** included, because they are "not recommended" in #9 or remov
 
 The default build is unchanged (`off`). The build log lists what was applied and reminds that the excluded props were intentionally left out.
 
+### Xiaomi YDOS branding (always on)
+
+About phone shows a **Xiaomi YDOS** logo with a **`YDOS | <HyperOS version>`** line (for example `YDOS | 4.0.27.0`). This is always applied and has no workflow input, env switch or toggle.
+
+- **Logo:** the About phone title is not a string resource. `MiuiVersionCard` draws it from `res/drawable*/xiaomi_os_logo*` (normal, `_new`, `_new_lite`, and the `drawable-night-*` variants). The port scans the donor `Settings.apk`, keeps each variant's fill colors (so the dark/light/lite versions stay readable), and builds a small static RRO (`YdosSettingsOverlay.apk`, package `com.ydos.settings.overlay`, target `com.android.settings`) that replaces those drawable names with the `Xiaomi YDOS` vector from `scripts/ydos_logo.xml`. The overlay is installed in `product/overlay` and signed with the build's test key; `Settings.apk` itself is not modified, so its platform signature stays intact.
+- **Version line:** `getMiuiVersionInCard` returns `ro.miui.cust_incremental` when it is non-empty, so the build writes `YDOS | <version>` there (and keeps any other build.prop that already defines the key in sync). The version is read only from the donor partitions (`ro.mi.os.version.incremental`, `ro.mi.os.version.name`, `ro.miui.ui.version.name`), never from the base. `getSimpleOSVersion` otherwise strips anything outside a four-part number with a regex, so the build inserts a zero-width non-joiner after the first version digit (`4<U+200C>.0.27.0`); the regex no longer matches, the whole prefix is shown, and it looks identical on screen.
+- **Checks and limits:** the build logs every replaced drawable and warns loudly (and logs `applied partially`) if no version prop is found, no `Settings.apk` is found, no `xiaomi_os_logo*` drawable exists, or the overlay cannot be built/signed/verified. A failed step never reports success. HyperOS 4 donor Settings (`OS4.0.27.0.XFRCNXM`) was extracted and inspected to confirm the five drawable entries and the `getSimpleOSVersion` flow; HyperOS 3 / 4 use the same Settings resource and version flow, but a HyperOS 3 `Settings.apk` has not been inspected locally. There has been no on-device flash test yet.
+
 ### Google static overlays for packages the donor does not ship
 
 Some GMS builds place `GoogleExtServicesConfigOverlay.apk` and `ModuleMetadataGoogleOverlay.apk` in `product/overlay`. They point framework resources at `com.google.android.ext.services` and `com.google.android.modulemetadata`. A donor that only carries the sminus variants (`com.android.ext.services`, `com.android.modulemetadata`) makes system_server die before zygote:
@@ -467,6 +475,7 @@ tests/test_ai_key.sh                  regression test for hiding the AI button c
 tests/test_rear_screen.sh             regression test for dropping the donor rear-screen payload
 tests/test_cellbroadcast.sh           regression test for copying the cell broadcast receiver from the base
 tests/test_vendor_hal_note.sh         regression test for the AIDL-vs-HIDL warnings (IR, vibrator)
+tests/test_ydos_branding.sh           regression test for always-on Xiaomi YDOS logo overlay and version line
 scripts/vintf_check.py               checks VINTF, vendor vs framework
 scripts/linker_check.py              checks the libraries vendor needs
 scripts/installer_sanitize.py        makes sure the installer never wipes data
@@ -476,6 +485,8 @@ scripts/apk_static_lib.py            reads static shared library info (Trichrome
 scripts/apk_shared_libs.py           finds 64-bit-only multiArch shared-library APKs (A17 fallback)
 scripts/apk_bundle.py                unpacks an .apkm/.apks/.xapk bundle (base + splits)
 scripts/rom_branding.py              finds "by xiaomi.eu" in app resources and builds the overlay that renames it
+scripts/ydos_branding.py             builds the Xiaomi YDOS About phone logo overlay source from the donor Settings drawables
+scripts/ydos_logo.xml                "Xiaomi YDOS" vector logo used by the always-on branding
 scripts/apk_perms.py                 lists the permissions an APK asks for (builds the privapp allowlist)
 scripts/update-binary.in             fallback installer (when not using the base META-INF)
 debloat_packages.txt                 the debloat list

@@ -17,6 +17,7 @@
 #    cellbroadcast_from_base    donor without the cell broadcast receiver -> take the base one, issue #8
 #    files_from_base            bootanimation, VoiceTrigger (base A15), light props (HyperOS-Port-Python)
 #    rom_branding               "by xiaomi.eu" / "by %s" in About phone -> "by $ROM_AUTHOR" (RRO overlay)
+#    ydos_branding              default-on "Xiaomi YDOS" About phone logo + version line (RRO + prop)
 # =============================================================================
 
 AOD_FIX=${AOD_FIX:-auto}            # auto | true | false
@@ -189,14 +190,15 @@ CRAFTY_PROPS=${CRAFTY_PROPS:-off}          # off (default) | true: append the op
 # sync. ro.* and persist.* props are write-once, so a stale value in an earlier
 # partition would otherwise win.
 set_port_prop() {
-    local key=$1 val=$2 target=${3:-$P_FS/product/etc/build.prop} ek f rel n=0 roots
+    local key=$1 val=$2 target=${3:-$P_FS/product/etc/build.prop} ek ev f rel n=0 roots
     ek=${key//./\\.}
+    ev=${val//\\/\\\\}; ev=${ev//&/\\&}; ev=${ev//|/\\|}
     roots=("$P_FS/system" "$P_FS/system_ext" "$P_FS/product" "$P_FS/mi_ext")
     if [[ -n ${B_FS:-} ]]; then roots+=("$B_FS/vendor" "$B_FS/odm"); fi
     while IFS= read -r -d '' f; do
         grep -qE "^[[:space:]]*${ek}=" "$f" || continue
         [[ $(get_prop "$f" "$key") == "$val" ]] && continue
-        sed -i -E "s|^[[:space:]]*${ek}=.*|$key=$val|" "$f"
+        sed -i -E "s|^[[:space:]]*${ek}=.*|$key=$ev|" "$f"
         rel=${f#"$P_FS"/}
         if [[ -n ${B_FS:-} ]]; then rel=${rel#"$B_FS"/}; fi
         ok "prop: $key=$val in $rel"
@@ -546,6 +548,87 @@ rom_branding() {
         branding_probe
         warn "Branding: text '$BRANDING_FROM' / format 'by %s' not found in resources -> not replaced. Send the 'Branding probe' lines from the log for analysis"
     fi
+}
+
+# ------------------------------------------------------------------ Xiaomi YDOS About phone brand
+# Always on (no input/toggle): About phone shows the "Xiaomi YDOS" logo and
+# "YDOS | <HyperOS version>" in the version card.
+#
+# MiuiVersionCard draws the title from drawable/xiaomi_os_logo* (vector XML, not a
+# string) and fills the version TextView from MiuiAboutPhoneUtils.getSimpleOSVersion().
+# The logo is replaced by a static RRO overlay (Settings.apk stays untouched, platform
+# signature stays). The version line uses ro.miui.cust_incremental, returned verbatim
+# by getMiuiVersionInCard before the four-part version regex in getSimpleOSVersion;
+# a zero-width non-joiner after the first version digit keeps that regex from matching
+# and stripping the "YDOS | " prefix (visually identical).
+ydos_branding() {
+    local f k v disp="" guard=$'\u200c' val target src out logf apk dir
+    local version_ok=0 logo_ok=0 line
+
+    for f in "$P_FS/mi_ext/etc/build.prop" "$P_FS/product/etc/build.prop" \
+             "$P_FS/system/system/build.prop" "$P_FS/system_ext/etc/build.prop"; do
+        [[ -f $f ]] || continue
+        for k in ro.mi.os.version.incremental ro.mi.os.version.name ro.miui.ui.version.name; do
+            v=$(get_prop "$f" "$k")
+            [[ -n $v ]] || continue
+            disp=$(printf '%s\n' "$v" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)
+            [[ -n $disp ]] && break 2
+        done
+    done
+    target="$P_FS/product/etc/build.prop"
+    [[ -f $target ]] || target="$P_FS/system/system/build.prop"
+    if [[ -z $disp ]]; then
+        warn "YDOS branding: no HyperOS 3/4 version found (ro.mi.os.version.*) -> About phone version line NOT changed"
+    elif [[ ! -f $target ]]; then
+        warn "YDOS branding: neither product/etc/build.prop nor system/system/build.prop exists -> About phone version line NOT changed ('YDOS | $disp')"
+    else
+        # 4<ZWNJ>.0.27.0: getSimpleOSVersion's regex needs \d+\.\d+\.\d+\.\d+ contiguously
+        val="YDOS | ${disp%%.*}$guard.${disp#*.}"
+        set_port_prop ro.miui.cust_incremental "$val" "$target"
+        if [[ $(get_prop "$target" ro.miui.cust_incremental) == "$val" ]]; then
+            ok "YDOS branding: About phone version line -> 'YDOS | $disp' (ro.miui.cust_incremental)"
+            version_ok=1
+        else
+            warn "YDOS branding: ro.miui.cust_incremental was NOT written -> About phone version line NOT changed"
+        fi
+    fi
+
+    rm -f "$P_FS/product/overlay/YdosSettingsOverlay.apk"
+    apk=""
+    for dir in "$P_FS/system_ext/priv-app/Settings" "$P_FS/product/priv-app/Settings" \
+               "$P_FS/system/priv-app/Settings"; do
+        [[ -d $dir ]] || continue
+        apk=$(find "$dir" -maxdepth 1 -type f -name '*.apk' 2>/dev/null | head -n1 || true)
+        [[ -n $apk ]] && break
+    done
+    if [[ -z $apk ]]; then
+        warn "YDOS branding: Settings.apk not found -> About phone logo NOT changed"
+    else
+        src="$WORK/ydos_overlay_src"; out="$WORK/YdosSettingsOverlay.apk"; logf="$WORK/ydos_overlay.log"
+        rm -rf "$src" "$out"
+        if ! python3 "$SCRIPT_DIR/ydos_branding.py" --settings "$apk" --out "$src" > "$logf" 2>&1; then
+            while IFS= read -r line; do log "YDOS branding: $line"; done < "$logf"
+            warn "YDOS branding: xiaomi_os_logo drawable not found in ${apk#"$P_FS"/} -> About phone logo NOT changed"
+        else
+            while IFS= read -r line; do log "YDOS branding: $line"; done < "$logf"
+            if ! apk_tool b "$src" "$out"; then
+                tail -n 5 "$WORK/apktool.log" >&2 || true
+                warn "YDOS branding: overlay build failed -> About phone logo NOT changed"
+            else
+                apk_sign "$out"
+                if [[ -s $out ]] && command -v apksigner >/dev/null 2>&1 && apksigner verify "$out" >/dev/null 2>&1; then
+                    mkdir -p "$P_FS/product/overlay"
+                    cp -f "$out" "$P_FS/product/overlay/YdosSettingsOverlay.apk"
+                    chmod 0644 "$P_FS/product/overlay/YdosSettingsOverlay.apk"
+                    ok "YDOS branding: product/overlay/YdosSettingsOverlay.apk -> About phone logo 'Xiaomi YDOS' (Settings.apk untouched)"
+                    logo_ok=1
+                else
+                    warn "YDOS branding: overlay was not signed/verified -> About phone logo NOT changed"
+                fi
+            fi
+        fi
+    fi
+    [[ $version_ok -eq 1 && $logo_ok -eq 1 ]] || log "YDOS branding: applied partially (version=$version_ok logo=$logo_ok)"
 }
 
 # branding_probe: find in which code the About phone "by ..." text is built (framework.jar + Settings)
