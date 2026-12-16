@@ -547,6 +547,13 @@ devices/marble/                      marble-specific files
 - xiaomi.eu for the marble base ROM
 - @kashis_cringey_stuffs and Mebey for the MIUISystemUIPlugin APKs (HyperOS 3 and HyperOS 4)
 - @kashis_cringey_stuffs for the HyperOS 3/4 Launcher, Security Center, Theme Manager, Package Installer, AppVault and DisableApkSignatureVerification (framework signature bypass) modules
+- @zuri153 and ProjectZK for ZK PerApp Thermal V2 (optional `THERMAL_PER_APP`)
+- Lunaris for the Dolby Atmos app (`org.lunaris.dolby`), taken from the reference CraftyOS build
+- @Kamilek655 for the reference CraftyOS build (Lunaris Dolby, the vibrator AIDL bridge design and the per-app thermal comparison)
+- Morphe (morphe.software) for the patched Gboard, YouTube and YouTube Music builds
+- Yudharn for the Melt-Rebase kernel 5.10.276 (`boot_img` option)
+- [Apktool](https://github.com/iBotPeaches/Apktool) (iBotPeaches) and [smali/baksmali](https://github.com/google/smali) (Google) used at build time to patch the framework jars
+- Magisk (topjohnwu) for magiskboot, used to unpack/repack boot images
 
 ---
 
