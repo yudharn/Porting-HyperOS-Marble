@@ -78,7 +78,9 @@ SIG_PRELOADS_SHAREDUIDS = (
     "    return-void\n"
 )
 
-# S1 / S2 are the signature-matching anchor lines used with -al (after-line).
+# S1 / S2 are the signature-matching anchor lines, inserted before the call
+# (never after: an instruction between an invoke and its move-result is a
+# VerifyError, issue #10).
 S1 = "Ljava/security/MessageDigest;->isEqual([B[B)Z"
 S2 = "Ljava/security/Signature;->verify([B)Z"
 
