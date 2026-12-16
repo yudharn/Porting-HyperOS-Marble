@@ -79,6 +79,9 @@ A few things are done this way on purpose:
 | `arch64_runtime` | `auto` (default) auto-detects a 64-bit-only donor (abilist without `armeabi-v7a` and/or empty `system/lib`) and, when detected, directly runs the whole 64-bit process including the experimental 32-bit runtime overlay: keep the donor 64-bit runtime but overlay the base 32-bit linker + libs into `/system` so the base 32-bit vendor HALs can run. `off` keeps the donor runtime untouched (32-bit runtime warnings are expected). `base32` forces the overlay on. Not tested on a device yet |
 | `shared_lib_fix` | Android 17's strict `multiArch` ABI check rejects a donor APK that declares `multiArch=true` but only ships 64-bit native libs on the 64-32 marble target. Such an APK (e.g. `com.xiaomi.continuity.sdkapp`) is not scanned, so packages that require its shared library lose all their libraries (`com.android.phone` then crashes on `ExtTelephonyManager`). `auto` (default) adds a legacy `<library>` mapping for API 37+ donors, `true` always, `false` off |
 | `iorapd` | `persist.sys.stability.PrereadEnable` in the donor product props. `auto` (default) forces it to `false` for Android 17 donors because `iorapd` needs `/dev/iorap_dev`, which the marble 5.10 kernel does not provide (otherwise it crash-loops every ~5 s). `keep` keeps the donor value, `off` forces `false` for any donor |
+| `material_props` | HyperOS 4 **Advanced textures** / **Visual style** props (`persist.sys.background_blur_*`, `bionic_material`). `auto` (default) sets them for Android 16+ donors when the base vendor supports background blur, `true` always, `false` off |
+| `ai_key_fix` | hides the donor **AI button** Settings row (marble has no AI key) by setting `input_shortcut_support_ai_key=false` in the `mi_ext` cust features. `auto` (default) applies it for marble, `true` always, `false` off |
+| `cellbroadcast_from_base` | a donor without `com.android.cellbroadcastreceiver` loses emergency alerts. `auto` (default) copies the receiver and its privapp allowlist from the base when the donor only has the service, `true` always, `false` off |
 | `boot_img_url` | custom `boot.img` (kernel). Empty (default) = stock marble kernel from the base ROM, the safest choice for a first flash. For the Melt-Rebase kernel, paste its URL: `https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/boot.img` |
 | `camera_apk_url` | `MiuiCamera` APK to install. The default replaces the donor camera with a working one. Empty = keep the camera from the base/donor |
 | `gallery_apk_url` | `MiuiGallery` APK to install. Empty = keep the donor Gallery (default) |
@@ -127,6 +130,9 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `ARCH64_RUNTIME` | `auto` | inside the 64-bit flow: `auto` overlays the base 32-bit `linker` + libs into `/system` when a 64-bit-only donor is detected (experimental), `base32` forces the overlay, `off` keeps the donor runtime untouched. The workflow input `arch64_runtime` sets this |
 | `SHARED_LIB_FIX` | `auto` | `auto` adds a legacy shared-library mapping in `system_ext/etc/permissions` for Android 17 donors when a `multiArch` APK has only 64-bit libs, `true` always, `false` off. The workflow input `shared_lib_fix` sets this |
 | `IORAPD` | `auto` | `persist.sys.stability.PrereadEnable`: `auto` sets it to `false` for Android 17 (API 37) donors so `iorapd` does not crash-loop, `off` sets `false` for every donor, `keep` leaves the donor value. The workflow input `iorapd` sets this |
+| `MATERIAL_PROPS` | `auto` | writes the HyperOS 4 material props (`persist.sys.background_blur_*`, `persist.sys.advanced_visual_release`, `persist.sys.bionic_material_supported`) into `product/etc/build.prop`: `auto` only for Android 16+ donors with a blur-capable base, `true` always, `false` off. The workflow input `material_props` sets this |
+| `AI_KEY_FIX` | `auto` | sets `input_shortcut_support_ai_key=false` in the donor `mi_ext` cust features so Settings hides the **AI button** row: `auto` for marble only, `true` always, `false` off. The workflow input `ai_key_fix` sets this |
+| `CELLBROADCAST_FROM_BASE` | `auto` | copies `com.android.cellbroadcastreceiver` (and its privapp allowlist) from the base when the donor only ships the cell broadcast service: `auto`, `true`, `false`. The workflow input `cellbroadcast_from_base` sets this |
 
 All links in the defaults point to the `Yudharmdn/boot-melt-rebase` release. The links are checked in stage 0/7, so a dead link fails the build in seconds instead of after 20 minutes. Links must be direct HTTP(S) URLs; Google Drive or MediaFire share pages are not supported (the HTML page would be downloaded instead of the file). There is also `APPS_FORCE=true` (script only) to install an APK whose package name is not the expected one, and `CHROME_FORCE=true` to install Chrome even when the Trichrome version does not match (it will not run).
 
@@ -190,6 +196,76 @@ It works in both directions:
 - both launchers installed -> the donor's own `ro.miui.product.home` when it points at an installed launcher, otherwise `com.miui.home`.
 
 No workflow input is needed. If no known MIUI/HyperOS launcher is found, the rc is left untouched and the log says so, instead of guessing.
+
+### HyperOS 4 material toggles (Advanced textures / Visual style)
+
+HyperOS 4 Settings (`MiuiDisplaySettings`) only adds the **Advanced textures** checkbox when `persist.sys.background_blur_supported=true`, and the **Visual style** selector only when `persist.sys.bionic_material_supported=true`; miuix `HyperMaterialUtils` also reads `persist.sys.background_blur_status_default`, `persist.sys.background_blur_version` and `persist.sys.advanced_visual_release`. The donor ROM does not ship any of them, so Display & brightness has neither toggle.
+
+The build writes all five into `product/etc/build.prop` (and keeps any other build.prop that already carries them in sync, because `persist.*` is write-once):
+
+```
+persist.sys.background_blur_supported=true
+persist.sys.background_blur_status_default=true
+persist.sys.background_blur_version=2
+persist.sys.advanced_visual_release=4
+persist.sys.bionic_material_supported=true
+```
+
+`material_props` (`auto` by default) only applies them for Android 16+ donors, and skips with a warning when the base vendor reports `ro.surface_flinger.supports_background_blur=0`, so the toggles never show up without a working blur. `true` forces them, `false` turns the block off. Because they are `persist.*` props, a clean `/data` is needed for the build.prop value to be used; on an existing install the value already stored in `/data/property` wins.
+
+### AI button Settings entry
+
+Settings lists an **AI button** row that is removed only when `SettingsFeatures.SUPPORT_AI_KEY_FUNCTION` is false. That flag comes from the donor `mi_ext` cust feature `input_shortcut_support_ai_key`, which is `true` there. marble (POCO F5) has no AI key, so the row opens a page for hardware that does not exist.
+
+`hide_ai_key` (`AI_KEY_FIX=auto`) sets `input_shortcut_support_ai_key` to `false` in `mi_ext/product/etc/cust_features/device_features.xml` (only that file, the sibling cust XML files stay untouched). The other AI gates (`ai_settings`, `ai_button`) already come from the base `marble.xml` with `support_ai_task=false`. `true`/`false` force or disable it.
+
+### Donor rear-screen payload
+
+A donor with a second display ships `com.xiaomi.subscreencenter` (`product/app/subscreencenter`) plus `product/etc/pipeline_infos/com.xiaomi.subscreencenter`. marble has one display, so the app is only dead weight: a notification listener that receives every notification, a daily `RTC_WAKEUP` telemetry alarm and ~19 MB resident, while the app itself logs `skip bind: IS_INDEPENDENT_REAR_DEVICE=false`. The build drops both paths.
+
+Settings that were already written by an earlier boot of that app (a pre-granted notification listener, `ime_support_subscreen=true`) live in `/data`, not in the image. On an existing install they can be cleared once with:
+
+```
+adb shell su -c 'cmd notification disallow_listener com.xiaomi.subscreencenter/com.xiaomi.subscreencenter.smartassistant.SmartAssistantNotificationListenerService'
+adb shell su -c 'settings put secure ime_support_subscreen false'
+```
+
+### Cell broadcast receiver from the base
+
+A donor that ships `com.android.cellbroadcastservice` but no `com.android.cellbroadcastreceiver` makes `MiuiPhoneUtils` log `IllegalArgumentException: Unknown component: ...CellBroadcastReceiver`, and emergency alerts cannot arrive. The receiver is a plain privileged app, so `cellbroadcast_from_base` (`CELLBROADCAST_FROM_BASE=auto`) copies it from the base ROM together with its privapp allowlist when the donor has none. `true` always copies, `false` turns it off. The copy is the base app on top of a newer framework, so emergency-alert reception still needs a device test with a test alert.
+
+### IR blaster and vibration: the two hardware gaps the build cannot close
+
+The Android 16/17 framework asks `ServiceManager` for AIDL HAL instances, while the marble base vendor (A15) exposes some of them as HIDL or under a Xiaomi instance name:
+
+| Feature | Base vendor provides | Framework waits for | Result |
+|---|---|---|---|
+| IR blaster | HIDL `android.hardware.ir@1.0::IConsumerIr/default` | AIDL `android.hardware.ir.IConsumerIr/default` | `ConsumerIrManager.hasIrEmitter()` is `false`, `UnsupportedOperationException: IR emitter not available` |
+| Vibration | AIDL `android.hardware.vibrator.IVibrator/vibratorfeature` | AIDL `android.hardware.vibrator.IVibrator/default` | no vibrator id, every request `IGNORED_UNSUPPORTED` |
+
+Neither can be added at port time: an AIDL instance needs a vendor binary, an init rc, a VINTF fragment **and** `init` -> HAL domain SELinux rules, i.e. a recompiled vendor policy, which this build does not produce (and a globally permissive policy is not acceptable). The known working fixes are a vendor bridge binary (the reference CraftyOS build uses one; it has no public source or license) or a framework `services.jar` patch (which reintroduces an interface Android 17 removed).
+
+So the build does not ship either, and instead says it clearly: `vendor_hal_note` reads the base vendor/odm VINTF manifests (`scripts/vintf_hal_probe.py`) and for Android 16+ donors prints
+
+```
+[warn] HAL: the base vendor only declares android.hardware.vibrator.IVibrator/vibratorfeature, ... -> vibration stays dead (issue #4)
+[warn] HAL: the base vendor only provides the HIDL android.hardware.ir@1.0 HAL, ... -> ConsumerIrManager.hasIrEmitter() stays false (issue #3)
+```
+
+If you supply your own bridge, drop it into `devices/marble/vendor/` (binary, rc and VINTF fragment); `apply_device_files` copies that tree over the vendor partition. The SELinux labels come from the vendor `file_contexts`, so a binary with a new name needs its own entry there (e.g. `vendor/bin/hw/vibrator-bridge u:object_r:hal_vibrator_default_exec:s0`) — otherwise the repack gives it `vendor_file` and `init` cannot start it. Reusing an existing path, such as `vendor/bin/hw/android.hardware.ir@1.0-service`, picks up the stock `hal_ir_default_exec` label automatically.
+
+The checks to run on the phone after adding a bridge: `service call consumer_ir 1` must return `true` and `cmd vibrator_manager synced -f oneshot 600 255` must finish (about 0.6 s) with `dumpsys vibrator_manager` showing `vibratorIds = [0]`.
+
+### Optional CraftyOS RC1.0 prop tweaks (reference only)
+
+The reference CraftyOS RC1.0 port appends a long list of extra props to `product/etc/build.prop` and `vendor/build.prop` (scheduler/`.sf_cores`, `persist.sys.minfree_*`, audio HIFI/offload block, `persist.miui.density_v2=440`, hibernate, haptic props, ...). Most of them are performance or preference tweaks with real trade-offs, so this build does **not** apply them by default:
+
+- `ro.control_privapp_permissions=log` relaxes the privileged-permission allowlist (a security downgrade);
+- `persist.sys.enable_templimit=false` removes the thermal limit;
+- `persist.miui.density_v2=440` changes the UI density;
+- `debug.sf.hw=1`, `vendor.display.enable_dpps_dynamic_fps=0` and the `debug.*` props change display behaviour.
+
+If you want any of them, add them to the `devices/marble/product/` tree or to `unlock_features`-style props in your own fork; they are documented here so the comparison does not get lost, not because the default port needs them.
 
 ### Google static overlays for packages the donor does not ship
 
@@ -339,12 +415,13 @@ scripts/lp_tool.py                   reads super & payload.bin metadata
 scripts/fstab_patch.py               patches fstab
 scripts/prop_merge.py                merges marble props into the port
 scripts/prop_effective.py            shows which props actually apply at boot (init load order)
-scripts/port_extras.sh               AOD overlay, Millet, device_features unlock, files from base
+scripts/port_extras.sh               AOD overlay, Millet, device_features unlock, material props, AI key, rear screen, cell broadcast, files from base
 scripts/port_arch64.sh               64-bit-only donor fixes on top of the 64-32 marble vendor (ARCH64_FIX) + experimental 32-bit runtime overlay (ARCH64_RUNTIME)
 scripts/port_gms.sh                  copies Play Services / GSF / Play Store from the base when the donor has none
 scripts/port_chrome.sh               installs Chrome when the donor has no browser (checks the Trichrome version)
 scripts/port_apps.sh                 replaces Gallery / Editor / Camera with APKs from links
-scripts/device_features_unlock.py    turns on features in device_features/*.xml
+scripts/device_features_unlock.py    turns on/sets features in device_features/*.xml (also single-file mode for mi_ext cust features)
+scripts/vintf_hal_probe.py           lists the HAL instances a vendor VINTF manifest declares (AIDL/HIDL)
 scripts/jar_smali_patch.py           patches SystemServerImpl in miui-services.jar (xiaomi.eu donors)
 tests/test_arch64_sync.sh            regression test for the arch64 base/port config path matching
 tests/test_arch64_runtime.sh         regression test for the 32-bit runtime overlay (linker + libs as real files)
@@ -354,6 +431,11 @@ tests/test_google_overlays.sh        regression test for dropping broken Google 
 tests/test_iorapd.sh                  regression test for gating persist.sys.stability.PrereadEnable (iorapd)
 tests/test_shared_lib_fix.sh          regression test for the multiArch 64-bit-only shared-library fallback
 tests/test_launcher_home.sh           regression test for ro.miui.product.home vs the installed launcher (Recents)
+tests/test_material_props.sh          regression test for the HyperOS 4 material props (Advanced textures / Visual style)
+tests/test_ai_key.sh                  regression test for hiding the AI button cust feature
+tests/test_rear_screen.sh             regression test for dropping the donor rear-screen payload
+tests/test_cellbroadcast.sh           regression test for copying the cell broadcast receiver from the base
+tests/test_vendor_hal_note.sh         regression test for the AIDL-vs-HIDL warnings (IR, vibrator)
 scripts/vintf_check.py               checks VINTF, vendor vs framework
 scripts/linker_check.py              checks the libraries vendor needs
 scripts/installer_sanitize.py        makes sure the installer never wipes data

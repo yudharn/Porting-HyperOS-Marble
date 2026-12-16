@@ -1034,6 +1034,51 @@ kernel_note() {
     fi
 }
 
+# ------------------------------------------------------------------ HAL note
+# An Android 16/17 framework probes AIDL HAL instances, while the marble base vendor
+# (A15) still exposes some of them as HIDL or under a Xiaomi instance name. An AIDL
+# instance cannot be added at port time (it needs a vendor binary plus sepolicy), so
+# only say what will not work instead of reporting success (issues #3 and #4).
+vendor_hal_note() {
+    local sdk hal_out
+    sdk=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
+    [[ ${sdk:-0} -ge 36 ]] || return 0
+    hal_out=$(python3 "$SCRIPT_DIR/vintf_hal_probe.py" \
+                  "$B_FS/vendor/etc/vintf" "$B_FS/odm/etc/vintf" 2>/dev/null || true)
+    if [[ -z $hal_out ]]; then
+        log "HAL: the base has no vendor/odm VINTF manifest, HAL check skipped"
+        return 0
+    fi
+    if grep -qxF 'android.hardware.vibrator.IVibrator/default' <<< "$hal_out"; then
+        log "HAL: the base vendor declares IVibrator/default"
+    elif grep -qxF 'android.hardware.vibrator.IVibrator/vibratorfeature' <<< "$hal_out"; then
+        warn "HAL: the base vendor only declares android.hardware.vibrator.IVibrator/vibratorfeature, the Android $sdk framework waits for IVibrator/default -> vibration stays dead (issue #4). Needs a vendor AIDL bridge or a framework patch, this build ships neither"
+    fi
+    if grep -qxF 'android.hardware.ir@1.0::IConsumerIr/default' <<< "$hal_out" &&
+       ! grep -qxF 'android.hardware.ir.IConsumerIr/default' <<< "$hal_out"; then
+        warn "HAL: the base vendor only provides the HIDL android.hardware.ir@1.0 HAL, the Android $sdk framework waits for the AIDL android.hardware.ir.IConsumerIr/default -> ConsumerIrManager.hasIrEmitter() stays false (issue #3)"
+    fi
+}
+
+# A 0-byte APK is an intentional placeholder in some ROMs (xiaomi.eu stubs), but
+# PackageManager logs "Failed to parse" for it on every boot (issue #8).
+apk_stub_note() {
+    local f rel n=0 shown=0
+    while IFS= read -r -d '' f; do
+        n=$((n + 1))
+        if [[ $shown -lt 10 ]]; then
+            shown=$((shown + 1))
+            rel=${f#"$P_FS"/}
+            log "stub: $rel is 0 bytes (placeholder, PackageManager logs 'Failed to parse' for it)"
+        fi
+    done < <(find "$P_FS" -type f -name '*.apk' -size 0 -print0 2>/dev/null)
+    if [[ $n -eq 0 ]]; then
+        log "stub: no 0-byte APK in the port"
+    elif [[ $n -gt $shown ]]; then
+        log "stub: ... $((n - shown)) more 0-byte APK(s)"
+    fi
+}
+
 # ------------------------------------------------------------------ patch: port
 # donor codename: skip generic names (new HyperOS uses "miproduct" in product)
 detect_donor() {
@@ -2311,6 +2356,8 @@ main() {
     props_effective
     iorapd_fix    # A17 donor: persist.sys.stability.PrereadEnable=false (no /dev/iorap_dev on 5.10)
     kernel_note   # A17 donor: epoll_pwait2 is not in the stock 5.10 kernel (BOOT_IMG)
+    vendor_hal_note  # A17 donor + base vendor HIDL: IR/vibrator AIDL instances are missing
+    apk_stub_note    # 0-byte APK placeholders (PackageManager logs 'Failed to parse')
     if is_true "$OVERLAY_FIX"; then fix_overlays "$donor" "$base_dev"; fi
     report_app_sizes
     gms_from_base   # donor without GMS/Play Store -> copy from the base product (GMS_FROM_BASE=auto|true|false)
@@ -2323,6 +2370,10 @@ main() {
     fix_aod_overlay
     millet_fix
     unlock_device_features
+    material_props     # HyperOS 4 "Advanced textures" / "Visual style" (issue #5)
+    hide_ai_key        # marble has no AI key: hide the donor Settings entry (issue #6)
+    drop_rear_screen   # marble has no second display: drop the donor rear-screen app (issue #7)
+    cellbroadcast_from_base  # donor without the cell broadcast receiver -> take the base one (issue #8)
     files_from_base
     remove_updater
     if donor_is_eu; then eu_fixes; fi

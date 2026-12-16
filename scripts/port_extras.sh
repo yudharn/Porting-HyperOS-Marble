@@ -10,6 +10,10 @@
 #    fix_aod_overlay            DevicesAndroidOverlay -> SystemUI DozeService (when the donor has no com.miui.aod)
 #    millet_fix                 set ro.millet.netlink to the marble value
 #    unlock_device_features     enable extra features in product/etc/device_features/*.xml
+#    material_props             HyperOS 4 material props (Advanced textures / Visual style), issue #5
+#    hide_ai_key                hide the donor "AI button" Settings entry, issue #6
+#    drop_rear_screen           drop the donor rear-screen payload, issue #7
+#    cellbroadcast_from_base    donor without the cell broadcast receiver -> take the base one, issue #8
 #    files_from_base            bootanimation, VoiceTrigger (base A15), light props (HyperOS-Port-Python)
 #    rom_branding               "by xiaomi.eu" / "by %s" in About phone -> "by $ROM_AUTHOR" (RRO overlay)
 # =============================================================================
@@ -164,6 +168,168 @@ unlock_device_features() {
     fi
     while IFS= read -r f; do printf '    %s\n' "$f"; done <<< "$out"
     ok "device_features: unlock done (UNLOCK_FEATURES)"
+}
+
+# ------------------------------------------------------------------ material UI (issue #5)
+# HyperOS 4 Settings only shows "Advanced textures" when
+# persist.sys.background_blur_supported=true, and "Visual style" when
+# persist.sys.bionic_material_supported=true; miuix HyperMaterialUtils also reads
+# background_blur_status_default / background_blur_version / advanced_visual_release.
+# The donor ROM does not ship these props, so both toggles are missing. They are
+# persist.* props: the build.prop value applies on a clean /data and is stored in
+# /data/property afterwards, so an update keeps the value it already had.
+MATERIAL_PROPS=${MATERIAL_PROPS:-auto}     # auto = Android 16+ donor with a blur-capable base | true | false
+AI_KEY_FIX=${AI_KEY_FIX:-auto}             # auto = marble only: hide the donor "AI button" Settings entry
+CELLBROADCAST_FROM_BASE=${CELLBROADCAST_FROM_BASE:-auto}  # auto = donor without the cell broadcast receiver -> take the base one
+
+# set_port_prop KEY VALUE: write KEY=VALUE into product/etc/build.prop and keep every
+# other build.prop that already carries KEY in sync. ro.* and persist.* props are
+# write-once, so a stale value in an earlier partition would otherwise win.
+set_port_prop() {
+    local key=$1 val=$2 ek f rel n=0 roots
+    ek=${key//./\\.}
+    roots=("$P_FS/system" "$P_FS/system_ext" "$P_FS/product" "$P_FS/mi_ext")
+    if [[ -n ${B_FS:-} ]]; then roots+=("$B_FS/vendor" "$B_FS/odm"); fi
+    while IFS= read -r -d '' f; do
+        grep -qE "^[[:space:]]*${ek}=" "$f" || continue
+        [[ $(get_prop "$f" "$key") == "$val" ]] && continue
+        sed -i -E "s|^[[:space:]]*${ek}=.*|$key=$val|" "$f"
+        rel=${f#"$P_FS"/}
+        if [[ -n ${B_FS:-} ]]; then rel=${rel#"$B_FS"/}; fi
+        ok "prop: $key=$val in $rel"
+        n=$((n + 1))
+    done < <(find "${roots[@]}" -type f -name '*build.prop' -print0 2>/dev/null)
+    if [[ -f $P_FS/product/etc/build.prop && $(get_prop "$P_FS/product/etc/build.prop" "$key") != "$val" ]]; then
+        set_prop "$P_FS/product/etc/build.prop" "$key" "$val"
+        ok "prop: $key=$val in product/etc/build.prop"
+        n=$((n + 1))
+    fi
+    [[ $n -gt 0 ]] || log "prop: $key is already $val"
+}
+
+material_props() {
+    local mode=${MATERIAL_PROPS,,} sdk blur kv
+    case $mode in
+        ""|auto) mode=auto ;;
+        true|1|yes) mode=true ;;
+        false|0|no|off) log "material props: disabled (MATERIAL_PROPS=$MATERIAL_PROPS)"; return 0 ;;
+        *) warn "material props: MATERIAL_PROPS '$MATERIAL_PROPS' unknown (auto|true|false), using auto"; mode=auto ;;
+    esac
+    sdk=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
+    if [[ $mode == auto && ${sdk:-0} -lt 36 ]]; then
+        log "material props: donor API ${sdk:-unknown} < 36, the HyperOS 4 material toggles do not exist there, skipped"
+        return 0
+    fi
+    # the toggles only make sense when the display stack can actually blur: the base
+    # vendor owns ro.surface_flinger.supports_background_blur (prop_merge keeps it)
+    blur=$(base_hw_prop ro.surface_flinger.supports_background_blur)
+    if [[ $mode == auto && ( ${blur,,} == 0 || ${blur,,} == false ) ]]; then
+        warn "material props: the base vendor reports ro.surface_flinger.supports_background_blur=$blur -> the toggles would appear without a working blur, skipped (MATERIAL_PROPS=true forces it)"
+        return 0
+    fi
+    if [[ ! -f $P_FS/product/etc/build.prop ]]; then
+        warn "material props: $P_FS/product/etc/build.prop does not exist, skipped"
+        return 0
+    fi
+    for kv in persist.sys.background_blur_supported=true \
+              persist.sys.background_blur_status_default=true \
+              persist.sys.background_blur_version=2 \
+              persist.sys.advanced_visual_release=4 \
+              persist.sys.bionic_material_supported=true; do
+        set_port_prop "${kv%%=*}" "${kv#*=}"
+    done
+    ok "material props: Advanced textures + Visual style enabled (donor API ${sdk:-unknown}, base blur=${blur:-unset})"
+}
+
+# ------------------------------------------------------------------ AI key entry (issue #6)
+# Settings' settings_headers.xml lists an "AI button" row that is removed only when
+# SettingsFeatures.SUPPORT_AI_KEY_FUNCTION is false. That flag comes from the donor
+# mi_ext cust feature input_shortcut_support_ai_key, which is true there. marble
+# (POCO F5) has no AI key, so the row opens a page for hardware that does not exist.
+hide_ai_key() {
+    local mode=${AI_KEY_FIX,,} f out
+    case $mode in
+        ""|auto) mode=auto ;;
+        true|1|yes) mode=true ;;
+        false|0|no|off) log "ai key: disabled (AI_KEY_FIX=$AI_KEY_FIX)"; return 0 ;;
+        *) warn "ai key: AI_KEY_FIX '$AI_KEY_FIX' unknown (auto|true|false), using auto"; mode=auto ;;
+    esac
+    if [[ $mode == auto && $TARGET_DEVICE != marble ]]; then
+        log "ai key: auto only applies to marble (TARGET_DEVICE=$TARGET_DEVICE), skipped"
+        return 0
+    fi
+    local found=0
+    while IFS= read -r -d '' f; do
+        found=$((found + 1))
+        if ! out=$(python3 "$SCRIPT_DIR/device_features_unlock.py" --file "$f" \
+                       input_shortcut_support_ai_key:bool:false 2>&1); then
+            warn "ai key: editing ${f#"$P_FS"/} failed, left unchanged: $out"
+            continue
+        fi
+        while IFS= read -r line; do printf '    %s\n' "$line"; done <<< "$out"
+        ok "ai key: input_shortcut_support_ai_key=false in ${f#"$P_FS"/} (marble has no AI key)"
+    done < <(find "$P_FS" -type f -path '*/cust_features/device_features.xml' -print0 2>/dev/null)
+    if [[ $found -eq 0 ]]; then log "ai key: the donor has no cust_features/device_features.xml, nothing to hide"; fi
+}
+
+# ------------------------------------------------------------------ rear screen (issue #7)
+# A donor with a second/rear display ships com.xiaomi.subscreencenter. marble has one
+# display only, so the app is dead weight (a bound notification listener, a daily
+# telemetry alarm, ~19 MB resident) and logs "skip bind: IS_INDEPENDENT_REAR_DEVICE=false".
+drop_rear_screen() {
+    local d n=0
+    for d in "$P_FS/product/app/subscreencenter" "$P_FS/product/priv-app/subscreencenter" \
+             "$P_FS/system_ext/app/subscreencenter" "$P_FS/system/app/subscreencenter"; do
+        [[ -d $d ]] || continue
+        rm -rf "$d"
+        ok "rear screen: dropped ${d#"$P_FS"/} (marble has no second display)"
+        n=$((n + 1))
+    done
+    for d in "$P_FS"/*/etc/pipeline_infos/com.xiaomi.subscreencenter; do
+        [[ -d $d ]] || continue
+        rm -rf "$d"
+        ok "rear screen: dropped ${d#"$P_FS"/}"
+        n=$((n + 1))
+    done
+    [[ $n -gt 0 ]] || log "rear screen: the donor ships no subscreencenter payload"
+}
+
+# ------------------------------------------------------------------ cell broadcast (issue #8)
+# A donor that only ships com.android.cellbroadcastservice (no
+# com.android.cellbroadcastreceiver) makes MiuiPhoneUtils throw "Unknown component" and
+# emergency alerts cannot arrive. The receiver is a plain privileged app, so the base
+# copy (same partition layout) is used when the donor has none.
+cellbroadcast_from_base() {
+    local mode=${CELLBROADCAST_FROM_BASE,,} pkg=com.android.cellbroadcastreceiver
+    local svc=com.android.cellbroadcastservice pid="$WORK/apk_port.tsv" bid="$WORK/apk_base.tsv" rel
+    case $mode in
+        ""|auto) ;;
+        true|1|yes) ;;
+        false|0|no|off) log "cellbroadcast: disabled (CELLBROADCAST_FROM_BASE=$CELLBROADCAST_FROM_BASE)"; return 0 ;;
+        *) warn "cellbroadcast: CELLBROADCAST_FROM_BASE '$CELLBROADCAST_FROM_BASE' unknown (auto|true|false), using auto" ;;
+    esac
+    python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" > "$pid" 2>/dev/null || true
+    if grep -qxF "$pkg" <(cut -f1 "$pid"); then
+        log "cellbroadcast: the donor ships $pkg"; return 0
+    fi
+    if find "$P_FS" -type f -name '*.apex' -printf '%f\n' 2>/dev/null | grep -qi cellbroadcast; then
+        log "cellbroadcast: the donor ships a cell broadcast APEX, the receiver package is not needed from the base"; return 0
+    fi
+    if ! grep -qxF "$svc" <(cut -f1 "$pid"); then
+        warn "cellbroadcast: the donor has neither $svc nor $pkg -> no cell broadcast stack at all, the base receiver alone would not help"
+        return 0
+    fi
+    python3 "$SCRIPT_DIR/apk_index.py" "$B_FS" > "$bid" 2>/dev/null || true
+    rel=$(awk -F'\t' -v p="$pkg" '$1 == p {print $2; exit}' "$bid")
+    if [[ -z $rel ]]; then
+        warn "cellbroadcast: the donor has no $pkg and the base ROM has none either -> emergency alerts will not work"
+        return 0
+    fi
+    rm -rf "${P_FS:?}/$rel"
+    mkdir -p "$P_FS/$(dirname "$rel")"
+    cp -a "$B_FS/$rel" "$P_FS/$rel"
+    ok "cellbroadcast: $pkg from the base ($rel); the donor only had the service, emergency alerts need a device test"
+    base_privapp_perms "$rel"
 }
 
 # ------------------------------------------------------------------ from base (HyperOS-Port-Python)

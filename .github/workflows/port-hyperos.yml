@@ -79,6 +79,33 @@ on:
           - auto
           - keep
           - "off"
+      material_props:
+        description: "HyperOS 4 'Advanced textures' / 'Visual style' props (persist.sys background_blur_* + bionic_material): auto = set them for Android 16+ donors when the base vendor supports background blur | true = always | false = off"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - "true"
+          - "false"
+      ai_key_fix:
+        description: "Hide the donor 'AI button' Settings entry (marble has no AI key) by setting input_shortcut_support_ai_key=false in the mi_ext cust features: auto = marble only | true = always | false = off"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - "true"
+          - "false"
+      cellbroadcast_from_base:
+        description: "Donor without com.android.cellbroadcastreceiver (emergency alerts): auto = copy the receiver from the base ROM when the donor only has the service | true = always | false = off"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - "true"
+          - "false"
       boot_img_url:
         description: "Custom boot.img URL (kernel). Empty (default) = stock marble kernel from the base ROM, safest for a first flash. Android 17 donors need a kernel with epoll_pwait2 (Glow-Kernel 5.10.265 works). Melt-Rebase example: https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/boot.img"
         required: false
@@ -290,6 +317,9 @@ jobs:
           ARCH64_RUNTIME: ${{ inputs.arch64_runtime }}
           BOOT_IMG: ${{ inputs.boot_img_url }}
           IORAPD: ${{ inputs.iorapd }}
+          MATERIAL_PROPS: ${{ inputs.material_props }}
+          AI_KEY_FIX: ${{ inputs.ai_key_fix }}
+          CELLBROADCAST_FROM_BASE: ${{ inputs.cellbroadcast_from_base }}
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
           CAMERA_APK: ${{ inputs.camera_apk_url }}
           GALLERY_APK: ${{ inputs.gallery_apk_url }}
@@ -384,6 +414,9 @@ jobs:
           INSTALLER: ${{ inputs.installer }}
           ARCH64_RUNTIME: ${{ inputs.arch64_runtime }}
           IORAPD: ${{ inputs.iorapd }}
+          MATERIAL_PROPS: ${{ inputs.material_props }}
+          AI_KEY_FIX: ${{ inputs.ai_key_fix }}
+          CELLBROADCAST_FROM_BASE: ${{ inputs.cellbroadcast_from_base }}
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
         run: |
           {
@@ -401,6 +434,9 @@ jobs:
             echo "| Installer | ${INSTALLER} |"
             echo "| arch64 runtime | ${ARCH64_RUNTIME:-auto} |"
             echo "| iorapd prop | ${IORAPD:-auto} |"
+            echo "| material props | ${MATERIAL_PROPS:-auto} |"
+            echo "| AI key entry | ${AI_KEY_FIX:-auto} |"
+            echo "| cell broadcast | ${CELLBROADCAST_FROM_BASE:-auto} |"
             echo "| shared libs | ${SHARED_LIB_FIX:-auto} |"
             echo "| Unlock features | ${UNLOCK_FEATURES:-default} |"
             if ls out/*.sha256 >/dev/null 2>&1; then

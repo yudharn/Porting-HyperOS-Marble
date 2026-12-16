@@ -71,6 +71,31 @@ jobs:
         # brand, so Recents treats the donor launcher as a third-party home.
         run: bash tests/test_launcher_home.sh
 
+      - name: material props / Advanced textures regression test
+        # Issue #5: HyperOS 4 Settings hides "Advanced textures" and "Visual style"
+        # unless the persist.sys background blur / bionic material props are set.
+        run: bash tests/test_material_props.sh
+
+      - name: AI button entry regression test
+        # Issue #6: the donor mi_ext cust feature enables the "AI button" Settings
+        # row on marble, which has no AI key.
+        run: bash tests/test_ai_key.sh
+
+      - name: rear screen payload regression test
+        # Issue #7: a donor with a rear display ships com.xiaomi.subscreencenter,
+        # which only keeps a listener and an alarm resident on marble.
+        run: bash tests/test_rear_screen.sh
+
+      - name: cell broadcast receiver regression test
+        # Issue #8: a donor without com.android.cellbroadcastreceiver makes
+        # MiuiPhoneUtils throw "Unknown component" and drops emergency alerts.
+        run: bash tests/test_cellbroadcast.sh
+
+      - name: vendor HAL note regression test
+        # Issues #3/#4: an A17 framework waits for AIDL IR/vibrator instances the
+        # base vendor only provides as HIDL / with a Xiaomi instance name.
+        run: bash tests/test_vendor_hal_note.sh
+
       - name: Repack verification regression test
         # Ubuntu's erofs-utils 1.7.1 is built without libselinux, so it has no
         # --fs-config-file/--file-contexts. Use the same static build as the port

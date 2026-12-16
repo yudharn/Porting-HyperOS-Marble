@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """device_features_unlock.py DIR spec [spec ...]
+   device_features_unlock.py --file XML spec [spec ...]
 
 Enables/adds features in every *.xml under DIR (product/etc/device_features).
+--file edits exactly one XML (used for mi_ext cust_features, where the sibling
+files must stay untouched).
 spec = name:type:value   (type: bool | integer | string)
 the 'auto' value only applies to smart_fps_value: taken from the highest fps in <integer-array name="fpsList">.
 
@@ -47,20 +50,32 @@ def set_feature(text, name, typ, val):
 
 
 def main():
-    if len(sys.argv) < 3:
-        print("usage: device_features_unlock.py DIR name:type:value ...", file=sys.stderr)
-        return 2
-    d = sys.argv[1]
+    args = sys.argv[1:]
+    only = None
+    if args and args[0] == "--file":
+        if len(args) < 3:
+            print("usage: device_features_unlock.py --file XML name:type:value ...", file=sys.stderr)
+            return 2
+        only = args[1]
+        spec_args = args[2:]
+        d = os.path.dirname(only)
+    else:
+        if len(args) < 2:
+            print("usage: device_features_unlock.py DIR name:type:value ...\n"
+                  "       device_features_unlock.py --file XML name:type:value ...", file=sys.stderr)
+            return 2
+        d = args[0]
+        spec_args = args[1:]
     specs = []
-    for s in sys.argv[2:]:
+    for s in spec_args:
         parts = s.split(":", 2)
         if len(parts) != 3 or parts[1] not in TYPES:
             print("invalid spec: %s" % s, file=sys.stderr)
             return 2
         specs.append(parts)
-    files = sorted(glob.glob(os.path.join(d, "*.xml")))
-    if not files:
-        print("no *.xml in %s" % d, file=sys.stderr)
+    files = [only] if only else sorted(glob.glob(os.path.join(d, "*.xml")))
+    if not files or (only and not os.path.isfile(only)):
+        print("no *.xml in %s" % (only or d), file=sys.stderr)
         return 1
     for f in files:
         with open(f, encoding="utf-8", newline="") as fh:
