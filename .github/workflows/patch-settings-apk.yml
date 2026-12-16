@@ -67,7 +67,14 @@ jobs:
           apk="${{ steps.download.outputs.apk_path }}"
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n1)
           echo "Original signer certificate of $apk:"
-          "$bt/apksigner" verify --print-certs "$apk" 2>/dev/null | head -12 || echo "(APK is unsigned)"
+          out=$("$bt/apksigner" verify --print-certs "$apk" 2>&1 | head -12 || true)
+          echo "$out"
+          if ! grep -q 'SHA-256 digest' <<< "$out"; then
+            echo "(apksigner cannot read it - v1/JAR signer certificate via openssl:)"
+            unzip -p "$apk" 'META-INF/*.RSA' 2>/dev/null \
+              | openssl pkcs7 -inform DER -print_certs -noout 2>/dev/null | head -6 \
+              || echo "(APK is unsigned)"
+          fi
 
       - name: Prepare signing key
         # Optional platform keystore (repo secrets), so the patched Settings can
