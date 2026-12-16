@@ -112,6 +112,11 @@ jobs:
         # (from DisableApkSignatureVerification @kashis_cringey_stuffs)
         run: bash tests/test_framework_sigpatch.sh
 
+      - name: Settings APK logo patch regression test
+        # Zip-level About phone logo swap (no apktool rebuild) used by the
+        # Patch Settings APK for YDOS workflow.
+        run: bash tests/test_apk_logo_patch.sh
+
       - name: MIUISystemUIPlugin HyperOS 3/4 default install regression test
         run: bash tests/test_systemui_plugin.sh
 

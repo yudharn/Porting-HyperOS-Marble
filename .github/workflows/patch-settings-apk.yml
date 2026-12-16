@@ -1,8 +1,17 @@
 name: Patch Settings APK for YDOS
 
-# Manual workflow to patch a Settings APK with YDOS branding
-# Input: URL to Settings APK (upload to GitHub Release / gist / file host first)
-# Output: Patched Settings APK as artifact (NOT committed to repo)
+# Manual workflow to patch a Settings APK with YDOS branding.
+# Input: a direct download URL to the Settings APK (upload it to a GitHub
+# Release / gist / file host first - the APK is NOT stored in this repo).
+# Output: signed APKs as artifacts only (NOT committed to the repo).
+#
+# No apktool rebuild of the Settings APK: a full rebuild of a MIUI Settings.apk
+# fails on private framework resources (numberpicker_*_holo_*) and can shift
+# resource IDs. scripts/apk_logo_patch.py swaps only the compiled
+# res/drawable*/xiaomi_os_logo*.xml vectors (About phone title) in the zip.
+# The version line under the logo comes from ro.miui.cust_incremental at
+# runtime (the port sets it to "By Yudharn"), so there is no "by xiaomi.eu"
+# string to patch in a non-xiaomi.eu Settings APK.
 
 on:
   workflow_dispatch:
@@ -23,18 +32,15 @@ permissions:
 jobs:
   patch-settings:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout repo (for scripts)
         uses: actions/checkout@v7
 
-      - name: Install Java & apktool
+      - name: Install apktool
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq openjdk-17-jdk-headless >/dev/null
           cd /tmp
-          curl -sL https://github.com/iBotPeaches/Apktool/releases/download/v2.9.0/apktool_2.9.0.jar -o apktool.jar
-          echo "alias apktool='java -jar /tmp/apktool.jar'" >> $HOME/.bashrc
+          curl -sL --fail https://github.com/iBotPeaches/Apktool/releases/download/v2.9.0/apktool_2.9.0.jar -o apktool.jar
           java -jar /tmp/apktool.jar version
 
       - name: Download Settings APK
@@ -48,57 +54,50 @@ jobs:
             echo "ERROR: Download failed or empty file"
             exit 1
           fi
-          echo "Downloaded: $(ls -lh $out)"
-          echo "apk_path=$out" >> $GITHUB_OUTPUT
+          echo "Downloaded: $(ls -lh "$out")"
+          echo "apk_path=$out" >> "$GITHUB_OUTPUT"
 
       - name: Generate YDOS logo overlay source
-        id: gen_overlay
         run: |
           python3 scripts/ydos_branding.py \
             --settings "${{ steps.download.outputs.apk_path }}" \
             --out /tmp/ydos_overlay_src
-          echo "Overlay source generated at /tmp/ydos_overlay_src"
 
-      - name: Build YDOS overlay APK
+      - name: Build and sign YDOS overlay APK
         run: |
+          set -euo pipefail
           cd /tmp/ydos_overlay_src
-          java -jar /tmp/apktool.jar b -o /tmp/YdosSettingsOverlay.apk
+          java -jar /tmp/apktool.jar b -o /tmp/YdosSettingsOverlay-unsigned.apk
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n1)
+          echo "build-tools: $bt"
+          keytool -genkeypair -keystore /tmp/ydos.jks -storepass ydosdebug -keypass ydosdebug \
+            -alias ydos -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=YDOS Debug, O=YDOS, C=ID" >/dev/null 2>&1
+          "$bt/apksigner" sign --ks /tmp/ydos.jks --ks-pass pass:ydosdebug \
+            --key-pass pass:ydosdebug --ks-key-alias ydos \
+            --out /tmp/YdosSettingsOverlay.apk /tmp/YdosSettingsOverlay-unsigned.apk
+          "$bt/apksigner" verify /tmp/YdosSettingsOverlay.apk
           echo "Built YdosSettingsOverlay.apk: $(ls -lh /tmp/YdosSettingsOverlay.apk)"
 
-      - name: Decode Settings APK for text patching
+      - name: Patch Settings APK logo (zip-level, no rebuild)
         run: |
-          java -jar /tmp/apktool.jar d "${{ steps.download.outputs.apk_path }}" -o /tmp/settings_decoded -f
+          set -euo pipefail
+          apk="${{ steps.download.outputs.apk_path }}"
+          python3 scripts/apk_logo_patch.py --apk "$apk" --out /tmp/settings_patched.apk
+          echo "Patched: $(ls -lh /tmp/settings_patched.apk)"
 
-      - name: Patch "by xiaomi" strings to "By Yudharn"
+      - name: Sign patched Settings APK
         run: |
-          python3 scripts/rom_branding.py \
-            --patch-decoded /tmp/settings_decoded \
-            --author "Yudharn" \
-            --needle "xiaomi" \
-            --match "(?i)\\bby\\s+xiaomi"
+          set -euo pipefail
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n1)
+          "$bt/zipalign" -f -p 4 /tmp/settings_patched.apk /tmp/settings_aligned.apk
+          "$bt/apksigner" sign --ks /tmp/ydos.jks --ks-pass pass:ydosdebug \
+            --key-pass pass:ydosdebug --ks-key-alias ydos \
+            --v1-signing-enabled true --v2-signing-enabled true \
+            --out "${{ github.event.inputs.output_name }}" /tmp/settings_aligned.apk
+          "$bt/apksigner" verify --verbose "${{ github.event.inputs.output_name }}"
 
-      - name: Also patch ro.miui.cust_incremental format strings
-        run: |
-          # Find and patch format strings like "by %s" in Settings
-          python3 scripts/rom_branding.py \
-            --patch-decoded /tmp/settings_decoded \
-            --author "Yudharn" \
-            --format-pkg "com.android.settings" \
-            --format-match "(?i)^\\s*by\\s*%(1\\$)?s\\s*$"
-
-      - name: Rebuild patched Settings APK
-        run: |
-          java -jar /tmp/apktool.jar b /tmp/settings_decoded -o "${{ github.event.inputs.output_name }}"
-          echo "Built patched APK: $(ls -lh ${{ github.event.inputs.output_name }})"
-
-      - name: Verify patched APK
-        run: |
-          # Quick sanity check - verify package name
-          java -jar /tmp/apktool.jar d "${{ github.event.inputs.output_name }}" -o /tmp/verify -f -s 2>&1 | tail -5
-          grep -r "Yudharn" /tmp/verify/res/values*/strings.xml 2>/dev/null | head -5 || true
-          grep -r "YDOS" /tmp/verify/res/values*/strings.xml 2>/dev/null | head -5 || true
-
-      - name: Upload patched APK as artifact
+      - name: Upload patched Settings APK as artifact
         uses: actions/upload-artifact@v4
         with:
           name: patched-settings-apk
@@ -114,22 +113,16 @@ jobs:
 
       - name: Summary
         run: |
-          echo "## ✅ Settings APK Patched Successfully"
+          echo "## Settings APK patched"
           echo ""
           echo "**Input:** ${{ github.event.inputs.settings_apk_url }}"
           echo "**Output:** ${{ github.event.inputs.output_name }}"
-          echo "**Artifacts:**"
-          echo "- \`patched-settings-apk\` - Full patched Settings.apk"
-          echo "- \`ydos-settings-overlay\` - YdosSettingsOverlay.apk (RRO logo overlay)"
           echo ""
-          echo "**Changes applied:**"
-          echo "1. Logo drawables (xiaomi_os_logo*) → Xiaomi YDOS vector"
-          echo "2. String resources containing 'by xiaomi' → 'By Yudharn'"
-          echo "3. Format strings 'by %s' in Settings → 'By Yudharn'"
+          echo "Artifacts:"
+          echo "- \`patched-settings-apk\`: Settings APK with the About phone logo swapped to Xiaomi YDOS"
+          echo "- \`ydos-settings-overlay\`: YdosSettingsOverlay.apk (RRO overlay, same logo, no Settings change)"
           echo ""
-          echo "**Install options:**"
-          echo "- Use patched Settings.apk directly (replaces system Settings)"
-          echo "- OR use original Settings.apk + install YdosSettingsOverlay.apk to product/overlay/"
-          echo ""
-          echo "⚠️ **Note:** Patched APK is NOT signed with platform key. For system installation,"
-          echo "   sign with your ROM's platform key or use the overlay method."
+          echo "Both are signed with a throwaway debug key. For a system Settings"
+          echo "replacement, re-sign with the ROM platform key; the overlay works"
+          echo "from product/overlay with any key. The version line under the logo"
+          echo "is set at runtime by ro.miui.cust_incremental (the port sets \"By Yudharn\")."
