@@ -50,6 +50,14 @@ XML
     <color name="own">#FF123456</color>
 </resources>
 XML
+    cat > "$d/res/values/styles.xml" <<'XML'
+<resources>
+    <style name="X">
+        <item name="android:magnifierVerticalOffset">1.0dip</item>
+        <item name="android:textColor">#FFFFFFFF</item>
+    </style>
+</resources>
+XML
 }
 
 mkdec "$work/dec"
@@ -74,6 +82,16 @@ check "own color untouched" grep -q '#FF123456' "$work/dec/res/values/colors.xml
 python3 "$repo/scripts/settings_zk_patch.py" --decoded "$work/dec" > "$work/out2" 2>&1
 check "second run keeps one activity" bash -c "test \$(grep -c 'com.thermalzk.ThermalProfiles' '$work/dec/AndroidManifest.xml') -eq 1"
 check "second run keeps one preference" bash -c "test \$(grep -c 'com.thermalzk.ThermalProfiles' '$work/dec/res/xml/additional_settings.xml') -eq 1"
+
+# --fix-log removes style items that use private framework attributes
+cat > "$work/rebuild.log" <<'LOG'
+W: /tmp/settings_decoded/res/values/styles.xml:4927: error: style attribute 'android:attr/magnifierVerticalOffset' is private.
+W: /tmp/settings_decoded/res/values/styles.xml:4928: error: style attribute 'android:attr/pathColor' is private.
+LOG
+python3 "$repo/scripts/settings_zk_patch.py" --decoded "$work/dec" --fix-log "$work/rebuild.log" > "$work/fixlog" 2>&1
+check "private style item removed" bash -c "! grep -q magnifierVerticalOffset '$work/dec/res/values/styles.xml'"
+check "public style item kept" grep -q 'android:textColor' "$work/dec/res/values/styles.xml"
+check "fix-log reports the removal" grep -q 'removed private framework style items: magnifierVerticalOffset pathColor' "$work/fixlog"
 
 # fails loudly when the Additional settings screen is missing
 mkdec "$work/bad"

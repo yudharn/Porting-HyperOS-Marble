@@ -5,13 +5,16 @@ Works on an apktool-decoded Settings tree (text XML):
   * adds the com.thermalzk.ThermalProfiles <activity> to AndroidManifest.xml
   * adds a "PerApp Thermal Profiles" <Preference> with the intent to the
     "Additional settings" screen XML
-  * replaces private @android:drawable references that make aapt2 refuse the
-    rebuild (the MIUI numberpicker array) with a public drawable
+  * prefixes every framework reference with * (@*android: / ?*android:) so
+    aapt2 does not reject private framework resources
+  * --fix-log: reads a failed apktool log and removes style items that use
+    private framework attributes (android:attr/... cannot be starred)
 
 The smali classes (settings_smali/com/thermalzk) are copied into a smali dir by
 the caller. Exits non-zero when a target is missing, so the build fails loudly.
 
-  settings_zk_patch.py --decoded DIR [--string-name additional_settings]
+  settings_zk_patch.py --decoded DIR
+  settings_zk_patch.py --decoded DIR --fix-log APKTOOL_LOG
 """
 
 import argparse
@@ -108,12 +111,51 @@ def fix_private_drawables(d):
                 n += 1
     print("made framework references private-safe in %d file(s)" % n)
 
+PRIVATE_ATTR = re.compile(r"style attribute 'android:attr/([A-Za-z0-9_]+)' is private")
+
+
+def fix_aapt2_log(d, logpath):
+    """Remove style items that reference private framework attributes."""
+    try:
+        text = open(logpath, encoding="utf-8", errors="replace").read()
+    except OSError as e:
+        raise SystemExit("ERROR: cannot read %s: %s" % (logpath, e))
+    attrs = sorted(set(PRIVATE_ATTR.findall(text)))
+    if not attrs:
+        print("no private framework style attribute in the log")
+        return 0
+    removed = 0
+    for dp, _ds, fs in os.walk(os.path.join(d, "res")):
+        for f in sorted(fs):
+            if not f.endswith(".xml"):
+                continue
+            p = os.path.join(dp, f)
+            try:
+                s = open(p, encoding="utf-8").read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            t = s
+            for attr in attrs:
+                t = re.sub(r'\s*<item name="android:%s">.*?</item>' % re.escape(attr),
+                           "", t, flags=re.S)
+            if t != s:
+                removed += len(attrs)
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write(t)
+    print("removed private framework style items: %s" % " ".join(attrs))
+    return len(attrs)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--decoded", required=True)
+    ap.add_argument("--fix-log", default=None,
+                    help="apktool log of a failed rebuild: drop private framework style items")
     a = ap.parse_args()
     if not os.path.isdir(a.decoded):
         raise SystemExit("ERROR: %s is not a directory" % a.decoded)
+    if a.fix_log:
+        return 0 if fix_aapt2_log(a.decoded, a.fix_log) >= 0 else 1
     add_activity(a.decoded)
     add_preference(a.decoded)
     fix_private_drawables(a.decoded)
