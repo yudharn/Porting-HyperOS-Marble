@@ -57,6 +57,40 @@ jobs:
           echo "Downloaded: $(ls -lh "$out")"
           echo "apk_path=$out" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare signing key
+        # Optional platform keystore (repo secrets), so the patched Settings can
+        # actually replace the platform-signed system Settings and the overlay
+        # matches its target:
+        #   PLATFORM_KEYSTORE_B64, PLATFORM_KEYSTORE_PASSWORD,
+        #   PLATFORM_KEY_ALIAS, PLATFORM_KEY_PASSWORD
+        # Without them a throwaway debug key is used and the Settings APK cannot
+        # replace the system one (the overlay still works from product/overlay).
+        env:
+          PLATFORM_KEYSTORE_B64: ${{ secrets.PLATFORM_KEYSTORE_B64 }}
+          PLATFORM_KEYSTORE_PASSWORD: ${{ secrets.PLATFORM_KEYSTORE_PASSWORD }}
+          PLATFORM_KEY_ALIAS: ${{ secrets.PLATFORM_KEY_ALIAS }}
+          PLATFORM_KEY_PASSWORD: ${{ secrets.PLATFORM_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PLATFORM_KEYSTORE_B64" ]; then
+            printf '%s' "$PLATFORM_KEYSTORE_B64" | base64 -d > /tmp/sign.jks
+            echo "KS=/tmp/sign.jks" >> "$GITHUB_ENV"
+            echo "KS_PASS=$PLATFORM_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$PLATFORM_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASS=$PLATFORM_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGN_LABEL=platform key (from secrets)" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -keystore /tmp/sign.jks -storepass ydosdebug -keypass ydosdebug \
+              -alias ydos -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=YDOS Debug, O=YDOS, C=ID" >/dev/null 2>&1
+            echo "KS=/tmp/sign.jks" >> "$GITHUB_ENV"
+            echo "KS_PASS=ydosdebug" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=ydos" >> "$GITHUB_ENV"
+            echo "KEY_PASS=ydosdebug" >> "$GITHUB_ENV"
+            echo "SIGN_LABEL=throwaway debug key (no PLATFORM_KEYSTORE_B64 secret)" >> "$GITHUB_ENV"
+            echo "::warning::No PLATFORM_KEYSTORE_B64 secret: the APKs are signed with a throwaway debug key. The Settings APK will NOT replace a platform-signed system Settings (do not push it into the ROM), only the overlay is usable."
+          fi
+
       - name: Generate YDOS logo overlay source
         run: |
           python3 scripts/ydos_branding.py \
@@ -70,14 +104,11 @@ jobs:
           java -jar /tmp/apktool.jar b -o /tmp/YdosSettingsOverlay-unsigned.apk
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n1)
           echo "build-tools: $bt"
-          keytool -genkeypair -keystore /tmp/ydos.jks -storepass ydosdebug -keypass ydosdebug \
-            -alias ydos -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=YDOS Debug, O=YDOS, C=ID" >/dev/null 2>&1
-          "$bt/apksigner" sign --ks /tmp/ydos.jks --ks-pass pass:ydosdebug \
-            --key-pass pass:ydosdebug --ks-key-alias ydos \
+          "$bt/apksigner" sign --ks "$KS" --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KEY_PASS" --ks-key-alias "$KEY_ALIAS" \
             --out /tmp/YdosSettingsOverlay.apk /tmp/YdosSettingsOverlay-unsigned.apk
           "$bt/apksigner" verify /tmp/YdosSettingsOverlay.apk
-          echo "Built YdosSettingsOverlay.apk: $(ls -lh /tmp/YdosSettingsOverlay.apk)"
+          echo "Built YdosSettingsOverlay.apk ($SIGN_LABEL): $(ls -lh /tmp/YdosSettingsOverlay.apk)"
 
       - name: Patch Settings APK logo (zip-level, no rebuild)
         run: |
@@ -91,11 +122,12 @@ jobs:
           set -euo pipefail
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n1)
           "$bt/zipalign" -f -p 4 /tmp/settings_patched.apk /tmp/settings_aligned.apk
-          "$bt/apksigner" sign --ks /tmp/ydos.jks --ks-pass pass:ydosdebug \
-            --key-pass pass:ydosdebug --ks-key-alias ydos \
+          "$bt/apksigner" sign --ks "$KS" --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KEY_PASS" --ks-key-alias "$KEY_ALIAS" \
             --v1-signing-enabled true --v2-signing-enabled true \
             --out "${{ github.event.inputs.output_name }}" /tmp/settings_aligned.apk
           "$bt/apksigner" verify --verbose "${{ github.event.inputs.output_name }}"
+          echo "Signed with: $SIGN_LABEL"
 
       - name: Upload patched Settings APK as artifact
         uses: actions/upload-artifact@v4
@@ -117,12 +149,14 @@ jobs:
           echo ""
           echo "**Input:** ${{ github.event.inputs.settings_apk_url }}"
           echo "**Output:** ${{ github.event.inputs.output_name }}"
+          echo "**Signing:** $SIGN_LABEL"
           echo ""
           echo "Artifacts:"
           echo "- \`patched-settings-apk\`: Settings APK with the About phone logo swapped to Xiaomi YDOS"
           echo "- \`ydos-settings-overlay\`: YdosSettingsOverlay.apk (RRO overlay, same logo, no Settings change)"
           echo ""
-          echo "Both are signed with a throwaway debug key. For a system Settings"
-          echo "replacement, re-sign with the ROM platform key; the overlay works"
-          echo "from product/overlay with any key. The version line under the logo"
-          echo "is set at runtime by ro.miui.cust_incremental (the port sets \"By Yudharn\")."
+          echo "Use the overlay (\`product/overlay/\`) unless the Settings APK is signed"
+          echo "with the ROM platform key: replacing a system Settings with another"
+          echo "signature makes Settings disappear / force close after reboot."
+          echo "The version line under the logo is set at runtime by"
+          echo "ro.miui.cust_incremental (the port sets \"By Yudharn\")."
