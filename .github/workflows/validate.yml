@@ -110,6 +110,9 @@ jobs:
       - name: CorePatch bundled module regression test
         run: bash tests/test_corepatch.sh
 
+      - name: MIUISystemUIPlugin HyperOS 3/4 default install regression test
+        run: bash tests/test_systemui_plugin.sh
+
       - name: Repack verification regression test
         # Ubuntu's erofs-utils 1.7.1 is built without libselinux, so it has no
         # --fs-config-file/--file-contexts. Use the same static build as the port

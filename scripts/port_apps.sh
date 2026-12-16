@@ -4,13 +4,15 @@
 #  (sourced by port.sh; functions only)
 #
 #  Default (no workflow input/option):
-#    YOUTUBE_APK       -> com.google.android.youtube            (Morphe YouTube, always installed)
-#    YOUTUBE_MUSIC_APK -> app.morphe.android.apps.youtube.music (Morphe YouTube Music, always installed)
-#    GALLERY_APK       -> com.miui.gallery     (empty = use the donor/base gallery)
+#    MIUISystemUIPlugin -> miui.systemui.plugin (HyperOS 3 or HyperOS 4 bundled APK, always installed)
+#    YOUTUBE_APK        -> com.google.android.youtube            (Morphe YouTube, always installed)
+#    YOUTUBE_MUSIC_APK  -> app.morphe.android.apps.youtube.music (Morphe YouTube Music, always installed)
+#    GALLERY_APK        -> com.miui.gallery     (empty = use the donor/base gallery)
 #    MEDIAEDITOR_APK   -> com.miui.mediaeditor (empty = not installed; debloat removes it)
 #    CAMERA_APK        -> com.android.camera   (default Camera 6.7.000070.0)
 #
-#  APPS_FROM_URL=false turns the URL installs off. An empty URL (GALLERY_APK="") = skip just that app.
+#  APPS_FROM_URL=false turns the URL installs off (MIUISystemUIPlugin is separate and always installed).
+#  An empty URL (GALLERY_APK="") = skip just that app.
 #  .apk or a bundle (.apkm/.xapk/.apks, base + all splits installed).
 #
 #  How it works per app:
@@ -147,6 +149,66 @@ apps_install() {
     ok "Apps: $label ($pkg) -> $dir  [old $(( old / 1048576 )) MB -> new $(( new / 1048576 )) MB, $nlib native libs]"
     if [[ $dir == */priv-app/* ]]; then apps_privapp_allowlist "$apk" "$pkg" "$dir"; fi
     rm -rf "$tmp"
+}
+
+# The donor HyperOS major version decides which bundled MIUISystemUIPlugin is installed:
+# HyperOS 3 -> prebuilts/MIUISystemUIPlugin/HyperOS3-MIUISystemUIPlugin.apk
+# HyperOS 4 -> prebuilts/MIUISystemUIPlugin/HyperOS4-MIUISystemUIPlugin.apk
+# Prints "<major>|<where the version came from>" or returns 1 when no version/SDK is found.
+# Only donor partitions (P_FS) are read; the base ROM is never used for this choice.
+donor_hyperos_major() {
+    local f key v sdk
+    for key in ro.mi.os.version.incremental ro.mi.os.version.name ro.miui.ui.version.name; do
+        for f in "$P_FS/mi_ext/etc/build.prop" "$P_FS/product/etc/build.prop" \
+                 "$P_FS/system/system/build.prop" "$P_FS/system_ext/etc/build.prop"; do
+            [[ -f $f ]] || continue
+            v=$(get_prop "$f" "$key")
+            [[ -n $v ]] || continue
+            case ${v^^} in
+                OS4|OS4.*|HYPEROS*4*|4|4.*)
+                    printf '4|%s %s=%s\n' "${f#"$P_FS"/}" "$key" "$v"; return 0 ;;
+                OS3|OS3.*|HYPEROS*3*|3|3.*)
+                    printf '3|%s %s=%s\n' "${f#"$P_FS"/}" "$key" "$v"; return 0 ;;
+            esac
+        done
+    done
+    sdk=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
+    case $sdk in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    if (( sdk >= 37 )); then
+        printf '4|system/system/build.prop ro.build.version.sdk=%s (fallback; donor OS version prop missing)\n' "$sdk"
+    else
+        printf '3|system/system/build.prop ro.build.version.sdk=%s (fallback; donor OS version prop missing)\n' "$sdk"
+    fi
+}
+
+# Always installed (no workflow input/toggle): replace the donor MIUISystemUIPlugin with the
+# matching bundled APK for HyperOS 3 or HyperOS 4. Runs after debloat/devices and independently
+# of APPS_FROM_URL. A missing/unknown version or package mismatch fails the build loudly.
+systemui_plugin_install() {
+    local pick major source src pkg found
+    if ! pick=$(donor_hyperos_major); then
+        die "MIUISystemUIPlugin: cannot determine donor HyperOS version (looked for ro.mi.os.version.incremental/name, ro.miui.ui.version.name, ro.build.version.sdk); refusing to install the wrong plugin"
+    fi
+    major=${pick%%|*}
+    source=${pick#*|}
+    src="$SCRIPT_DIR/../prebuilts/MIUISystemUIPlugin/HyperOS${major}-MIUISystemUIPlugin.apk"
+    if [[ ! -s $src ]]; then
+        die "MIUISystemUIPlugin: bundled HyperOS $major APK missing ($src)"
+    fi
+    src=$(readlink -f "$src")
+    pkg=$(python3 "$SCRIPT_DIR/apk_index.py" --apk "$src")
+    if [[ $pkg != "miui.systemui.plugin" ]]; then
+        die "MIUISystemUIPlugin: bundled HyperOS $major APK has package '${pkg:-unreadable}', expected miui.systemui.plugin ($src)"
+    fi
+    log "MIUISystemUIPlugin: donor HyperOS $major ($source) -> $(basename "$src")"
+    apps_install systemui_plugin miui.systemui.plugin "$src" product/app/MIUISystemUIPlugin
+    found=$(python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null | awk -F'\t' -v p=miui.systemui.plugin '$1 == p {print $2; exit}' || true)
+    if [[ -z $found ]]; then
+        die "MIUISystemUIPlugin: miui.systemui.plugin is not present after install"
+    fi
+    ok "MIUISystemUIPlugin: HyperOS $major plugin installed at $found"
 }
 
 apps_from_url() {

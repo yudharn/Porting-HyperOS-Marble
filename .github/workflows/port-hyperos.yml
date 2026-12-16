@@ -176,7 +176,7 @@ env:
   ARCH64_RUNTIME: auto         # auto = donor detected 64-bit-only -> overlay base 32-bit linker+libs into /system | off = keep donor runtime | base32 = force overlay (input arch64_runtime overrides)
   GMS_FROM_BASE: auto          # auto = donor without gms/gsf/Play Store -> copy from the base product | true = always fill in | false = off
   GMS_SCOPE: core              # core = gms + gsf + vending + support apps | all = every com.google.android.* (except WebView/Chrome/keyboards)
-  APPS_FROM_URL: "true"        # install default YouTube/YouTube Music and replace MiuiGallery/MiMediaEditor/MiuiCamera from URLs (empty URL = skip that app)
+  APPS_FROM_URL: "true"        # install default YouTube/YouTube Music and replace MiuiGallery/MiMediaEditor/MiuiCamera from URLs (empty URL = skip that app); MIUISystemUIPlugin is always installed separately
   BROWSER_FALLBACK: auto       # auto = donor ROM (after debloat) without a browser -> install Chrome | true = always | false = off
   CHROME_APK: "https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/com.android.chrome.apkm"               # Chrome APK URL (com.android.chrome; .apkm/.xapk bundles also work). Empty = try Chrome from the base ROM
   CHROME_FROM_BASE: "true"     # CHROME_APK empty -> copy Chrome from the base product if present
