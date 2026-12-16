@@ -215,6 +215,25 @@ set_port_prop() {
     [[ $n -gt 0 ]] || log "prop: $key is already $val"
 }
 
+# sync_security_patch: the framework (system) and the vendor blobs show one
+# security patch date. The vendor comes from the base, so
+# ro.vendor.build.security_patch would keep the base date while
+# ro.build.version.security_patch shows the donor's. Copy the donor value into
+# every build.prop that defines the vendor key.
+sync_security_patch() {
+    local val target
+    val=$(get_prop "$P_FS/product/etc/build.prop" ro.build.version.security_patch)
+    [[ -n $val ]] || val=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.security_patch)
+    if [[ -z $val ]]; then
+        warn "security patch: ro.build.version.security_patch not found -> vendor date left as is"
+        return 0
+    fi
+    target="$P_FS/vendor/build.prop"
+    [[ -f $target ]] || target="$B_FS/vendor/build.prop"
+    set_port_prop ro.vendor.build.security_patch "$val" "$target"
+    ok "security patch: vendor date -> $val (same as ro.build.version.security_patch)"
+}
+
 material_props() {
     local mode=${MATERIAL_PROPS,,} sdk blur kv
     case $mode in
