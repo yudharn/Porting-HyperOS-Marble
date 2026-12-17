@@ -196,9 +196,13 @@ def main():
         return 2
     paths = [el.get("{%s}pathData" % ANDROID_NS) for el in root.iter()
              if el.tag.rsplit("}", 1)[-1] == "path"]
-    if root.tag.rsplit("}", 1)[-1] != "vector" or len(paths) != 2 or not all(paths):
-        print("ERROR: %s must be a vector drawable with two paths" % a.logo)
+    if root.tag.rsplit("}", 1)[-1] != "vector" or len(paths) < 2 or not all(paths):
+        print("ERROR: %s must be a vector drawable with at least two paths" % a.logo)
         return 2
+    # The Settings vector only has one path per word: merge the extra outlines
+    # (the "By Yudharn" subtitle) into the last word so none is lost.
+    if len(paths) > 2:
+        paths = [paths[0], " ".join(paths[1:])]
     vw = float(root.get("{%s}viewportWidth" % ANDROID_NS))
     vh = float(root.get("{%s}viewportHeight" % ANDROID_NS))
 

@@ -336,7 +336,7 @@ The default build is unchanged (`off`). The build log lists what was applied and
 
 About phone shows a **Xiaomi YDOS** logo. This is always applied and has no workflow input, env switch or toggle.
 
-- **Logo:** the About phone title is not a string resource. `MiuiVersionCard` draws it from `res/drawable*/xiaomi_os_logo*` (normal, `_new`, `_new_lite`, and the `drawable-night-*` variants). The port scans the donor `Settings.apk`, keeps each variant's fill colors (so the dark/light/lite versions stay readable), and builds a small static RRO (`YdosSettingsOverlay.apk`, package `com.ydos.settings.overlay`, target `com.android.settings`) that replaces those drawable names with the `Xiaomi YDOS` vector from `scripts/ydos_logo.xml`. The overlay is installed in `product/overlay` and signed with the build's test key; `Settings.apk` itself is not modified, so its platform signature stays intact.
+- **Logo:** the About phone title is not a string resource. `MiuiVersionCard` draws it from `res/drawable*/xiaomi_os_logo*` (normal, `_new`, `_new_lite`, and the `drawable-night-*` variants). The port scans the donor `Settings.apk`, keeps each variant's fill colors (so the dark/light/lite versions stay readable), and builds a small static RRO (`YdosSettingsOverlay.apk`, package `com.ydos.settings.overlay`, target `com.android.settings`) that replaces those drawable names with the `Xiaomi YDOS` vector from `scripts/ydos_logo.xml` (plus a small centered `By Yudharn` subtitle outline in the accent color). The overlay is installed in `product/overlay` and signed with the build's test key; `Settings.apk` itself is not modified, so its platform signature stays intact.
 - **Version line:** not touched. HyperOS 4 shows `ro.miui.cust_incremental` as the OS version ("Versi OS"), so the old `By Yudharn` write there replaced the real version with `ByYudharn.D02`. The donor's value is left as-is so the correct OS version is displayed.
 - **Checks and limits:** the build logs every replaced drawable and **fails the build** (`die`) if the brand cannot be applied: no `Settings.apk` is found, no `xiaomi_os_logo*` drawable exists, or the overlay cannot be built/signed/verified. Removing the call or the overlay in a fork makes the build stop instead of producing an unbranded ROM. The branding is also a license condition (`LICENSE.txt`): forks and redistributed builds must keep it visible. HyperOS 4 donor Settings (`OS4.0.27.0.XFRCNXM`) was extracted and inspected to confirm the five drawable entries; HyperOS 3 uses the same Settings resource, but a HyperOS 3 `Settings.apk` has not been inspected locally. There has been no on-device flash test yet.
 
@@ -526,7 +526,7 @@ scripts/apk_shared_libs.py           finds 64-bit-only multiArch shared-library 
 scripts/apk_bundle.py                unpacks an .apkm/.apks/.xapk bundle (base + splits)
 scripts/rom_branding.py              finds "by xiaomi.eu" in app resources and builds the overlay that renames it
 scripts/ydos_branding.py             builds the Xiaomi YDOS About phone logo overlay source from the donor Settings drawables
-scripts/ydos_logo.xml                "Xiaomi YDOS" vector logo used by the always-on branding
+scripts/ydos_logo.xml                "Xiaomi YDOS" vector logo (with the small "By Yudharn" subtitle) used by the always-on branding
 scripts/apk_perms.py                 lists the permissions an APK asks for (builds the privapp allowlist)
 scripts/update-binary.in             fallback installer (when not using the base META-INF)
 debloat_packages.txt                 the debloat list

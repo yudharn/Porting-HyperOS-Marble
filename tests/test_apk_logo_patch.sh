@@ -124,11 +124,11 @@ while pos + 8 <= len(data):
             if name == "vector" and strings[an] == "viewportWidth":
                 assert abs(struct.unpack("<f", struct.pack("<I", dv))[0] - 500.0) < 0.01, "viewportWidth not patched"
             if name == "vector" and strings[an] == "viewportHeight":
-                assert abs(struct.unpack("<f", struct.pack("<I", dv))[0] - 71.0) < 0.01, "viewportHeight not patched"
+                assert abs(struct.unpack("<f", struct.pack("<I", dv))[0] - 110.0) < 0.01, "viewportHeight not patched"
     pos += s
 colors = yb.vector_colors(data)
 assert colors == ["#FF000000", "#FF2655FF"], "path colors not preserved: %r" % (colors,)
-print("patched AXML verified: YDOS paths, viewport 500x71, colors preserved")
+print("patched AXML verified: YDOS paths, viewport 500x110, colors preserved")
 PY
 check "patched AXML reads back as a valid YDOS vector" true
 

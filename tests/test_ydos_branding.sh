@@ -160,6 +160,10 @@ check "overlay light lite logo stays dark" \
     grep -q 'android:fillColor="#FF000000"' "$src/res/drawable/xiaomi_os_logo_new_lite.xml"
 check "overlay night lite logo uses target night color" \
     grep -q 'android:fillColor="#FF202020"' "$src/res/drawable-night-v8/xiaomi_os_logo_new_lite.xml"
+check "overlay logo has three outlines (Xiaomi, YDOS, By Yudharn)" \
+    test "$(grep -c 'pathData=' "$src/res/drawable/xiaomi_os_logo.xml")" -eq 3
+check "overlay logo subtitle reuses the accent color" \
+    bash -c "test \$(grep -c 'fillColor=\"#FF2655FF\"' '$src/res/drawable/xiaomi_os_logo.xml') -eq 2"
 check "overlay logo pathData is the YDOS outline" \
     python3 - "$repo/scripts/ydos_logo.xml" "$src/res/drawable/xiaomi_os_logo.xml" <<'PY'
 import re, sys

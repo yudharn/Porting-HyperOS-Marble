@@ -9,6 +9,10 @@ names pointing at scripts/ydos_logo.xml. The target vector's path colors are
 preserved so the light/night and blur/lite variants stay readable. The original
 Settings.apk is not modified, so its platform signature stays intact.
 
+The logo has three outlines: "Xiaomi", "YDOS" and the small centered
+"By Yudharn" subtitle. The first two take the target's two colors, the subtitle
+reuses the second (accent) color.
+
   ydos_branding.py --settings Settings.apk --out OVERLAY_SRC
 """
 import argparse
@@ -168,12 +172,12 @@ def main():
         print("ERROR: %s is not valid XML: %s" % (LOGO, e))
         return 1
     paths = [el for el in root.iter() if el.tag.rsplit("}", 1)[-1] == "path"]
-    if (root.tag.rsplit("}", 1)[-1] != "vector" or len(paths) != 2
+    if (root.tag.rsplit("}", 1)[-1] != "vector" or len(paths) != 3
             or not all(el.get("{%s}pathData" % ANDROID_NS) for el in paths)):
-        print("ERROR: %s must be a vector drawable with two path outlines" % LOGO)
+        print("ERROR: %s must be a vector drawable with three path outlines" % LOGO)
         return 1
-    if len(FILL.findall(logo)) != 2:
-        print("ERROR: %s must have two fillColor attributes" % LOGO)
+    if len(FILL.findall(logo)) != 3:
+        print("ERROR: %s must have three fillColor attributes" % LOGO)
         return 1
 
     try:
@@ -206,7 +210,9 @@ def main():
             colors = [colors[0], colors[0]]
         else:
             colors = colors[:2]
-        it = iter(colors)
+        # three outlines, two target colors: the "By Yudharn" subtitle reuses
+        # the accent color of the "YDOS" word
+        it = iter([colors[0], colors[1], colors[1]])
         colored = FILL.sub(lambda m: m.group(1) + next(it) + m.group(2), logo)
         d = os.path.join(a.out, "res", resdir)
         os.makedirs(d, exist_ok=True)
