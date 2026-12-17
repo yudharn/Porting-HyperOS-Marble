@@ -26,7 +26,7 @@ EXT4_PARTITIONS=${EXT4_PARTITIONS:-"vendor odm"}
 DISABLE_ENCRYPTION=${DISABLE_ENCRYPTION:-true}
 RW_MOUNT=${RW_MOUNT:-true}
 DISABLE_AVB=${DISABLE_AVB:-true}
-DEBUG_ADB=${DEBUG_ADB:-true}
+DEBUG_ADB=${DEBUG_ADB:-false}
 DEVICE_ANTI=${DEVICE_ANTI:-}                 # the phone's 'fastboot getvar anti' value; empty = check skipped (warning only)
 SUPER_SIZE=${SUPER_SIZE:-auto}
 REPLACE_FROM_BASE=${REPLACE_FROM_BASE:-"device_features displayconfig overlay camera misound biometric"}
@@ -1165,7 +1165,7 @@ patch_props() {
 
     if is_true "$DEBUG_ADB"; then
         local sp="$P_FS/system/system/build.prop"
-        log "debug: adb enabled from boot (remove DEBUG_ADB for a release build)"
+        log "debug: adb enabled from boot (DEBUG_ADB=true, for logcat during a bootloop)"
         set_prop "$sp" ro.adb.secure 0
         set_prop "$sp" persist.sys.usb.config mtp,adb
         set_prop "$sp" persist.service.adb.enable 1
