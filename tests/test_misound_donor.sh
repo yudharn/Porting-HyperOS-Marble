@@ -30,6 +30,8 @@ PY
 # The misound branch still exists, but only runs when the list asks for it.
 check "app_from_base MiSound is still available as an explicit opt-in" \
     grep -q 'app_from_base MiSound' "$repo/scripts/port.sh"
+check "port.sh reports the kept donor MiSound in the build log" \
+    grep -q 'MiSound: donor copy kept' "$repo/scripts/port.sh"
 
 # Functional check: app_from_base replaces the donor folder only when called.
 work=$(mktemp -d)

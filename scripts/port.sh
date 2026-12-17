@@ -1446,7 +1446,7 @@ eu_fixes() {
 }
 
 patch_port_resources() {
-    local item f src
+    local item f src ms
     DEBLOAT_KEEP=$(debloat_keep)
     if [[ -n $GBOARD_APK ]]; then
         add_gboard
@@ -1488,6 +1488,15 @@ patch_port_resources() {
             *) warn "REPLACE_FROM_BASE: unknown item '$item'" ;;
         esac
     done
+    # MiSound is not in the default list: report which copy ends up in the ROM
+    if ! in_list misound "$REPLACE_FROM_BASE"; then
+        ms=$(find "$P_FS/product" -mindepth 2 -maxdepth 2 -type d -path "$P_FS/product/*app/*" -name MiSound 2>/dev/null | head -n1)
+        if [[ -n $ms ]]; then
+            log "MiSound: donor copy kept (${ms#"$P_FS"/})"
+        else
+            warn "MiSound: the donor has no MiSound app and the base copy is not used (REPLACE_FROM_BASE has no misound)"
+        fi
+    fi
 
     if [[ $DEBLOAT_PRESET == safe ]]; then
         local d freed=0 sz
