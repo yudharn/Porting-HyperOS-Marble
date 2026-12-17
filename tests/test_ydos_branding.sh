@@ -2,9 +2,10 @@
 # Regression test for the always-on Xiaomi YDOS About phone brand.
 #
 # ydos_branding() replaces the Settings About phone logo drawables
-# (xiaomi_os_logo*) with a static RRO overlay and sets ro.miui.cust_incremental
-# to "By Yudharn" without modifying Settings.apk. "By Yudharn" has no version
-# digits, so getSimpleOSVersion()'s four-part regex leaves it unchanged.
+# (xiaomi_os_logo*) with a static RRO overlay without modifying Settings.apk.
+# The OS version line (ro.miui.cust_incremental) is intentionally NOT
+# overridden: HyperOS 4 shows it as the OS version, so "By Yudharn" there
+# would hide the real version.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -116,36 +117,33 @@ apk_tool() {
 }
 apk_sign() { return 0; }
 
-# A: default behavior (no YDOS env input): small line + overlay applied, colors kept
+# A: default behavior (no YDOS env input): overlay applied, colors kept, the
+# version line is NOT overridden
 make_case "$work/a"
-# stale values in earlier partitions must be synced to the same write-once value
+# pre-existing values must be left alone: the build no longer writes this prop
 printf 'ro.system_ext.test=1\nro.miui.cust_incremental=stale\n' > "$work/a/p/system_ext/etc/build.prop"
 printf 'ro.base.vendor=1\nro.miui.cust_incremental=stale-vendor\n' > "$work/a/b/vendor/build.prop"
 ydos_branding > "$work/a.out" 2>&1
-val=$(get_prop "$work/a/p/product/etc/build.prop" ro.miui.cust_incremental)
-check "default on: small line prop written as By Yudharn" test "$val" = "By Yudharn"
-check "default on: small line has no four-part version for the regex to strip" \
-    bash -c "! printf '%s' '$val' | grep -qE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+'"
-check "default on: small line has no hidden zero-width guard" \
-    bash -c "! printf '%s' '$val' | grep -q $'\u200c'"
+check "default on: version line not written to product build.prop" \
+    bash -c "! grep -q '^ro.miui.cust_incremental=' '$work/a/p/product/etc/build.prop'"
 check "default on: product build.prop still has unrelated prop" \
     grep -q '^ro.product.test=1$' "$work/a/p/product/etc/build.prop"
 check "default on: product build.prop still has original version prop" \
     grep -q '^ro.mi.os.version.incremental=OS4.0.27.0.XFRCNXM$' "$work/a/p/product/etc/build.prop"
-check "default on: system_ext stale key synced" \
-    test "$(get_prop "$work/a/p/system_ext/etc/build.prop" ro.miui.cust_incremental)" = "$val"
+check "default on: system_ext version line left untouched" \
+    test "$(get_prop "$work/a/p/system_ext/etc/build.prop" ro.miui.cust_incremental)" = "stale"
 check "default on: system_ext unrelated prop kept" \
     grep -q '^ro.system_ext.test=1$' "$work/a/p/system_ext/etc/build.prop"
-check "default on: vendor stale key synced" \
-    test "$(get_prop "$work/a/b/vendor/build.prop" ro.miui.cust_incremental)" = "$val"
+check "default on: vendor version line left untouched" \
+    test "$(get_prop "$work/a/b/vendor/build.prop" ro.miui.cust_incremental)" = "stale-vendor"
 check "default on: vendor unrelated prop kept" \
     grep -q '^ro.base.vendor=1$' "$work/a/b/vendor/build.prop"
 check "default on: overlay copied to product/overlay" \
     test -s "$work/a/p/product/overlay/YdosSettingsOverlay.apk"
-check "default on: log says small line changed" grep -q "About phone small line -> 'By Yudharn'" "$work/a.out"
+check "default on: log does not claim a version line change" \
+    bash -c "! grep -q 'small line' '$work/a.out'"
 check "default on: log says overlay installed" grep -q "About phone logo 'Xiaomi YDOS' (Settings.apk untouched)" "$work/a.out"
 check "default on: verified log" grep -q 'YDOS branding: verified' "$work/a.out"
-check "default on: not logged as partial" bash -c "! grep -q 'applied partially' '$work/a.out'"
 src="$WORK/ydos_overlay_src"
 check "overlay manifest targets Settings as a static overlay" \
     grep -q 'android:targetPackage="com.android.settings" android:isStatic="true"' "$src/AndroidManifest.xml"
@@ -170,27 +168,25 @@ got = re.findall(r'pathData="([^"]+)"', open(sys.argv[2]).read())
 assert got and got[0] == want, (len(want), got[:1])
 PY
 
-# B: product build.prop missing -> fall back to system/system/build.prop; no trailing newline safe
+# B: product build.prop missing -> the overlay is independent of build.prop
 make_case "$work/b"
 rm -f "$work/b/p/product/etc/build.prop"
 printf 'ro.build.version.sdk=37\nro.mi.os.version.incremental=OS4.0.27.0.XFRCNXM' > "$work/b/p/system/system/build.prop"
 ydos_branding > "$work/b.out" 2>&1
-check "fallback target: system build.prop used" \
-    test "$(get_prop "$work/b/p/system/system/build.prop" ro.miui.cust_incremental)" = "By Yudharn"
-check "fallback target: no trailing newline keeps last prop" \
-    grep -q '^ro.mi.os.version.incremental=OS4.0.27.0.XFRCNXM$' "$work/b/p/system/system/build.prop"
-check "fallback target: success logged" grep -q "About phone small line -> 'By Yudharn'" "$work/b.out"
+check "no product build.prop: overlay still installed" \
+    test -s "$work/b/p/product/overlay/YdosSettingsOverlay.apk"
+check "no product build.prop: system build.prop not modified" \
+    bash -c "! grep -q '^ro.miui.cust_incremental=' '$work/b/p/system/system/build.prop'"
+check "no product build.prop: success logged" grep -q 'YDOS branding: verified' "$work/b.out"
 
-# C: both build.prop targets missing -> warn + hard fail (branding is mandatory)
+# C: both build.prop targets missing -> branding still succeeds (only the logo matters)
 make_case "$work/c"
 rm -f "$work/c/p/product/etc/build.prop" "$work/c/p/system/system/build.prop"
-ydos_branding > "$work/c.out" 2>&1 || true
-check "missing target: warns small line untouched" \
-    grep -q 'neither product/etc/build.prop nor system/system/build.prop exists.*small line NOT changed' "$work/c.out"
-check "missing target: no success log for small line" \
-    bash -c "! grep -q 'small line ->' '$work/c.out'"
-check "missing target: overlay applied but build still dies" \
-    bash -c "test -s '$work/c/p/product/overlay/YdosSettingsOverlay.apk' && grep -q 'DIE YDOS branding: not applied (line=0 logo=1)' '$work/c.out'"
+ydos_branding > "$work/c.out" 2>&1
+check "missing build.prop: overlay applied" test -s "$work/c/p/product/overlay/YdosSettingsOverlay.apk"
+check "missing build.prop: version line not mentioned" \
+    bash -c "! grep -q 'cust_incremental' '$work/c.out'"
+check "missing build.prop: success logged" grep -q 'YDOS branding: verified' "$work/c.out"
 
 # D: no Settings.apk -> warns + hard fail
 make_case "$work/d"
@@ -199,7 +195,7 @@ ydos_branding > "$work/d.out" 2>&1 || true
 check "missing Settings: warns" grep -q 'Settings.apk not found' "$work/d.out"
 check "missing Settings: no overlay copied" test ! -e "$work/d/p/product/overlay/YdosSettingsOverlay.apk"
 check "missing Settings: no logo success line" bash -c "! grep -q \"About phone logo 'Xiaomi YDOS'\" '$work/d.out'"
-check "missing Settings: build dies" grep -q 'DIE YDOS branding: not applied (line=1 logo=0)' "$work/d.out"
+check "missing Settings: build dies" grep -q 'DIE YDOS branding: not applied (logo=0)' "$work/d.out"
 
 # E: Settings.apk without xiaomi_os_logo drawable -> warns + hard fail
 make_case "$work/e"
@@ -210,7 +206,7 @@ check "no logo resource: warns about untouched logo" \
     grep -q 'xiaomi_os_logo drawable not found.*About phone logo NOT changed' "$work/e.out"
 check "no logo resource: no overlay copied" test ! -e "$work/e/p/product/overlay/YdosSettingsOverlay.apk"
 check "no logo resource: no logo success line" bash -c "! grep -q \"About phone logo 'Xiaomi YDOS'\" '$work/e.out'"
-check "no logo resource: build dies" grep -q 'DIE YDOS branding: not applied (line=1 logo=0)' "$work/e.out"
+check "no logo resource: build dies" grep -q 'DIE YDOS branding: not applied (logo=0)' "$work/e.out"
 
 # F: overlay build failure -> loud warning + hard fail
 make_case "$work/f"
@@ -218,7 +214,7 @@ apk_tool() { echo 'aapt2 simulated failure' > "$WORK/apktool.log"; return 1; }
 ydos_branding > "$work/f.out" 2>&1 || true
 check "build failure: warns" grep -q 'overlay build failed.*About phone logo NOT changed' "$work/f.out"
 check "build failure: no overlay copied" test ! -e "$work/f/p/product/overlay/YdosSettingsOverlay.apk"
-check "build failure: build dies" grep -q 'DIE YDOS branding: not applied (line=1 logo=0)' "$work/f.out"
+check "build failure: build dies" grep -q 'DIE YDOS branding: not applied (logo=0)' "$work/f.out"
 
 # restore success stubs
 apk_tool() {
@@ -235,7 +231,7 @@ chmod +x "$work/g/bin/apksigner"
 ydos_branding > "$work/g.out" 2>&1 || true
 check "verify failure: warns" grep -q 'overlay was not signed/verified.*About phone logo NOT changed' "$work/g.out"
 check "verify failure: no overlay copied" test ! -e "$work/g/p/product/overlay/YdosSettingsOverlay.apk"
-check "verify failure: build dies" grep -q 'DIE YDOS branding: not applied (line=1 logo=0)' "$work/g.out"
+check "verify failure: build dies" grep -q 'DIE YDOS branding: not applied (logo=0)' "$work/g.out"
 
 # H: Settings in product/priv-app is found too, and no YDOS input/toggle exists in workflow
 make_case "$work/h"

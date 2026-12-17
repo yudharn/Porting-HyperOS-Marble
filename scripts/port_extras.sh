@@ -17,7 +17,7 @@
 #    cellbroadcast_from_base    donor without the cell broadcast receiver -> take the base one, issue #8
 #    files_from_base            bootanimation, VoiceTrigger (base A15), light props (HyperOS-Port-Python)
 #    rom_branding               "by xiaomi.eu" / "by %s" in About phone -> "by $ROM_AUTHOR" (RRO overlay)
-#    ydos_branding              always-on "Xiaomi YDOS" About phone logo + "By Yudharn" small line (RRO + prop)
+#    ydos_branding              always-on "Xiaomi YDOS" About phone logo (RRO)
 #    corepatch_install          install bundled CorePatch 1.1 APK unprivileged; warn if LSPosed/libxposed is absent
 # =============================================================================
 
@@ -571,32 +571,16 @@ rom_branding() {
 }
 
 # ------------------------------------------------------------------ Xiaomi YDOS About phone brand
-# Always on (no input/toggle): About phone shows the "Xiaomi YDOS" logo and
-# "By Yudharn" as the small line below it in the version card.
+# Always on (no input/toggle): About phone shows the "Xiaomi YDOS" logo.
 #
 # MiuiVersionCard draws the title from drawable/xiaomi_os_logo* (vector XML, not a
-# string) and fills the version TextView from MiuiAboutPhoneUtils.getSimpleOSVersion().
-# The logo is replaced by a static RRO overlay (Settings.apk stays untouched, platform
-# signature stays). The small line uses ro.miui.cust_incremental, which
-# getMiuiVersionInCard returns verbatim when non-empty before the four-part version
-# regex in getSimpleOSVersion; "By Yudharn" has no version number, so it is shown as-is.
+# string). The logo is replaced by a static RRO overlay (Settings.apk stays untouched,
+# platform signature stays). The version line is NOT touched: HyperOS 4 shows
+# ro.miui.cust_incremental as the OS version, so writing "By Yudharn" there replaced
+# the real version ("Versi OS: ByYudharn.D02").
 ydos_branding() {
-    local target src out logf apk dir line
-    local line_ok=0 logo_ok=0
-
-    target="$P_FS/product/etc/build.prop"
-    [[ -f $target ]] || target="$P_FS/system/system/build.prop"
-    if [[ ! -f $target ]]; then
-        warn "YDOS branding: neither product/etc/build.prop nor system/system/build.prop exists -> About phone small line NOT changed ('By Yudharn')"
-    else
-        set_port_prop ro.miui.cust_incremental "By Yudharn" "$target"
-        if [[ $(get_prop "$target" ro.miui.cust_incremental) == "By Yudharn" ]]; then
-            ok "YDOS branding: About phone small line -> 'By Yudharn' (ro.miui.cust_incremental)"
-            line_ok=1
-        else
-            warn "YDOS branding: ro.miui.cust_incremental was NOT written -> About phone small line NOT changed"
-        fi
-    fi
+    local src out logf apk dir line
+    local logo_ok=0
 
     rm -f "$P_FS/product/overlay/YdosSettingsOverlay.apk"
     apk=""
@@ -636,10 +620,10 @@ ydos_branding() {
     # Hard guard: the YDOS brand is part of this port. A build that silently
     # drops it (fork removing the call/overlay/prop) fails here instead of
     # producing an unbranded ROM. See LICENSE.txt (branding condition).
-    if [[ $line_ok -ne 1 || $logo_ok -ne 1 ]]; then
-        die "YDOS branding: not applied (line=$line_ok logo=$logo_ok) - the 'Xiaomi YDOS' About phone brand is mandatory in this port, see LICENSE.txt"
+    if [[ $logo_ok -ne 1 ]]; then
+        die "YDOS branding: not applied (logo=$logo_ok) - the 'Xiaomi YDOS' About phone brand is mandatory in this port, see LICENSE.txt"
     fi
-    ok "YDOS branding: verified (line 'By Yudharn' + product/overlay/YdosSettingsOverlay.apk)"
+    ok "YDOS branding: verified (product/overlay/YdosSettingsOverlay.apk)"
 }
 
 # ------------------------------------------------------------------ Per-app thermal profiles (ZK PerApp Thermal)

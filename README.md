@@ -334,11 +334,11 @@ The default build is unchanged (`off`). The build log lists what was applied and
 
 ### Xiaomi YDOS branding (always on)
 
-About phone shows a **Xiaomi YDOS** logo with **`By Yudharn`** as the small line below it in the version card. This is always applied and has no workflow input, env switch or toggle.
+About phone shows a **Xiaomi YDOS** logo. This is always applied and has no workflow input, env switch or toggle.
 
 - **Logo:** the About phone title is not a string resource. `MiuiVersionCard` draws it from `res/drawable*/xiaomi_os_logo*` (normal, `_new`, `_new_lite`, and the `drawable-night-*` variants). The port scans the donor `Settings.apk`, keeps each variant's fill colors (so the dark/light/lite versions stay readable), and builds a small static RRO (`YdosSettingsOverlay.apk`, package `com.ydos.settings.overlay`, target `com.android.settings`) that replaces those drawable names with the `Xiaomi YDOS` vector from `scripts/ydos_logo.xml`. The overlay is installed in `product/overlay` and signed with the build's test key; `Settings.apk` itself is not modified, so its platform signature stays intact.
-- **Small line:** `getMiuiVersionInCard` returns `ro.miui.cust_incremental` verbatim when it is non-empty, so the build writes `By Yudharn` there (and keeps any other build.prop that already defines the key in sync). `By Yudharn` has no version digits, so `getSimpleOSVersion`'s four-part version regex leaves it unchanged; no version prop lookup or zero-width guard is needed. The donor's original version prop is kept untouched.
-- **Checks and limits:** the build logs every replaced drawable and **fails the build** (`die`) if the brand cannot be applied: no `product/etc/build.prop` / `system/system/build.prop` target, the prop cannot be written, no `Settings.apk` is found, no `xiaomi_os_logo*` drawable exists, or the overlay cannot be built/signed/verified. Removing the call, the overlay or the prop in a fork makes the build stop instead of producing an unbranded ROM. The branding is also a license condition (`LICENSE.txt`): forks and redistributed builds must keep it visible. HyperOS 4 donor Settings (`OS4.0.27.0.XFRCNXM`) was extracted and inspected to confirm the five drawable entries and the `getMiuiVersionInCard` flow; HyperOS 3 uses the same Settings resource and version flow, but a HyperOS 3 `Settings.apk` has not been inspected locally. There has been no on-device flash test yet.
+- **Version line:** not touched. HyperOS 4 shows `ro.miui.cust_incremental` as the OS version ("Versi OS"), so the old `By Yudharn` write there replaced the real version with `ByYudharn.D02`. The donor's value is left as-is so the correct OS version is displayed.
+- **Checks and limits:** the build logs every replaced drawable and **fails the build** (`die`) if the brand cannot be applied: no `Settings.apk` is found, no `xiaomi_os_logo*` drawable exists, or the overlay cannot be built/signed/verified. Removing the call or the overlay in a fork makes the build stop instead of producing an unbranded ROM. The branding is also a license condition (`LICENSE.txt`): forks and redistributed builds must keep it visible. HyperOS 4 donor Settings (`OS4.0.27.0.XFRCNXM`) was extracted and inspected to confirm the five drawable entries; HyperOS 3 uses the same Settings resource, but a HyperOS 3 `Settings.apk` has not been inspected locally. There has been no on-device flash test yet.
 
 ### Google static overlays for packages the donor does not ship
 
@@ -512,7 +512,7 @@ tests/test_ai_key.sh                  regression test for hiding the AI button c
 tests/test_rear_screen.sh             regression test for dropping the donor rear-screen payload
 tests/test_cellbroadcast.sh           regression test for copying the cell broadcast receiver from the base
 tests/test_vendor_hal_note.sh         regression test for the AIDL-vs-HIDL warnings (IR, vibrator)
-tests/test_ydos_branding.sh           regression test for always-on Xiaomi YDOS logo overlay and "By Yudharn" small line
+tests/test_ydos_branding.sh           regression test for the always-on Xiaomi YDOS logo overlay
 tests/test_default_apps.sh            regression test for default Gboard / YouTube / YouTube Music + default system APKs installs with no workflow option
 tests/test_framework_sigpatch.sh      regression test for the build-time framework signature bypass smali patcher
 tests/test_systemui_plugin.sh         regression test for HyperOS 3/4 MIUISystemUIPlugin selection and default install

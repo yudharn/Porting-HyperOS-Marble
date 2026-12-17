@@ -2415,7 +2415,7 @@ main() {
     remove_updater
     if donor_is_eu; then eu_fixes; fi
     rom_branding   # "by xiaomi.eu" in About phone -> "by $ROM_AUTHOR" (empty ROM_AUTHOR = disabled)
-    ydos_branding  # always on: About phone logo "Xiaomi YDOS" + "By Yudharn" small line
+    ydos_branding  # always on: About phone logo "Xiaomi YDOS"
     launcher_home_fix # base POCO brand vs donor launcher: Recents/overview (issue #2)
     rm -rf "${B_FS:?}/product" "$B_FS/config/product_"*
     rm -f "$B_IMG/product.img"
