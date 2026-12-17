@@ -34,7 +34,6 @@ com.google.android.contactkeys               | Key Verifier
 com.android.email
 
 # Optional Google apps - some features are lost, remove the '#' if you want them:
-# com.google.android.googlequicksearchbox     | Google app (300 MB): Assistant, Gboard voice typing, Circle to Search, search widget go away too
 com.google.android.apps.turbo               | Device Health Services (Adaptive Battery goes with it)
 
 # ---- Xiaomi apps
