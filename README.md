@@ -270,20 +270,26 @@ The Android 16/17 framework asks `ServiceManager` for AIDL HAL instances, while 
 | Feature | Base vendor provides | Framework waits for | Result |
 |---|---|---|---|
 | IR blaster | HIDL `android.hardware.ir@1.0::IConsumerIr/default` | AIDL `android.hardware.ir.IConsumerIr/default` | `ConsumerIrManager.hasIrEmitter()` is `false`, `UnsupportedOperationException: IR emitter not available` |
-| Vibration | AIDL `android.hardware.vibrator.IVibrator/vibratorfeature` | AIDL `android.hardware.vibrator.IVibrator/default` | **patched at build time** (see below) |
+| Vibration | AIDL `android.hardware.vibrator.IVibrator/vibratorfeature` | AIDL `android.hardware.vibrator.IVibrator/default` | fixed by the included `vibrator-bridge` |
 
-**Vibration is patched in `services.dex` at build time** (`framework_sigpatch.py --mode vibrator`, run by `framework_sigpatch_install` only when the vendor VINTF manifest really declares `IVibrator/vibratorfeature`):
+**Vibration is fixed with a vendor AIDL bridge** shipped in `devices/marble/vendor/` (source in `scripts/vibrator_bridge.cpp`, Apache-2.0):
+
+- `vendor/bin/hw/vibrator-bridge` registers `android.hardware.vibrator.IVibrator/default` and transparently forwards every Binder transaction (including callbacks and the AIDL version/hash queries) to the stock `IVibrator/vibratorfeature` instance. It does not reimplement the HAL.
+- `vendor/etc/init/vibrator-bridge.rc` starts it in the existing `hal_vibrator_default` domain, and `vendor/etc/vintf/manifest/vibrator-bridge.xml` declares the new instance next to the stock one.
+- `scripts/vibrator_bridge_fix.py` (run by `port.sh` as `vibrator_bridge_fix`) copies the stock vibrator HAL's `fs_config`/`file_contexts` entries to the new files, appends the minimal `hal_vibrator_default` -> itself Binder call/transfer + fd use rules to `vendor_sepolicy.cil`, and removes the stale `precompiled_sepolicy` so init compiles the updated CIL. The policy is not made permissive.
+- The binary is prebuilt; `scripts/build_vibrator_bridge.sh` rebuilds it from source with the Android NDK.
+
+The `services.jar` framework patch (`framework_sigpatch.py --mode vibrator`) stays as a fallback for builds without the bridge and is skipped when `vendor/bin/hw/vibrator-bridge` exists:
 
 - `VintfHalVibratorManager.createHalVibratorManager` and `VintfHalVibrator$DefaultVibratorSupplier.connectToService` look up `/vibratorfeature` instead of `/default`;
 - `VintfHalVibrator$DefaultHalVibrator.loadVibratorInfo` clears `ON_CALLBACK` (0x1) and `PERFORM_CALLBACK` (0x2) before the capabilities are stored, so dispatch goes through the Java `IVibrator.on/perform` path instead of the native handler that only knows `/default`.
 
-This is the reporter's device-verified workaround from issue #4 (bind-mounted `services.jar`, `dumpsys vibrator_manager` then showed `vibratorIds = [0]` and `cmd vibrator_manager synced -f oneshot 600 255` finished with a physical vibration). A missing class leaves the jar unchanged and only warns, so the signature patch is never affected. The reference CraftyOS build uses a Rust AIDL bridge binary instead (`/vendor/bin/hw/vibrator-bridge` + `vibrator-bridge.rc` + a VINTF fragment, proxying to the vendor service); it has no public source or license, so this repo does not ship it. Not yet flashed.
+This was the reporter's device-verified workaround from issue #4 (bind-mounted `services.jar`, `dumpsys vibrator_manager` then showed `vibratorIds = [0]` and `cmd vibrator_manager synced -f oneshot 600 255` finished with a physical vibration). A missing class leaves the jar unchanged and only warns, so the signature patch is never affected. The bridge has not been flashed on a device yet.
 
-**IR stays a hardware gap**: an AIDL instance needs a vendor binary, an init rc, a VINTF fragment **and** `init` -> HAL domain SELinux rules, i.e. a recompiled vendor policy, which this build does not produce (and a globally permissive policy is not acceptable). The framework also has no HIDL Java classes left to fall back to. So the build says it clearly: `vendor_hal_note` reads the base vendor/odm VINTF manifests (`scripts/vintf_hal_probe.py`) and for Android 16+ donors prints
+**IR stays a hardware gap**: an AIDL instance needs a vendor binary, an init rc, a VINTF fragment **and** `init` -> HAL domain SELinux rules, i.e. a recompiled vendor policy, which this build does not produce (and a globally permissive policy is not acceptable). The framework also has no HIDL Java classes left to fall back to. So the build says it clearly: `vendor_hal_note` reads the vendor/odm VINTF manifests (`scripts/vintf_hal_probe.py`, after `devices/` has been applied) and for Android 16+ donors prints what is still missing:
 
 ```
-[warn] HAL: the base vendor only declares android.hardware.vibrator.IVibrator/vibratorfeature, ... -> vibration stays dead (issue #4)
-[warn] HAL: the base vendor only provides the HIDL android.hardware.ir@1.0 HAL, ... -> ConsumerIrManager.hasIrEmitter() stays false (issue #3)
+[warn] HAL: the vendor only provides the HIDL android.hardware.ir@1.0 HAL, ... -> ConsumerIrManager.hasIrEmitter() stays false (issue #3)
 ```
 
 If you supply your own IR bridge, drop it into `devices/marble/vendor/` (binary, rc and VINTF fragment); `apply_device_files` copies that tree over the vendor partition. The SELinux labels come from the vendor `file_contexts`, so a binary with a new name needs its own entry there (e.g. `vendor/bin/hw/vibrator-bridge u:object_r:hal_vibrator_default_exec:s0`) — otherwise the repack gives it `vendor_file` and `init` cannot start it. Reusing an existing path, such as `vendor/bin/hw/android.hardware.ir@1.0-service`, picks up the stock `hal_ir_default_exec` label automatically.
@@ -448,6 +454,9 @@ devices/marble/product/etc/device_features/   marble.xml, marblein.xml
 devices/marble/product/etc/displayconfig/     display & brightness config
 devices/marble/product/overlay/               DevicesOverlay.apk, DevicesAndroidOverlay.apk,
                                               AospFrameworkResOverlay.apk, MiuiFrameworkResOverlay.apk
+devices/marble/vendor/bin/hw/                 vibrator-bridge (AIDL IVibrator/default bridge)
+devices/marble/vendor/etc/init/               vibrator-bridge.rc
+devices/marble/vendor/etc/vintf/manifest/     vibrator-bridge.xml
 ```
 
 These are copied after the files taken straight from the base ROM, so when the same file exists in both places, the one in this folder wins. If there's anything else you want forced to the marble version, just drop it in here using the same folder structure as in the ROM.
@@ -499,6 +508,9 @@ scripts/framework_sigpatch.py        build-time APK signature bypass patcher for
 scripts/jar_smali_patch.py           patches SystemServerImpl in miui-services.jar (xiaomi.eu donors)
 scripts/device_features_unlock.py    turns on/sets features in device_features/*.xml (also single-file mode for mi_ext cust features)
 scripts/vintf_hal_probe.py           lists the HAL instances a vendor VINTF manifest declares (AIDL/HIDL)
+scripts/vibrator_bridge.cpp          vendor AIDL bridge: IVibrator/default -> IVibrator/vibratorfeature (Apache-2.0)
+scripts/build_vibrator_bridge.sh     builds devices/marble/vendor/bin/hw/vibrator-bridge with the Android NDK
+scripts/vibrator_bridge_fix.py       labels the bridge files and adds the minimal vendor CIL rule (issue #4)
 tests/test_arch64_sync.sh            regression test for the arch64 base/port config path matching
 tests/test_arch64_runtime.sh         regression test for the 32-bit runtime overlay (linker + libs as real files)
 tests/test_arch64_autodetect.sh      regression test for the 64-bit-only donor detection and ARCH64_RUNTIME=auto decision
@@ -512,6 +524,7 @@ tests/test_ai_key.sh                  regression test for hiding the AI button c
 tests/test_rear_screen.sh             regression test for dropping the donor rear-screen payload
 tests/test_cellbroadcast.sh           regression test for copying the cell broadcast receiver from the base
 tests/test_vendor_hal_note.sh         regression test for the AIDL-vs-HIDL warnings (IR, vibrator)
+tests/test_vibrator_bridge.sh         regression test for the vibrator bridge files, labels, CIL rule and stale policy removal
 tests/test_ydos_branding.sh           regression test for the always-on Xiaomi YDOS logo overlay
 tests/test_default_apps.sh            regression test for default Gboard / YouTube / YouTube Music + default system APKs installs with no workflow option
 tests/test_framework_sigpatch.sh      regression test for the build-time framework signature bypass smali patcher
@@ -550,6 +563,7 @@ devices/marble/                      marble-specific files
 - @zuri153 and ProjectZK for ZK PerApp Thermal V2 (optional `THERMAL_PER_APP`)
 - Lunaris for the Dolby Atmos app (`org.lunaris.dolby`), taken from the reference CraftyOS build
 - @Kamilek655 for the reference CraftyOS build (Lunaris Dolby, the vibrator AIDL bridge design and the per-app thermal comparison)
+- BlueGradientHorizon for the open-source vibrator AIDL bridge (`scripts/vibrator_bridge.cpp`, Apache-2.0)
 - Morphe (morphe.software) for the patched Gboard, YouTube and YouTube Music builds
 - Yudharn for the Melt-Rebase kernel 5.10.276 (`boot_img` option)
 - [Apktool](https://github.com/iBotPeaches/Apktool) (iBotPeaches) and [smali/baksmali](https://github.com/google/smali) (Google) used at build time to patch the framework jars

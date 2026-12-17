@@ -95,6 +95,10 @@ jobs:
         # Issues #3/#4: an A17 framework waits for AIDL IR/vibrator instances the
         # base vendor only provides as HIDL / with a Xiaomi instance name.
         run: bash tests/test_vendor_hal_note.sh
+      - name: Vibrator bridge regression test
+        # Issue #4: vendor AIDL IVibrator/default bridge, file labels, minimal
+        # hal_vibrator_default CIL rule and stale precompiled policy removal.
+        run: bash tests/test_vibrator_bridge.sh
       - name: CraftyOS prop tweaks regression test
         run: bash tests/test_crafty_props.sh
 

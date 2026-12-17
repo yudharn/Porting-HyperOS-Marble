@@ -775,8 +775,12 @@ framework_sigpatch_install() {
 
         # Vibrator HAL instance workaround (issue #4): the base vendor registers
         # AIDL IVibrator/vibratorfeature, the donor framework looks for /default.
-        # Only attempted when the vendor manifest really declares that instance.
-        if grep -q 'IVibrator/vibratorfeature' "$P_FS/vendor/etc/vintf"/manifest*.xml 2>/dev/null; then
+        # Only attempted when the vendor manifest really declares that instance,
+        # and not when the vendor AIDL bridge (devices/<device>/vendor) already
+        # provides IVibrator/default - the framework must use the bridge then.
+        if [[ -f $P_FS/vendor/bin/hw/vibrator-bridge ]]; then
+            log "Vibrator HAL patch: vendor vibrator-bridge present, services.jar left alone"
+        elif grep -q 'IVibrator/vibratorfeature' "$P_FS/vendor/etc/vintf"/manifest*.xml 2>/dev/null; then
             log_line=$(_sigpatch_run "$f" vibrator "$work/vibrator" "$work/vibrator.log")
             case $log_line in
                 patched*) ok "Vibrator HAL patch: services.jar points at IVibrator/vibratorfeature (Java on/perform path)" ;;

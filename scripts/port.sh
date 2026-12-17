@@ -1050,9 +1050,10 @@ kernel_note() {
 
 # ------------------------------------------------------------------ HAL note
 # An Android 16/17 framework probes AIDL HAL instances, while the marble base vendor
-# (A15) still exposes some of them as HIDL or under a Xiaomi instance name. An AIDL
-# instance cannot be added at port time (it needs a vendor binary plus sepolicy), so
-# only say what will not work instead of reporting success (issues #3 and #4).
+# (A15) still exposes some of them as HIDL or under a Xiaomi instance name. The
+# vibrator bridge in devices/marble/vendor now provides IVibrator/default; whatever
+# is still missing (the HIDL IR HAL) is reported instead of pretending it works
+# (issues #3 and #4). Called after apply_device_files so the bridge manifest counts.
 vendor_hal_note() {
     local sdk hal_out
     sdk=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
@@ -1064,13 +1065,13 @@ vendor_hal_note() {
         return 0
     fi
     if grep -qxF 'android.hardware.vibrator.IVibrator/default' <<< "$hal_out"; then
-        log "HAL: the base vendor declares IVibrator/default"
+        log "HAL: the vendor declares IVibrator/default"
     elif grep -qxF 'android.hardware.vibrator.IVibrator/vibratorfeature' <<< "$hal_out"; then
-        warn "HAL: the base vendor only declares android.hardware.vibrator.IVibrator/vibratorfeature, the Android $sdk framework waits for IVibrator/default -> vibration stays dead (issue #4). Needs a vendor AIDL bridge or a framework patch, this build ships neither"
+        warn "HAL: the vendor only declares android.hardware.vibrator.IVibrator/vibratorfeature, the Android $sdk framework waits for IVibrator/default -> vibration stays dead (issue #4). Needs the vendor AIDL bridge (devices/<device>/vendor) or a framework patch"
     fi
     if grep -qxF 'android.hardware.ir@1.0::IConsumerIr/default' <<< "$hal_out" &&
        ! grep -qxF 'android.hardware.ir.IConsumerIr/default' <<< "$hal_out"; then
-        warn "HAL: the base vendor only provides the HIDL android.hardware.ir@1.0 HAL, the Android $sdk framework waits for the AIDL android.hardware.ir.IConsumerIr/default -> ConsumerIrManager.hasIrEmitter() stays false (issue #3)"
+        warn "HAL: the vendor only provides the HIDL android.hardware.ir@1.0 HAL, the Android $sdk framework waits for the AIDL android.hardware.ir.IConsumerIr/default -> ConsumerIrManager.hasIrEmitter() stays false (issue #3)"
     fi
 }
 
@@ -1704,6 +1705,20 @@ apply_device_files() {
             done)
         ok "devices: $n files copied over $part"
     done
+}
+
+# Label the marble vibrator bridge (devices/marble/vendor) and add the minimal
+# hal_vibrator_default self-call rule to the vendor CIL; see
+# scripts/vibrator_bridge_fix.py (issue #4).
+vibrator_bridge_fix() {
+    local bridge="$DEVICE_FILES_DIR/vendor/bin/hw/vibrator-bridge" logf="$WORK/vibrator_bridge.log" line
+    [[ -f $bridge ]] || return 0
+    if ! python3 "$SCRIPT_DIR/vibrator_bridge_fix.py" "$B_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "vibrator-bridge: cannot label/patch the vendor tree (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "vibrator-bridge: vendor AIDL bridge included (IVibrator/default -> vibratorfeature)"
 }
 
 # ------------------------------------------------------------------ patch: vendor
@@ -2387,13 +2402,14 @@ main() {
     props_effective
     iorapd_fix    # A17 donor: persist.sys.stability.PrereadEnable=false (no /dev/iorap_dev on 5.10)
     kernel_note   # A17 donor: epoll_pwait2 is not in the stock 5.10 kernel (BOOT_IMG)
-    vendor_hal_note  # A17 donor + base vendor HIDL: IR/vibrator AIDL instances are missing
     apk_stub_note    # 0-byte APK placeholders (PackageManager logs 'Failed to parse')
     if is_true "$OVERLAY_FIX"; then fix_overlays "$donor" "$base_dev"; fi
     report_app_sizes
     gms_from_base   # donor without GMS/Play Store -> copy from the base product (GMS_FROM_BASE=auto|true|false)
     patch_port_resources
     apply_device_files
+    vibrator_bridge_fix  # label devices/marble/vendor vibrator bridge + add its vendor CIL rule (issue #4)
+    vendor_hal_note  # A17 donor + vendor HALs: report what is still missing (after devices/)
     apps_from_url      # default YouTube/YouTube Music + Gallery/Editor/Camera from URLs (APPS_FROM_URL), overrides debloat, devices/ and the base
     systemui_plugin_install  # default HyperOS 3/4 MIUISystemUIPlugin from prebuilts (no option), replaces the donor plugin
     framework_sigpatch_install  # build-time APK signature bypass patch (framework.jar, services.jar, miui-services.jar)
