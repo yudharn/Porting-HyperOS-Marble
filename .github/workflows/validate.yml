@@ -134,15 +134,6 @@ jobs:
         # backport, selected by the boot_img boolean.
         run: bash tests/test_boot_img.sh
 
-      - name: Adreno830v2 GPU model spoof regression test
-        # Melt-Rebase kernel zip option: qcom,gpu-model in the vendor_boot dtb.
-        run: bash tests/test_adreno_spoof.sh
-
-      - name: Adreno GPU driver overlay regression test
-        # Optional adreno_driver boolean (default off): Melt-Rebase V837.0.9
-        # system/vendor overlay + fs_config/file_contexts for new files.
-        run: bash tests/test_adreno_driver.sh
-
       - name: MiSound donor regression test
         # MiSound is kept from the donor (not replaced with the base one).
         run: bash tests/test_misound_donor.sh

@@ -63,16 +63,6 @@ case ${BOOT_IMG,,} in
     ""|false|0|no|off) BOOT_IMG="" ;;
     bundled|true|1|yes) BOOT_IMG="$BOOT_IMG_MELT" ;;
 esac
-# Melt-Rebase kernel zip has an optional "Disguised the GPU model as Adreno830v2"
-# installer toggle; it sets qcom,gpu-model in the vendor_boot DTB. Apply the same
-# edit to the base vendor_boot.img when enabled (workflow input adreno_spoof,
-# default off). Set ADRENO_SPOOF=true to enable it.
-ADRENO_SPOOF=${ADRENO_SPOOF:-false}
-# Optional Adreno userspace GPU driver (Melt-Rebase V837.0.9 full module zip):
-# overlays its system/vendor tree onto the base vendor partition when enabled
-# (workflow input adreno_driver, default off). The zip is downloaded at build time.
-ADRENO_DRIVER=${ADRENO_DRIVER:-false}
-ADRENO_DRIVER_URL=${ADRENO_DRIVER_URL:-https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/V837.0.9-.full.zip}
 GBOARD_APK=${GBOARD_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/Gboard-18.8.3.1022711984-Morphe-5.1.0-NONROOT.apk}  # default Gboard (Morphe) installed as a system keyboard
 GBOARD_DIR=${GBOARD_DIR:-product/app/LatinImeGoogle}
 GBOARD_PACKAGE=${GBOARD_PACKAGE:-com.google.android.inputmethod.latin}   # package expected from GBOARD_APK
@@ -1727,36 +1717,6 @@ apply_device_files() {
     done
 }
 
-# Adreno userspace GPU driver overlay (vendor libs from the Melt-Rebase V837.0.9 zip).
-# Called after apply_device_files so the driver libs win over the base vendor tree.
-adreno_driver_install() {
-    local z stage="$WORK/adreno_driver" logf="$WORK/adreno_driver.log" line
-    if ! is_true "$ADRENO_DRIVER"; then
-        log "adreno driver: off"
-        return 0
-    fi
-    z=$(fetch "$ADRENO_DRIVER_URL" "$WORK/dl" adreno_driver.zip)
-    rm -rf "$stage"; mkdir -p "$stage"
-    if ! unzip -q -o "$z" 'system/vendor/*' -d "$stage" > "$logf" 2>&1; then
-        tail -n 10 "$logf" >&2 || true
-        die "adreno driver: cannot extract system/vendor from $ADRENO_DRIVER_URL"
-    fi
-    if [[ ! -d $stage/system/vendor ]]; then
-        die "adreno driver: $ADRENO_DRIVER_URL has no system/vendor directory"
-    fi
-    if ! python3 "$SCRIPT_DIR/vendor_overlay.py" "$B_FS" "$stage/system/vendor" > "$logf" 2>&1; then
-        cat "$logf" >&2
-        die "adreno driver: vendor overlay failed (do not flash this build)"
-    fi
-    while IFS= read -r line; do log "adreno driver: $line"; done < "$logf"
-    # the KernelSU module's system.prop selects the Adreno EGL/Vulkan HAL
-    set_prop "$B_FS/vendor/build.prop" ro.hardware.vulkan adreno
-    set_prop "$B_FS/vendor/build.prop" ro.hardware.egl adreno
-    ok "adreno driver: V837.0.9 userspace libs overlaid into vendor"
-    rm -rf "$stage"
-    if ! is_true "$KEEP_DOWNLOADS"; then rm -f "$z"; fi
-}
-
 # Label the marble vibrator bridge (devices/marble/vendor) and add the minimal
 # hal_vibrator_default self-call rule to the vendor CIL; see
 # scripts/vibrator_bridge_fix.py (issue #4).
@@ -1808,19 +1768,12 @@ patch_vendor_fstab() {
 }
 
 patch_vendor_boot() {
-    local img="$B_IMG/vendor_boot.img" t="$WORK/vendor_boot" c ent fmt cp patched=0 spoofed=0
+    local img="$B_IMG/vendor_boot.img" t="$WORK/vendor_boot" c ent fmt cp patched=0
     [[ -f $img ]] || { warn "vendor_boot.img missing, first-stage fstab not patched"; return 0; }
     rm -rf "$t"; mkdir -p "$t"
     (
         cd "$t"
         magiskboot unpack -h "$img" >/dev/null 2>&1 || exit 3
-        if is_true "$ADRENO_SPOOF"; then
-            [[ -f dtb ]] || exit 6
-            python3 "$SCRIPT_DIR/dtb_patch.py" --file dtb \
-                --node /soc/qcom,kgsl-3d0@3d00000 --prop qcom,gpu-model \
-                --value Adreno830v2 >/dev/null || exit 6
-            spoofed=1
-        fi
         shopt -s nullglob
         for c in ramdisk.cpio vendor_ramdisk/*.cpio; do
             [[ -f $c ]] || continue
@@ -1842,30 +1795,19 @@ patch_vendor_boot() {
             fi
         done
         rm -rf x
-        [[ $patched == 1 || $spoofed == 1 ]] || exit 4
-        [[ $patched == 1 ]] && touch .fstab_patched
-        [[ $spoofed == 1 ]] && touch .adreno_spoofed
+        [[ $patched == 1 ]] || exit 4
         magiskboot repack "$img" new.img >/dev/null 2>&1 || exit 5
         mv -f new.img "$img"
     ) || {
         case $? in
             3) warn "magiskboot failed to unpack vendor_boot" ;;
             4) warn "no fstab in the vendor_boot ramdisk (the first-stage fstab may be in dtb/boot)" ;;
-            6) rm -rf "$t"; die "Adreno spoof: vendor_boot dtb or /soc/qcom,kgsl-3d0@3d00000/qcom,gpu-model not found (set ADRENO_SPOOF=false to disable)" ;;
             *) warn "vendor_boot repack failed, using the original vendor_boot" ;;
         esac
         rm -rf "$t"; return 0
     }
-    if [[ -f $t/.fstab_patched ]]; then patched=1; fi
-    if [[ -f $t/.adreno_spoofed ]]; then spoofed=1; fi
     rm -rf "$t"
-    if [[ $patched == 1 && $spoofed == 1 ]]; then
-        ok "vendor_boot: first-stage fstab patched, Adreno830v2 spoof applied"
-    elif [[ $spoofed == 1 ]]; then
-        ok "vendor_boot: Adreno830v2 spoof applied (no first-stage fstab found)"
-    else
-        ok "vendor_boot: first-stage fstab patched"
-    fi
+    ok "vendor_boot: first-stage fstab patched"
 }
 
 patch_vbmeta() {
@@ -2362,7 +2304,6 @@ main() {
     if [[ -n $BOOT_IMG ]]; then check_url BOOT_IMG "$BOOT_IMG"; fi
     if [[ -n $GBOARD_APK ]]; then check_url GBOARD_APK "$GBOARD_APK"; fi
     if [[ -n ${CHROME_APK:-} ]]; then check_url CHROME_APK "$CHROME_APK"; fi
-    if is_true "$ADRENO_DRIVER"; then check_url ADRENO_DRIVER_URL "$ADRENO_DRIVER_URL"; fi
     apps_check_urls   # default YouTube/YouTube Music + GALLERY_APK / MEDIAEDITOR_APK / CAMERA_APK
     group_end
 
@@ -2477,7 +2418,6 @@ main() {
     gms_from_base   # donor without GMS/Play Store -> copy from the base product (GMS_FROM_BASE=auto|true|false)
     patch_port_resources
     apply_device_files
-    adreno_driver_install  # optional (ADRENO_DRIVER=off|true, default off): Melt-Rebase V837.0.9 Adreno userspace libs -> vendor
     vibrator_bridge_fix  # label devices/marble/vendor vibrator bridge + add its vendor CIL rule (issue #4)
     vendor_hal_note  # A17 donor + vendor HALs: report what is still missing (after devices/)
     apps_from_url      # default YouTube/YouTube Music + Gallery/Editor/Camera from URLs (APPS_FROM_URL), overrides debloat, devices/ and the base
@@ -2615,7 +2555,6 @@ main() {
         echo "disable_avb=$DISABLE_AVB"; echo "debug_adb=$DEBUG_ADB"
         echo "super_size=$SUPER_SIZE"; echo "super_format=$RECOVERY_SUPER"
         echo "boot_img=${BOOT_IMG:-base}"; echo "installer=$mode"
-        echo "adreno_spoof=$ADRENO_SPOOF"; echo "adreno_driver=$ADRENO_DRIVER"
         echo "anti_ver=${ANTI_VER:-unknown}"; echo "build_date=$stamp"
     } > "$pkg/META-INF/port_info.txt"
     ls -la "$pkg/images"

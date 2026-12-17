@@ -112,16 +112,6 @@ on:
         required: false
         default: false
         type: boolean
-      adreno_spoof:
-        description: "Apply the Melt-Rebase 'Disguised the GPU model as Adreno830' option to the vendor_boot DTB (qcom,gpu-model: Adreno725v1 -> Adreno830v2). Default off; only the DTB string changes"
-        required: false
-        default: false
-        type: boolean
-      adreno_driver:
-        description: "Overlay the Melt-Rebase Adreno GPU driver V837.0.9 userspace libs (from V837.0.9-.full.zip) onto the base vendor partition. Default off; no kernel module is involved"
-        required: false
-        default: false
-        type: boolean
       camera_apk_url:
         description: "MiuiCamera APK URL. Empty = keep the camera from the base/donor"
         required: false
@@ -325,8 +315,6 @@ jobs:
           LUNARIS_DOLBY: ${{ inputs.lunaris_dolby }}
           THERMAL_PER_APP: ${{ inputs.thermal_zk }}
           FIT_FALLBACK_EROFS: ${{ inputs.fit_fallback_erofs }}
-          ADRENO_SPOOF: ${{ inputs.adreno_spoof && 'true' || 'false' }}
-          ADRENO_DRIVER: ${{ inputs.adreno_driver && 'true' || 'false' }}
         run: |
           set -euo pipefail
           sudo -E env "PATH=$PATH" bash scripts/port.sh
@@ -417,8 +405,6 @@ jobs:
           MATERIAL_PROPS: ${{ inputs.material_props }}
           CRAFTY_PROPS: ${{ inputs.crafty_props }}
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
-          ADRENO_SPOOF: ${{ inputs.adreno_spoof && 'true' || 'false' }}
-          ADRENO_DRIVER: ${{ inputs.adreno_driver && 'true' || 'false' }}
         run: |
           {
             echo "## Port HyperOS -> ${TARGET_DEVICE}"
@@ -439,8 +425,6 @@ jobs:
             echo "| material props | ${MATERIAL_PROPS:-auto} |"
             echo "| crafty props | ${CRAFTY_PROPS:-off} |"
             echo "| shared libs | ${SHARED_LIB_FIX:-auto} |"
-            echo "| Adreno spoof | ${ADRENO_SPOOF} |"
-            echo "| Adreno driver | ${ADRENO_DRIVER} |"
             echo "| Unlock features | ${UNLOCK_FEATURES:-default} |"
             if ls out/*.sha256 >/dev/null 2>&1; then
               echo
