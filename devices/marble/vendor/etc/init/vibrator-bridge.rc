@@ -3,3 +3,4 @@ service vibrator-bridge /vendor/bin/hw/vibrator-bridge
     class hal
     user system
     group system
+    onrestart restart vibratorfeature-hal-service
