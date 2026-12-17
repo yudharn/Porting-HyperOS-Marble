@@ -33,7 +33,7 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
 - **VNDK:** the VNDK v32 APEX is copied from the base into `/system_ext/apex`, and `vendor-ndk 32` is declared in a framework manifest fragment, since newer Android donors don't ship either anymore.
 - **Linker:** every library the vendor/odm binaries need is checked one by one, and the result shows up in the log.
 - **64-bit-only donors:** if the donor ships no 32-bit libs (`ARCH64_FIX=auto` checks `system/lib` and the ABI list), the 64-bit port guide is applied on top of the marble 64-32 vendor: `linker`/`linker_asan` and `vold` from the base, odm/vendor ABI + zygote props, media omx rc/HAL removed, mediaserver import fixed. With the default `arch64_runtime=auto` the base 32-bit `linker` + libs are also overlaid into `/system` as real files (the donor 64-bit runtime APEX itself is kept untouched). Donors that are still 64-32 are left alone. Untested on real hardware.
-- **fstab and vbmeta:** `/data` encryption is removed (in `vendor/etc/fstab.qcom` and in the first-stage fstab inside `vendor_boot`), the partitions in `ext4_partitions` are mounted rw, and verity is disabled in `vbmeta` and `vbmeta_system`.
+- **fstab and vbmeta:** `/data` encryption is removed (in `vendor/etc/fstab.qcom` and in the first-stage fstab inside `vendor_boot`), the partitions in `ext4_partitions` are built as writable EXT4 images (no shared blocks, free space) but mounted read-only at boot by default, and verity is disabled in `vbmeta` and `vbmeta_system`. Set `MOUNT_RW=true` to also mount them rw (banking apps refuse a rw system partition; remount manually when you need to edit).
 - **Keyboard and default apps (always installed, no workflow input/toggle):** Morphe Gboard (`com.google.android.inputmethod.latin`) is installed as a system keyboard, plus Morphe YouTube (`com.google.android.youtube`) and Morphe YouTube Music (`app.morphe.android.apps.youtube.music`). They come from the `yudharn/YouTube-Patched` release links hardcoded in `scripts/port.sh` and `scripts/port_apps.sh`; the URLs are checked in stage 0, native libs are extracted next to the APK, and duplicate folders with the same package are removed. With no other keyboard left, Gboard becomes the default on its own. The Chinese keyboards (Sogou, Baidu, iFlytek) are still removed.
 - **MIUISystemUIPlugin (always installed, no workflow input/toggle):** the donor `miui.systemui.plugin` is replaced by the supplied APK matching the donor HyperOS generation: `HyperOS3-MIUISystemUIPlugin.apk` for HyperOS 3 (`OS3…`) and `HyperOS4-MIUISystemUIPlugin.apk` for HyperOS 4 (`OS4…`). The choice is read only from donor props (`ro.mi.os.version.incremental`, `ro.mi.os.version.name`, `ro.miui.ui.version.name`), with `ro.build.version.sdk` as fallback (37+ = HyperOS 4, older = HyperOS 3); if neither is readable the build fails instead of installing the wrong plugin. Both APKs live under `prebuilts/MIUISystemUIPlugin/`, are copied byte-for-byte with their signatures untouched, and are installed after debloat and `devices/` independently of `APPS_FROM_URL`. If the donor already ships the package, its folder is replaced whole and native libs are extracted; if not, `product/app/MIUISystemUIPlugin` is created. Not tested on a device yet.
 - **Framework signature bypass (build-time):** the `DisableApkSignatureVerification` smali patch logic
@@ -114,8 +114,8 @@ A few things are done this way on purpose:
 | `debloat` | extra paths to remove, space separated. Can be left empty |
 | `unlock_features` | extra `device_features` entries as `name:type:value`, space separated. Empty = script defaults, `none` = turn off |
 | `disable_encryption` | leave it `true` |
-| `rw_mount` | leave it `true` |
-| `debug_adb` | `true` by default (adb from boot, `ro.adb.secure=0`, debuggable - handy for logcat during a bootloop). Turn it off for a release build: a debuggable build cannot pass Play Protect certification |
+| `rw_mount` | `true` by default: the EXT4 partitions are built writable (free space, no shared blocks) so you can remount and edit them. They still boot read-only - set `MOUNT_RW=true` (environment) if you want them mounted rw from boot, but banking apps refuse a rw system partition |
+| `debug_adb` | `false` by default (release build). `true` enables adb from boot (`ro.adb.secure=0`, debuggable) for logcat during a bootloop; a debuggable build cannot pass Play Protect certification, so turn it on only when debugging. |
 | `recovery_img_url` | leave it empty |
 | `release_repo` | empty = output goes to Artifacts. Set it to `owner/repo` to upload to a Release instead (needs the `RELEASE_TOKEN` secret) |
 
@@ -139,9 +139,10 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 
 | Setting | Default | What it does |
 |---|---|---|
-| `EXT4_HEADROOM_MB` | `32` | free space added to every EXT4 partition that is mounted rw. Small on purpose so the EXT4 partitions fit in super |
+| `EXT4_HEADROOM_MB` | `32` | free space added to every EXT4 partition built writable (`rw_mount`). Small on purpose so the EXT4 partitions fit in super |
 | `EXT4_MARGIN_PCT` | `104` | EXT4 image size as a percent of its content. If it is too tight the build retries by itself |
 | `EXT4_RETRY_PCT` | `105` | how much bigger each retry makes the image (percent) |
+| `MOUNT_RW` | `false` | mount the EXT4 partitions rw at boot. Off by default: a rw system partition is detected by banking apps (DANA etc.) and they refuse to run. The images stay writable either way, so `mount -o remount,rw /system` works when you need it. Env only |
 | `GMS_FROM_BASE` | `auto` | `auto` copies Play Services / GSF / Play Store from the base only if the donor lacks them, `true` always fills in what is missing, `false` turns it off |
 | `GMS_SCOPE` | `core` | `core` is GMS, GSF, Play Store and what they need. `all` copies every `com.google.android.*` app of the base (WebView, Chrome and keyboards excluded) |
 | `BROWSER_FALLBACK` | `auto` | `auto` installs Chrome only if the donor has no browser after debloat, `true` always, `false` never |

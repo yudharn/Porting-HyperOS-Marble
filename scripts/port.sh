@@ -7,9 +7,13 @@
 #  Output: recovery flashable zip (META-INF/ + images/), for OrangeFox/TWRP.
 #  INSTALLER=base: META-INF from the base zip; super = single images/super.img (SUPER_SINGLE=false: .0..N like the base).
 #
-#  Every partition can be EXT4 + rw via EXT4_PARTITIONS (including product, mi_ext,
-#  vendor_dlkm). To fit in super: small EXT4_HEADROOM_MB (default 32),
-#  EXT4_MARGIN_PCT 104, FIT_FALLBACK_EROFS=false (fail loudly, no silent EROFS).
+#  Every partition can be EXT4 via EXT4_PARTITIONS (including product, mi_ext,
+#  vendor_dlkm). RW_MOUNT=true builds them writable (no shared blocks, free space)
+#  and MOUNT_RW controls whether they are also mounted rw at boot (default false:
+#  writable images, read-only mounts - a rw system partition makes banking apps
+#  refuse to run; remount manually when you need to edit). To fit in super: small
+#  EXT4_HEADROOM_MB (default 32), EXT4_MARGIN_PCT 104, FIT_FALLBACK_EROFS=false
+#  (fail loudly, no silent EROFS).
 #
 #  All settings via env (key=value), defaults below.
 # =============================================================================
@@ -24,9 +28,10 @@ TARGET_DEVICE=${TARGET_DEVICE:-marble}
 PORT_PARTITIONS=${PORT_PARTITIONS:-"system system_ext product mi_ext"}
 EXT4_PARTITIONS=${EXT4_PARTITIONS:-"vendor odm"}
 DISABLE_ENCRYPTION=${DISABLE_ENCRYPTION:-true}
-RW_MOUNT=${RW_MOUNT:-true}
+RW_MOUNT=${RW_MOUNT:-true}                  # build the EXT4 partitions writable (unshared blocks + free space)
+MOUNT_RW=${MOUNT_RW:-false}                 # also mount them rw at boot (default off: banking apps refuse a rw system)
 DISABLE_AVB=${DISABLE_AVB:-true}
-DEBUG_ADB=${DEBUG_ADB:-true}
+DEBUG_ADB=${DEBUG_ADB:-false}
 DEVICE_ANTI=${DEVICE_ANTI:-}                 # the phone's 'fastboot getvar anti' value; empty = check skipped (warning only)
 SUPER_SIZE=${SUPER_SIZE:-auto}
 REPLACE_FROM_BASE=${REPLACE_FROM_BASE:-"device_features displayconfig overlay camera misound biometric"}
@@ -58,7 +63,7 @@ case ${BOOT_IMG,,} in
     ""|false|0|no|off) BOOT_IMG="" ;;
     bundled|true|1|yes) BOOT_IMG="$BOOT_IMG_MELT" ;;
 esac
-GBOARD_APK=${GBOARD_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/Gboard-18.8.3.1022711984-Morphe-5.1.0-ROOT.apk}  # default Gboard (Morphe) installed as a system keyboard
+GBOARD_APK=${GBOARD_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/Gboard-18.8.3.1022711984-Morphe-5.1.0-NONROOT.apk}  # default Gboard (Morphe) installed as a system keyboard
 GBOARD_DIR=${GBOARD_DIR:-product/app/LatinImeGoogle}
 GBOARD_PACKAGE=${GBOARD_PACKAGE:-com.google.android.inputmethod.latin}   # package expected from GBOARD_APK
 ZIP_LEVEL=${ZIP_LEVEL:-1}
@@ -1165,7 +1170,7 @@ patch_props() {
 
     if is_true "$DEBUG_ADB"; then
         local sp="$P_FS/system/system/build.prop"
-        log "debug: adb enabled from boot (DEBUG_ADB=true, default; set debug_adb false for a release build)"
+        log "debug: adb enabled from boot (DEBUG_ADB=true, default off; set debug_adb true for debugging)"
         set_prop "$sp" ro.adb.secure 0
         set_prop "$sp" persist.sys.usb.config mtp,adb
         set_prop "$sp" persist.service.adb.enable 1
@@ -1708,7 +1713,10 @@ build_fstab_flags() {
     if is_true "$DISABLE_AVB"; then FSTAB_FLAGS+=" --no-avb"; fi
     if is_true "$DISABLE_ENCRYPTION"; then FSTAB_FLAGS+=" --no-encrypt"; fi
     FSTAB_FLAGS+=" --ext4=${EXT4_PARTITIONS// /,}"
-    if is_true "$RW_MOUNT"; then FSTAB_FLAGS+=" --rw=${EXT4_PARTITIONS// /,}"; fi
+    # MOUNT_RW, not RW_MOUNT: the images stay writable but boot read-only by
+    # default (a rw system partition is detected by banking apps). Remount with
+    # `mount -o remount,rw /system` etc. when you really need to edit.
+    if is_true "$MOUNT_RW"; then FSTAB_FLAGS+=" --rw=${EXT4_PARTITIONS// /,}"; fi
 }
 
 patch_fstab_file() {
@@ -2517,7 +2525,7 @@ main() {
     {
         echo "device=$TARGET_DEVICE"; echo "donor=$donor"; echo "port_version=$port_ver"
         echo "port_partitions=$PORT_PARTITIONS"; echo "ext4_partitions=$EXT4_PARTITIONS"
-        echo "disable_encryption=$DISABLE_ENCRYPTION"; echo "rw_mount=$RW_MOUNT"
+        echo "disable_encryption=$DISABLE_ENCRYPTION"; echo "rw_mount=$RW_MOUNT"; echo "mount_rw=$MOUNT_RW"
         echo "disable_avb=$DISABLE_AVB"; echo "debug_adb=$DEBUG_ADB"
         echo "super_size=$SUPER_SIZE"; echo "super_format=$RECOVERY_SUPER"
         echo "boot_img=${BOOT_IMG:-base}"; echo "installer=$mode"

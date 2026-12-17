@@ -143,14 +143,14 @@ on:
         default: true
         type: boolean
       rw_mount:
-        description: "Mount EXT4 partitions as rw"
+        description: "Build EXT4 partitions writable (they boot read-only by default: a rw system partition is detected by banking apps; remount manually or set MOUNT_RW=true to mount rw at boot)"
         required: false
         default: true
         type: boolean
       debug_adb:
-        description: "ADB enabled from boot (for logcat during a bootloop). Default ON; turn it off for a release build (a debuggable build cannot pass Play Protect certification)"
+        description: "ADB enabled from boot (for logcat during a bootloop). Default OFF for release builds; set true only for debugging bootloops."
         required: false
-        default: true
+        default: false
         type: boolean
       recovery_img_url:
         description: "Optional: URL of a custom recovery.img (OrangeFox). Empty = phone recovery left untouched"
@@ -423,7 +423,8 @@ jobs:
             echo "| Output | ${NAME:-failed} |"
             echo "| EXT4 | ${EXT4_PARTITIONS} |"
             echo "| Encryption off | ${DISABLE_ENCRYPTION} |"
-            echo "| RW | ${RW_MOUNT} |"
+            echo "| RW images | ${RW_MOUNT} |"
+            echo "| Mount rw at boot | ${MOUNT_RW:-false} |"
             echo "| Debug ADB | ${DEBUG_ADB} |"
             echo "| Installer | ${INSTALLER} |"
             echo "| arch64 runtime | ${ARCH64_RUNTIME:-auto} |"
