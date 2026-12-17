@@ -115,7 +115,7 @@ A few things are done this way on purpose:
 | `unlock_features` | extra `device_features` entries as `name:type:value`, space separated. Empty = script defaults, `none` = turn off |
 | `disable_encryption` | leave it `true` |
 | `rw_mount` | leave it `true` |
-| `debug_adb` | `false` by default (release build). `true` enables adb from boot (`ro.adb.secure=0`, debuggable) for logcat during a bootloop; a debuggable build cannot pass Play Protect certification, so turn it on only while debugging |
+| `debug_adb` | `true` by default (adb from boot, `ro.adb.secure=0`, debuggable - handy for logcat during a bootloop). Turn it off for a release build: a debuggable build cannot pass Play Protect certification |
 | `recovery_img_url` | leave it empty |
 | `release_repo` | empty = output goes to Artifacts. Set it to `owner/repo` to upload to a Release instead (needs the `RELEASE_TOKEN` secret) |
 

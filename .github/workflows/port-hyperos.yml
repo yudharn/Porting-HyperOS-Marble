@@ -148,9 +148,9 @@ on:
         default: true
         type: boolean
       debug_adb:
-        description: "ADB enabled from boot (for logcat during a bootloop). false (default) = release build, needed for Play Protect certification"
+        description: "ADB enabled from boot (for logcat during a bootloop). Default ON; turn it off for a release build (a debuggable build cannot pass Play Protect certification)"
         required: false
-        default: false
+        default: true
         type: boolean
       recovery_img_url:
         description: "Optional: URL of a custom recovery.img (OrangeFox). Empty = phone recovery left untouched"
