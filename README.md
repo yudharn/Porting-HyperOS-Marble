@@ -97,7 +97,6 @@ A few things are done this way on purpose:
 |---|---|
 | `base_rom_url` | link to the xiaomi.eu marble zip (sourceforge). It has to be the recovery zip, since its META-INF is reused as the installer |
 | `port_rom_url` | link to the donor's full OTA zip (the one with `payload.bin` inside) |
-| `super_size` | `9663676416` (marble's super size, leave it as is) |
 | `device_anti` | `fastboot getvar anti` on the phone (a number). Empty = skip the check. If the base ROM's anti is lower than the phone's, the build fails instead of flashing older firmware |
 | `ext4_partitions` | default `system system_ext mi_ext vendor odm vendor_dlkm`: these partitions are EXT4 and can be edited directly on the phone. Anything not listed becomes EROFS (read-only). `vendor_dlkm` is rebuilt from the base as EXT4 too. `product` is left out because as EXT4 it alone is ~4.9 GB and super does not fit; add it if you really need product rw, but then you must debloat or drop another partition. If a donor does not fit, the build fails with a message instead of silently switching to EROFS (see *When the super partition is full* below) |
 | `installer` | `base` reuses the META-INF from the base ROM, so the base must be a recovery zip (xiaomi.eu). `ours` builds the installer from the script and also works with a fastboot ROM or an OTA zip base, but has seen less testing |
@@ -107,6 +106,7 @@ A few things are done this way on purpose:
 | `material_props` | HyperOS 4 **Advanced textures** / **Visual style** props (`persist.sys.background_blur_*`, `bionic_material`). `auto` (default) sets them for Android 16+ donors when the base vendor supports background blur, `true` always, `false` off |
 | `crafty_props` | optional CraftyOS RC1.0 props from issue #9: `off` (default) keeps them out, `true` applies the safe subset (scheduler/minfree, perf HAL/input boost, audio HIFI/offload, haptics). Props marked not recommended or risky are never added |
 | `boot_img` | `true` = use the Melt-Rebase boot.img from its release URL (kernel 5.10.276, rebuilt by Yudharn, `epoll_pwait2` backported). `false` (default) = stock marble kernel from the base ROM, the safest choice for a first flash. `BOOT_IMG` can still be set to another boot.img URL/path via the environment |
+| `adreno_spoof` | `false` (default) = keep the stock GPU model (`Adreno725v1`) in the `vendor_boot` DTB. `true` = apply the Melt-Rebase **Disguised the GPU model as Adreno830** option (`qcom,gpu-model` becomes `Adreno830v2`). Only the DTB string changes; the kernel is untouched |
 | `camera_apk_url` | `MiuiCamera` APK to install. The default replaces the donor camera with a working one. Empty = keep the camera from the base/donor |
 | `gallery_apk_url` | `MiuiGallery` APK to install. Empty = keep the donor Gallery (default) |
 | `mediaeditor_apk_url` | `MiMediaEditor` APK to install. Empty = not installed (default; debloat removes it) |
@@ -120,6 +120,8 @@ A few things are done this way on purpose:
 | `release_repo` | empty = output goes to Artifacts. Set it to `owner/repo` to upload to a Release instead (needs the `RELEASE_TOKEN` secret) |
 
 4. Wait for it to finish, then grab the zip from the **Artifacts** section of the run page. The zip is kept for 90 days. If the build fails, the working logs are uploaded as a separate artifact for 7 days.
+
+`super_size` is fixed to `9663676416` in the workflow `env:` (`SUPER_SIZE`, marble's super partition size), so the 25-input dispatch cap has room for `adreno_spoof`.
 
 Always installed with **no workflow input/option**: Morphe Gboard (system keyboard), Morphe YouTube, Morphe YouTube Music, the donor-matching MIUISystemUIPlugin APK (HyperOS 3 or HyperOS 4), the default system APKs (HyperOS 3/4 launcher, Security Center, Theme Manager, Package Installer, AppVault), the build-time framework signature bypass, and the Xiaomi YDOS About phone branding (below).
 
@@ -157,7 +159,7 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `IORAPD` | `auto` | `persist.sys.stability.PrereadEnable`: `auto` sets it to `false` for Android 17 (API 37) donors so `iorapd` does not crash-loop, `off` sets `false` for every donor, `keep` leaves the donor value. The workflow input `iorapd` sets this |
 | `MATERIAL_PROPS` | `auto` | writes the HyperOS 4 material props (`persist.sys.background_blur_*`, `persist.sys.advanced_visual_release`, `persist.sys.bionic_material_supported`) into `product/etc/build.prop`: `auto` only for Android 16+ donors with a blur-capable base, `true` always, `false` off. The workflow input `material_props` sets this |
 | `CRAFTY_PROPS` | `off` | optional CraftyOS RC1.0 props from issue #9: `off` leaves the build unchanged, `true` applies only the safe subset (scheduler/affinity/minfree, perf HAL/input boost, audio HIFI/offload, haptics) and never the not-recommended/risky props (privapp=log, debug.*, thermal limit, density 440, hibernate, display cwb/svi, safemedia bypass, SF timers, branding). The workflow input `crafty_props` sets this |
-| `ADRENO_SPOOF` | `true` | applies the Melt-Rebase installer's **Disguised the GPU model as Adreno830v2** option to the base `vendor_boot` DTB: sets `qcom,gpu-model` to `Adreno830v2` in `/soc/qcom,kgsl-3d0@3d00000` (the stock value is `Adreno725v1`). Only the DTB property is changed; the boot kernel is untouched. Set `false` to keep the base model. Environment only: the workflow sets `ADRENO_SPOOF: "true"` in `env:` because the dispatch form is capped at 25 inputs |
+| `ADRENO_SPOOF` | `false` | applies the Melt-Rebase installer's **Disguised the GPU model as Adreno830v2** option to the base `vendor_boot` DTB: sets `qcom,gpu-model` to `Adreno830v2` in `/soc/qcom,kgsl-3d0@3d00000` (the stock value is `Adreno725v1`). Only the DTB property is changed; the boot kernel is untouched. The workflow input `adreno_spoof` sets this (default off) |
 | `AI_KEY_FIX` | `auto` | sets `input_shortcut_support_ai_key=false` in the donor `mi_ext` cust features so Settings hides the **AI button** row: `auto` for marble only, `true` always, `false` off. Environment only: GitHub caps the dispatch form at 25 inputs, so the form has no field for it |
 | `CELLBROADCAST_FROM_BASE` | `auto` | copies `com.android.cellbroadcastreceiver` (and its privapp allowlist) from the base when the donor only ships the cell broadcast service: `auto`, `true`, `false`. Environment only, same 25-input cap |
 | `FRAMEWORK_SIGPATCH` | `auto` | build-time APK signature bypass patch for `framework.jar`, `services.jar` and `miui-services.jar` (from `DisableApkSignatureVerification`): `auto` runs when java + baksmali/smali are available, `true` requires them and fails the build if missing, `false` turns it off. Environment only (no workflow input due to the 25-input cap) |
@@ -176,7 +178,7 @@ An Android 17 (API 37) donor's framework calls `epoll_pwait2`, which Linux only 
 
 ### Adreno 830 GPU model spoof
 
-The Melt-Rebase kernel zip has an optional **Disguised the GPU model as Adreno830** installer toggle that runs `fdtput dtb /soc/qcom,kgsl-3d0@3d00000 qcom,gpu-model Adreno830v2 -ts` on the `vendor_boot` DTB. The port keeps the base `vendor_boot.img`, so `scripts/dtb_patch.py` performs the same edit in pure Python when `ADRENO_SPOOF=true` (the default; the workflow sets it in `env:` since there are already 25 dispatch inputs). This only edits the DTB string (`Adreno725v1` -> `Adreno830v2`); it does not change the kernel binary. If the vendor_boot DTB or the `qcom,gpu-model` property is missing the build fails loudly instead of shipping an unspoofed vendor_boot; set `ADRENO_SPOOF=false` to keep the base model.
+The Melt-Rebase kernel zip has an optional **Disguised the GPU model as Adreno830** installer toggle that runs `fdtput dtb /soc/qcom,kgsl-3d0@3d00000 qcom,gpu-model Adreno830v2 -ts` on the `vendor_boot` DTB. The port keeps the base `vendor_boot.img`, so `scripts/dtb_patch.py` performs the same edit in pure Python when the `adreno_spoof` workflow input is enabled (`ADRENO_SPOOF=true`, default off). This only edits the DTB string (`Adreno725v1` -> `Adreno830v2`); it does not change the kernel binary. If the vendor_boot DTB or the `qcom,gpu-model` property is missing the build fails loudly instead of shipping an unspoofed vendor_boot.
 
 ### Android 17 donors and `iorapd`
 

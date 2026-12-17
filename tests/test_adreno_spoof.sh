@@ -88,8 +88,20 @@ check "missing node fails loudly" bash -c "! python3 '$repo/scripts/dtb_patch.py
 check "missing property fails loudly" bash -c "! python3 '$repo/scripts/dtb_patch.py' --file '$work/bad' --node '$node' --prop qcom,nope --value X"
 
 # port.sh wiring + a mocked vendor_boot run
-check "port.sh defaults ADRENO_SPOOF on" grep -q '^ADRENO_SPOOF=${ADRENO_SPOOF:-true}' "$repo/scripts/port.sh"
-check "workflow sets ADRENO_SPOOF without adding an input" grep -q '^  ADRENO_SPOOF: "true"' "$repo/.github/workflows/port-hyperos.yml"
+check "port.sh defaults ADRENO_SPOOF off" grep -q '^ADRENO_SPOOF=${ADRENO_SPOOF:-false}' "$repo/scripts/port.sh"
+check "workflow exposes adreno_spoof (default false) within 25 inputs" python3 - "$repo/.github/workflows/port-hyperos.yml" <<'PY'
+import re, sys
+t = open(sys.argv[1]).read()
+block = t.split("  workflow_dispatch:", 1)[1].split("\npermissions:", 1)[0]
+names = re.findall(r"^      ([a-zA-Z0-9_]+):", block, re.M)
+assert len(names) <= 25, "workflow inputs = %d: %s" % (len(names), names)
+assert "adreno_spoof" in names
+m = re.search(r"^      adreno_spoof:\n(.*?)(?=^      \S|\Z)", block, re.M | re.S)
+assert m, "no adreno_spoof input block"
+assert "default: false" in m.group(1) and "type: boolean" in m.group(1)
+assert "ADRENO_SPOOF: ${{ inputs.adreno_spoof && 'true' || 'false' }}" in t
+assert 'ADRENO_SPOOF: "true"' not in t
+PY
 check "patch_vendor_boot runs dtb_patch.py on the dtb" \
     grep -q 'dtb_patch.py" --file dtb' "$repo/scripts/port.sh"
 

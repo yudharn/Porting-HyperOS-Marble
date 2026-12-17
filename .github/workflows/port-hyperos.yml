@@ -19,11 +19,6 @@ on:
         description: "URL of the donor HyperOS A16/A17 full OTA ROM (.zip containing payload.bin)"
         required: true
         type: string
-      super_size:
-        description: "super partition size (bytes). marble = 9663676416. auto = read from the base ROM super metadata"
-        required: false
-        default: "9663676416"
-        type: string
       device_anti:
         description: "Value of 'fastboot getvar anti' on the phone. Empty = warning only. The build fails if the phone anti > base firmware anti"
         required: false
@@ -117,6 +112,11 @@ on:
         required: false
         default: false
         type: boolean
+      adreno_spoof:
+        description: "Apply the Melt-Rebase 'Disguised the GPU model as Adreno830' option to the vendor_boot DTB (qcom,gpu-model: Adreno725v1 -> Adreno830v2). Default off; only the DTB string changes"
+        required: false
+        default: false
+        type: boolean
       camera_apk_url:
         description: "MiuiCamera APK URL. Empty = keep the camera from the base/donor"
         required: false
@@ -173,6 +173,7 @@ concurrency:
 env:
   # ---- defaults you can change here ----
   TARGET_DEVICE: marble
+  SUPER_SIZE: "9663676416"
   PORT_PARTITIONS: "system system_ext product mi_ext"
   DISABLE_AVB: "true"
   EROFS_COMP: "lz4hc,9"
@@ -208,10 +209,6 @@ env:
   TOOLKIT_REPO: toraidl/hyperos_port
   TOOLKIT_SHA: 523b0f6378e77e9e93ba6e15a064f45b26274eab
   SPLIT_SIZE: 1900M
-  # Melt-Rebase kernel zip option: disguise the GPU as Adreno830v2 by setting
-  # qcom,gpu-model in the base vendor_boot dtb. Not a workflow input because
-  # workflow_dispatch is capped at 25 inputs; set "false" here to disable.
-  ADRENO_SPOOF: "true"
 
 jobs:
   port:
@@ -304,7 +301,7 @@ jobs:
         env:
           BASE_ROM: ${{ inputs.base_rom_url }}
           PORT_ROM: ${{ inputs.port_rom_url }}
-          SUPER_SIZE: ${{ inputs.super_size }}
+          SUPER_SIZE: ${{ env.SUPER_SIZE }}
           EXT4_PARTITIONS: ${{ inputs.ext4_partitions }}
           DEBLOAT: ${{ inputs.debloat }}
           DISABLE_ENCRYPTION: ${{ inputs.disable_encryption }}
@@ -326,7 +323,7 @@ jobs:
           LUNARIS_DOLBY: ${{ inputs.lunaris_dolby }}
           THERMAL_PER_APP: ${{ inputs.thermal_zk }}
           FIT_FALLBACK_EROFS: ${{ inputs.fit_fallback_erofs }}
-          ADRENO_SPOOF: ${{ env.ADRENO_SPOOF }}
+          ADRENO_SPOOF: ${{ inputs.adreno_spoof && 'true' || 'false' }}
         run: |
           set -euo pipefail
           sudo -E env "PATH=$PATH" bash scripts/port.sh
@@ -417,7 +414,7 @@ jobs:
           MATERIAL_PROPS: ${{ inputs.material_props }}
           CRAFTY_PROPS: ${{ inputs.crafty_props }}
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
-          ADRENO_SPOOF: ${{ env.ADRENO_SPOOF }}
+          ADRENO_SPOOF: ${{ inputs.adreno_spoof && 'true' || 'false' }}
         run: |
           {
             echo "## Port HyperOS -> ${TARGET_DEVICE}"
@@ -438,7 +435,7 @@ jobs:
             echo "| material props | ${MATERIAL_PROPS:-auto} |"
             echo "| crafty props | ${CRAFTY_PROPS:-off} |"
             echo "| shared libs | ${SHARED_LIB_FIX:-auto} |"
-            echo "| Adreno spoof | ${ADRENO_SPOOF:-true} |"
+            echo "| Adreno spoof | ${ADRENO_SPOOF} |"
             echo "| Unlock features | ${UNLOCK_FEATURES:-default} |"
             if ls out/*.sha256 >/dev/null 2>&1; then
               echo

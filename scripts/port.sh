@@ -65,8 +65,9 @@ case ${BOOT_IMG,,} in
 esac
 # Melt-Rebase kernel zip has an optional "Disguised the GPU model as Adreno830v2"
 # installer toggle; it sets qcom,gpu-model in the vendor_boot DTB. Apply the same
-# edit to the base vendor_boot.img. Set ADRENO_SPOOF=false to keep the base model.
-ADRENO_SPOOF=${ADRENO_SPOOF:-true}
+# edit to the base vendor_boot.img when enabled (workflow input adreno_spoof,
+# default off). Set ADRENO_SPOOF=true to enable it.
+ADRENO_SPOOF=${ADRENO_SPOOF:-false}
 GBOARD_APK=${GBOARD_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/Gboard-18.8.3.1022711984-Morphe-5.1.0-NONROOT.apk}  # default Gboard (Morphe) installed as a system keyboard
 GBOARD_DIR=${GBOARD_DIR:-product/app/LatinImeGoogle}
 GBOARD_PACKAGE=${GBOARD_PACKAGE:-com.google.android.inputmethod.latin}   # package expected from GBOARD_APK
