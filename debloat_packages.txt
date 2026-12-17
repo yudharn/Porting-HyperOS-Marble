@@ -80,6 +80,14 @@ com.duokan.phone.remotecontroller
 com.miui.huanji
 com.xiaomi.market
 com.xiaomi.aiasst.vision
+com.xiaomi.aireco
+com.unionpay.tsmservice.mi
+com.xiaomi.type
+com.miui.tsmclient
+com.xiaomi.mis
+com.xiaomi.minigame
+com.xiaomi.gamecenter.sdk.service
+
 
 # Optional Xiaomi apps - some features are lost, remove the '#' if you want them:
 # com.duokan.phone.remotecontroller           | Mi Remote (IR blaster) - do NOT remove if you use the IR remote
