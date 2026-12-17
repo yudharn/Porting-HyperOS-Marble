@@ -157,11 +157,12 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `IORAPD` | `auto` | `persist.sys.stability.PrereadEnable`: `auto` sets it to `false` for Android 17 (API 37) donors so `iorapd` does not crash-loop, `off` sets `false` for every donor, `keep` leaves the donor value. The workflow input `iorapd` sets this |
 | `MATERIAL_PROPS` | `auto` | writes the HyperOS 4 material props (`persist.sys.background_blur_*`, `persist.sys.advanced_visual_release`, `persist.sys.bionic_material_supported`) into `product/etc/build.prop`: `auto` only for Android 16+ donors with a blur-capable base, `true` always, `false` off. The workflow input `material_props` sets this |
 | `CRAFTY_PROPS` | `off` | optional CraftyOS RC1.0 props from issue #9: `off` leaves the build unchanged, `true` applies only the safe subset (scheduler/affinity/minfree, perf HAL/input boost, audio HIFI/offload, haptics) and never the not-recommended/risky props (privapp=log, debug.*, thermal limit, density 440, hibernate, display cwb/svi, safemedia bypass, SF timers, branding). The workflow input `crafty_props` sets this |
+| `ADRENO_SPOOF` | `true` | applies the Melt-Rebase installer's **Disguised the GPU model as Adreno830v2** option to the base `vendor_boot` DTB: sets `qcom,gpu-model` to `Adreno830v2` in `/soc/qcom,kgsl-3d0@3d00000` (the stock value is `Adreno725v1`). Only the DTB property is changed; the boot kernel is untouched. Set `false` to keep the base model. Environment only: the workflow sets `ADRENO_SPOOF: "true"` in `env:` because the dispatch form is capped at 25 inputs |
 | `AI_KEY_FIX` | `auto` | sets `input_shortcut_support_ai_key=false` in the donor `mi_ext` cust features so Settings hides the **AI button** row: `auto` for marble only, `true` always, `false` off. Environment only: GitHub caps the dispatch form at 25 inputs, so the form has no field for it |
 | `CELLBROADCAST_FROM_BASE` | `auto` | copies `com.android.cellbroadcastreceiver` (and its privapp allowlist) from the base when the donor only ships the cell broadcast service: `auto`, `true`, `false`. Environment only, same 25-input cap |
 | `FRAMEWORK_SIGPATCH` | `auto` | build-time APK signature bypass patch for `framework.jar`, `services.jar` and `miui-services.jar` (from `DisableApkSignatureVerification`): `auto` runs when java + baksmali/smali are available, `true` requires them and fails the build if missing, `false` turns it off. Environment only (no workflow input due to the 25-input cap) |
 | `LUNARIS_DOLBY` | `off` | workflow `lunaris_dolby`: `true` installs Lunaris Dolby Atmos (`org.lunaris.dolby`, from the reference CraftyOS build) into `product/priv-app` with its privapp allowlist and hiddenapi whitelist. Its notification-listener binding is a signature permission, so automatic profile switching stays unavailable without the platform signature |
-| `THERMAL_PER_APP` | `off` | workflow `thermal_zk`: `true` applies the ZK PerApp Thermal V2 patch (`@zuri153 x ProjectZK`) to `services.jar`: `com/thermalzk` is injected and the foreground package / screen-off events are forwarded. Profiles are read from `/data/user_de/0/com.android.settings/shared_prefs/ThermalConfig.xml`; the module's Settings UI activity is not included (a MIUI Settings.apk rebuild is not reliable) |
+| `THERMAL_PER_APP` | `off` | workflow `thermal_zk`: `true` applies the ZK PerApp Thermal V2 patch (`@zuri153 x ProjectZK`) to `services.jar`: `com/thermalzk` is injected and the foreground package / screen-off events are forwarded. Profiles are read from `/data/user_de/0/com.android.settings/shared_prefs/ThermalConfig.xml`. The Settings UI is built separately by the manual **Patch Settings APK for ZK Thermal UI** workflow (artifact only; the port does not push or replace Settings.apk) |
 
 The camera/boot links in the defaults point to the `Yudharmdn/boot-melt-rebase` release and the Gboard/YouTube/YouTube Music links point to the `yudharn/YouTube-Patched` release. The links are checked in stage 0/7, so a dead link fails the build in seconds instead of after 20 minutes. Links must be direct HTTP(S) URLs; Google Drive or MediaFire share pages are not supported (the HTML page would be downloaded instead of the file). There is also `APPS_FORCE=true` (script only) to install an APK whose package name is not the expected one, and `CHROME_FORCE=true` to install Chrome even when the Trichrome version does not match (it will not run).
 
@@ -172,6 +173,10 @@ Yes. The script isn't tied to Android 17. All the checks (VINTF, VNDK, linker) a
 ### Android 17 donors and the kernel (`epoll_pwait2`)
 
 An Android 17 (API 37) donor's framework calls `epoll_pwait2`, which Linux only provides from 5.11 on. The marble stock kernel is 5.10.236, so RenderThread logs `Poll failed ... Function not implemented` and the boot hangs after the launcher. Set `boot_img` to `true` (Melt-Rebase 5.10.276 - a local copy of this build was verified to contain `__arm64_sys_epoll_pwait2`) or point `BOOT_IMG` at a kernel that provides the syscall. Glow-Kernel v5.3 (5.10.265) is confirmed working by the issue reporter: Qualcomm's 5.10 tree backports the syscall, so a 5.10 kernel can still be enough. The version alone does not tell (5.10.236 and 5.10.265 are the same series), so the build only prints the requirement and does not block a stock kernel. With an Android 16 donor or older, the stock kernel is fine.
+
+### Adreno 830 GPU model spoof
+
+The Melt-Rebase kernel zip has an optional **Disguised the GPU model as Adreno830** installer toggle that runs `fdtput dtb /soc/qcom,kgsl-3d0@3d00000 qcom,gpu-model Adreno830v2 -ts` on the `vendor_boot` DTB. The port keeps the base `vendor_boot.img`, so `scripts/dtb_patch.py` performs the same edit in pure Python when `ADRENO_SPOOF=true` (the default; the workflow sets it in `env:` since there are already 25 dispatch inputs). This only edits the DTB string (`Adreno725v1` -> `Adreno830v2`); it does not change the kernel binary. If the vendor_boot DTB or the `qcom,gpu-model` property is missing the build fails loudly instead of shipping an unspoofed vendor_boot; set `ADRENO_SPOOF=false` to keep the base model.
 
 ### Android 17 donors and `iorapd`
 
@@ -528,6 +533,8 @@ tests/test_ydos_branding.sh           regression test for the always-on Xiaomi Y
 tests/test_default_apps.sh            regression test for default Gboard / YouTube / YouTube Music + default system APKs installs with no workflow option
 tests/test_framework_sigpatch.sh      regression test for the build-time framework signature bypass smali patcher
 tests/test_systemui_plugin.sh         regression test for HyperOS 3/4 MIUISystemUIPlugin selection and default install
+tests/test_adreno_spoof.sh            regression test for the Adreno830v2 vendor_boot DTB spoof
+tests/test_settings_zk_patch.sh       regression test for the ZK thermal Settings UI patch
 scripts/vintf_check.py               checks VINTF, vendor vs framework
 scripts/linker_check.py              checks the libraries vendor needs
 scripts/installer_sanitize.py        makes sure the installer never wipes data
@@ -539,6 +546,7 @@ scripts/apk_bundle.py                unpacks an .apkm/.apks/.xapk bundle (base +
 scripts/rom_branding.py              finds "by xiaomi.eu" in app resources and builds the overlay that renames it
 scripts/ydos_branding.py             builds the Xiaomi YDOS About phone logo overlay source from the donor Settings drawables
 scripts/ydos_logo.xml                "Xiaomi YDOS" vector logo (with the small "By Yudharn" subtitle) used by the always-on branding
+scripts/dtb_patch.py                 sets qcom,gpu-model in the vendor_boot DTB for the Adreno830v2 spoof
 scripts/apk_perms.py                 lists the permissions an APK asks for (builds the privapp allowlist)
 scripts/update-binary.in             fallback installer (when not using the base META-INF)
 debloat_packages.txt                 the debloat list

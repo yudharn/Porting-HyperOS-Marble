@@ -63,6 +63,10 @@ case ${BOOT_IMG,,} in
     ""|false|0|no|off) BOOT_IMG="" ;;
     bundled|true|1|yes) BOOT_IMG="$BOOT_IMG_MELT" ;;
 esac
+# Melt-Rebase kernel zip has an optional "Disguised the GPU model as Adreno830v2"
+# installer toggle; it sets qcom,gpu-model in the vendor_boot DTB. Apply the same
+# edit to the base vendor_boot.img. Set ADRENO_SPOOF=false to keep the base model.
+ADRENO_SPOOF=${ADRENO_SPOOF:-true}
 GBOARD_APK=${GBOARD_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/Gboard-18.8.3.1022711984-Morphe-5.1.0-NONROOT.apk}  # default Gboard (Morphe) installed as a system keyboard
 GBOARD_DIR=${GBOARD_DIR:-product/app/LatinImeGoogle}
 GBOARD_PACKAGE=${GBOARD_PACKAGE:-com.google.android.inputmethod.latin}   # package expected from GBOARD_APK
@@ -1758,12 +1762,19 @@ patch_vendor_fstab() {
 }
 
 patch_vendor_boot() {
-    local img="$B_IMG/vendor_boot.img" t="$WORK/vendor_boot" c ent fmt cp patched=0
+    local img="$B_IMG/vendor_boot.img" t="$WORK/vendor_boot" c ent fmt cp patched=0 spoofed=0
     [[ -f $img ]] || { warn "vendor_boot.img missing, first-stage fstab not patched"; return 0; }
     rm -rf "$t"; mkdir -p "$t"
     (
         cd "$t"
         magiskboot unpack -h "$img" >/dev/null 2>&1 || exit 3
+        if is_true "$ADRENO_SPOOF"; then
+            [[ -f dtb ]] || exit 6
+            python3 "$SCRIPT_DIR/dtb_patch.py" --file dtb \
+                --node /soc/qcom,kgsl-3d0@3d00000 --prop qcom,gpu-model \
+                --value Adreno830v2 >/dev/null || exit 6
+            spoofed=1
+        fi
         shopt -s nullglob
         for c in ramdisk.cpio vendor_ramdisk/*.cpio; do
             [[ -f $c ]] || continue
@@ -1785,19 +1796,30 @@ patch_vendor_boot() {
             fi
         done
         rm -rf x
-        [[ $patched == 1 ]] || exit 4
+        [[ $patched == 1 || $spoofed == 1 ]] || exit 4
+        [[ $patched == 1 ]] && touch .fstab_patched
+        [[ $spoofed == 1 ]] && touch .adreno_spoofed
         magiskboot repack "$img" new.img >/dev/null 2>&1 || exit 5
         mv -f new.img "$img"
     ) || {
         case $? in
             3) warn "magiskboot failed to unpack vendor_boot" ;;
             4) warn "no fstab in the vendor_boot ramdisk (the first-stage fstab may be in dtb/boot)" ;;
+            6) rm -rf "$t"; die "Adreno spoof: vendor_boot dtb or /soc/qcom,kgsl-3d0@3d00000/qcom,gpu-model not found (set ADRENO_SPOOF=false to disable)" ;;
             *) warn "vendor_boot repack failed, using the original vendor_boot" ;;
         esac
         rm -rf "$t"; return 0
     }
+    if [[ -f $t/.fstab_patched ]]; then patched=1; fi
+    if [[ -f $t/.adreno_spoofed ]]; then spoofed=1; fi
     rm -rf "$t"
-    ok "vendor_boot: first-stage fstab patched"
+    if [[ $patched == 1 && $spoofed == 1 ]]; then
+        ok "vendor_boot: first-stage fstab patched, Adreno830v2 spoof applied"
+    elif [[ $spoofed == 1 ]]; then
+        ok "vendor_boot: Adreno830v2 spoof applied (no first-stage fstab found)"
+    else
+        ok "vendor_boot: first-stage fstab patched"
+    fi
 }
 
 patch_vbmeta() {
@@ -2545,6 +2567,7 @@ main() {
         echo "disable_avb=$DISABLE_AVB"; echo "debug_adb=$DEBUG_ADB"
         echo "super_size=$SUPER_SIZE"; echo "super_format=$RECOVERY_SUPER"
         echo "boot_img=${BOOT_IMG:-base}"; echo "installer=$mode"
+        echo "adreno_spoof=$ADRENO_SPOOF"
         echo "anti_ver=${ANTI_VER:-unknown}"; echo "build_date=$stamp"
     } > "$pkg/META-INF/port_info.txt"
     ls -la "$pkg/images"

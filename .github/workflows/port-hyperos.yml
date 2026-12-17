@@ -208,6 +208,10 @@ env:
   TOOLKIT_REPO: toraidl/hyperos_port
   TOOLKIT_SHA: 523b0f6378e77e9e93ba6e15a064f45b26274eab
   SPLIT_SIZE: 1900M
+  # Melt-Rebase kernel zip option: disguise the GPU as Adreno830v2 by setting
+  # qcom,gpu-model in the base vendor_boot dtb. Not a workflow input because
+  # workflow_dispatch is capped at 25 inputs; set "false" here to disable.
+  ADRENO_SPOOF: "true"
 
 jobs:
   port:
@@ -322,6 +326,7 @@ jobs:
           LUNARIS_DOLBY: ${{ inputs.lunaris_dolby }}
           THERMAL_PER_APP: ${{ inputs.thermal_zk }}
           FIT_FALLBACK_EROFS: ${{ inputs.fit_fallback_erofs }}
+          ADRENO_SPOOF: ${{ env.ADRENO_SPOOF }}
         run: |
           set -euo pipefail
           sudo -E env "PATH=$PATH" bash scripts/port.sh
@@ -412,6 +417,7 @@ jobs:
           MATERIAL_PROPS: ${{ inputs.material_props }}
           CRAFTY_PROPS: ${{ inputs.crafty_props }}
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
+          ADRENO_SPOOF: ${{ env.ADRENO_SPOOF }}
         run: |
           {
             echo "## Port HyperOS -> ${TARGET_DEVICE}"
@@ -432,6 +438,7 @@ jobs:
             echo "| material props | ${MATERIAL_PROPS:-auto} |"
             echo "| crafty props | ${CRAFTY_PROPS:-off} |"
             echo "| shared libs | ${SHARED_LIB_FIX:-auto} |"
+            echo "| Adreno spoof | ${ADRENO_SPOOF:-true} |"
             echo "| Unlock features | ${UNLOCK_FEATURES:-default} |"
             if ls out/*.sha256 >/dev/null 2>&1; then
               echo
