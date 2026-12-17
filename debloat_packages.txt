@@ -89,6 +89,8 @@ com.xiaomi.gamecenter.sdk.service
 com.android.quicksearchbox
 com.xiaomi.aiservice
 com.miui.nextpay
+com.miui.newmidrive
+com.xiaomi.bestphotos
 
 # Optional Xiaomi apps - some features are lost, remove the '#' if you want them:
 # com.duokan.phone.remotecontroller           | Mi Remote (IR blaster) - do NOT remove if you use the IR remote
