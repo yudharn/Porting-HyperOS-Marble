@@ -63,7 +63,7 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
 - **Google apps from the base:** if the donor has no Play Services, GSF or Play Store (typical for China ROMs), they are copied from the base ROM's product partition (`GMS_FROM_BASE=auto`, `GMS_SCOPE=core`). If the donor already has them, nothing is copied.
 - **Chrome when the donor has no browser:** the debloat list removes Xiaomi's browser, so if nothing browser-like is left, Chrome is installed (`BROWSER_FALLBACK=auto`). It comes from `CHROME_APK` (a link to the APK, or to an `.apkm`/`.apks`/`.xapk` bundle, installed with all its splits), or from the base ROM when that is empty. Chrome only works with a Trichrome library of exactly the same version as the one in the donor, so the build compares them first. On a mismatch Chrome is skipped and the log prints the version the donor provides, so you can pick a matching Chrome.
 - **Broken Google static overlays:** `GoogleExtServicesConfigOverlay.apk` and `ModuleMetadataGoogleOverlay.apk` are dropped when the GMS package they point at (`com.google.android.ext.services`, `com.google.android.modulemetadata`) is not installed in the ROM. The donor's sminus packages do not satisfy them, and the stale overlay kills system_server before zygote (see **Google static overlays** below).
-- **Gallery, Editor and Camera from URL:** only the camera is replaced by default (`camera_apk_url`); `gallery_apk_url` and `mediaeditor_apk_url` are empty, so the donor's Gallery is kept and the Editor (removed by debloat) is not reinstalled. Fill those inputs to replace them too (`APPS_FROM_URL`). The app folder is found by package name and replaced completely, the native libs are extracted next to the APK, and for privileged apps a permission allowlist is generated from the APK, so a newer version can't crash system_server on boot. This runs after debloat and after the `devices/` files, so it wins over both (and over the camera taken from marble). If the package inside the APK isn't the expected one, the donor app is left alone.
+- **Gallery, Editor and Camera from URL:** only the camera is replaced by default (`camera_apk_url`); `gallery_apk_url` and `MEDIAEDITOR_APK_URL` are empty (the editor URL lives in workflow `env:` because the dispatch form is capped at 25 inputs), so the donor's Gallery is kept and the Editor (removed by debloat) is not reinstalled. Fill those settings to replace them too (`APPS_FROM_URL`). The app folder is found by package name and replaced completely, the native libs are extracted next to the APK, and for privileged apps a permission allowlist is generated from the APK, so a newer version can't crash system_server on boot. This runs after debloat and after the `devices/` files, so it wins over both (and over the camera taken from marble). If the package inside the APK isn't the expected one, the donor app is left alone.
 - **device_features unlock:** a few extra features are switched on in `marble.xml` and `marblein.xml` (smart FPS at the highest refresh rate, default eye-care mode, AOD fullscreen/always-on). Use the `unlock_features` input to change the list, or `none` to turn it off.
 - **Debloat:** unneeded apps are removed based on `debloat_packages.txt`.
 - **boot.img:** `boot_img` is `false` by default, so the stock marble kernel from the base ROM is kept: the safest choice for a first flash. Set it to `true` to use the Melt-Rebase kernel **5.10.276** rebuilt by Yudharn (`https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/boot.img`), which backports `epoll_pwait2` (needed by Android 17 donors). `BOOT_IMG` also still accepts a URL/path to any other boot.img. The build checks that a custom boot.img still has a ramdisk (marble has no init_boot, so first-stage init lives there) and that the kernel is the same 5.10 series as the base. The modules in `vendor_boot` and `vendor_dlkm` are built for the base kernel, so if only the sublevel differs (for example 5.10.236 vs 5.10.270) the build just prints a warning. If the screen or touch is dead after boot, look for `disagrees about version` or `version magic` in `dmesg`.
@@ -107,9 +107,9 @@ A few things are done this way on purpose:
 | `crafty_props` | optional CraftyOS RC1.0 props from issue #9: `off` (default) keeps them out, `true` applies the safe subset (scheduler/minfree, perf HAL/input boost, audio HIFI/offload, haptics). Props marked not recommended or risky are never added |
 | `boot_img` | `true` = use the Melt-Rebase boot.img from its release URL (kernel 5.10.276, rebuilt by Yudharn, `epoll_pwait2` backported). `false` (default) = stock marble kernel from the base ROM, the safest choice for a first flash. `BOOT_IMG` can still be set to another boot.img URL/path via the environment |
 | `adreno_spoof` | `false` (default) = keep the stock GPU model (`Adreno725v1`) in the `vendor_boot` DTB. `true` = apply the Melt-Rebase **Disguised the GPU model as Adreno830** option (`qcom,gpu-model` becomes `Adreno830v2`). Only the DTB string changes; the kernel is untouched |
+| `adreno_driver` | `false` (default) = keep the stock Adreno userspace libs in `vendor`. `true` = overlay the Melt-Rebase **Adreno GPU driver V837.0.9** (`V837.0.9-.full.zip`) `system/vendor` tree onto the base vendor partition (EGL/GLES/Vulkan libs, libgsl, compiler, permission XMLs and the firmware included in the zip). Tested via KernelSU; no kernel module is involved |
 | `camera_apk_url` | `MiuiCamera` APK to install. The default replaces the donor camera with a working one. Empty = keep the camera from the base/donor |
 | `gallery_apk_url` | `MiuiGallery` APK to install. Empty = keep the donor Gallery (default) |
-| `mediaeditor_apk_url` | `MiMediaEditor` APK to install. Empty = not installed (default; debloat removes it) |
 | `fit_fallback_erofs` | `false` = when super does not fit the build fails with a clear message. `true` = rebuild the biggest EXT4 partitions as EROFS automatically |
 | `debloat` | extra paths to remove, space separated. Can be left empty |
 | `unlock_features` | extra `device_features` entries as `name:type:value`, space separated. Empty = script defaults, `none` = turn off |
@@ -121,7 +121,7 @@ A few things are done this way on purpose:
 
 4. Wait for it to finish, then grab the zip from the **Artifacts** section of the run page. The zip is kept for 90 days. If the build fails, the working logs are uploaded as a separate artifact for 7 days.
 
-`super_size` is fixed to `9663676416` in the workflow `env:` (`SUPER_SIZE`, marble's super partition size), so the 25-input dispatch cap has room for `adreno_spoof`.
+`super_size` is fixed to `9663676416` in the workflow `env:` (`SUPER_SIZE`, marble's super partition size) and `MEDIAEDITOR_APK_URL` is an `env:` setting (empty by default), so the 25-input dispatch cap has room for `adreno_spoof` and `adreno_driver`.
 
 Always installed with **no workflow input/option**: Morphe Gboard (system keyboard), Morphe YouTube, Morphe YouTube Music, the donor-matching MIUISystemUIPlugin APK (HyperOS 3 or HyperOS 4), the default system APKs (HyperOS 3/4 launcher, Security Center, Theme Manager, Package Installer, AppVault), the build-time framework signature bypass, and the Xiaomi YDOS About phone branding (below).
 
@@ -160,6 +160,7 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `MATERIAL_PROPS` | `auto` | writes the HyperOS 4 material props (`persist.sys.background_blur_*`, `persist.sys.advanced_visual_release`, `persist.sys.bionic_material_supported`) into `product/etc/build.prop`: `auto` only for Android 16+ donors with a blur-capable base, `true` always, `false` off. The workflow input `material_props` sets this |
 | `CRAFTY_PROPS` | `off` | optional CraftyOS RC1.0 props from issue #9: `off` leaves the build unchanged, `true` applies only the safe subset (scheduler/affinity/minfree, perf HAL/input boost, audio HIFI/offload, haptics) and never the not-recommended/risky props (privapp=log, debug.*, thermal limit, density 440, hibernate, display cwb/svi, safemedia bypass, SF timers, branding). The workflow input `crafty_props` sets this |
 | `ADRENO_SPOOF` | `false` | applies the Melt-Rebase installer's **Disguised the GPU model as Adreno830v2** option to the base `vendor_boot` DTB: sets `qcom,gpu-model` to `Adreno830v2` in `/soc/qcom,kgsl-3d0@3d00000` (the stock value is `Adreno725v1`). Only the DTB property is changed; the boot kernel is untouched. The workflow input `adreno_spoof` sets this (default off) |
+| `ADRENO_DRIVER` | `false` | overlays the Melt-Rebase Adreno GPU driver V837.0.9 (`V837.0.9-.full.zip`) `system/vendor` tree onto the base vendor partition: userspace EGL/GLES/Vulkan libs, `libgsl.so`, compiler libs, permission XMLs and the firmware shipped in the zip. No kernel module is involved. The workflow input `adreno_driver` sets this (default off); `ADRENO_DRIVER_URL` overrides the zip URL |
 | `AI_KEY_FIX` | `auto` | sets `input_shortcut_support_ai_key=false` in the donor `mi_ext` cust features so Settings hides the **AI button** row: `auto` for marble only, `true` always, `false` off. Environment only: GitHub caps the dispatch form at 25 inputs, so the form has no field for it |
 | `CELLBROADCAST_FROM_BASE` | `auto` | copies `com.android.cellbroadcastreceiver` (and its privapp allowlist) from the base when the donor only ships the cell broadcast service: `auto`, `true`, `false`. Environment only, same 25-input cap |
 | `FRAMEWORK_SIGPATCH` | `auto` | build-time APK signature bypass patch for `framework.jar`, `services.jar` and `miui-services.jar` (from `DisableApkSignatureVerification`): `auto` runs when java + baksmali/smali are available, `true` requires them and fails the build if missing, `false` turns it off. Environment only (no workflow input due to the 25-input cap) |
@@ -179,6 +180,10 @@ An Android 17 (API 37) donor's framework calls `epoll_pwait2`, which Linux only 
 ### Adreno 830 GPU model spoof
 
 The Melt-Rebase kernel zip has an optional **Disguised the GPU model as Adreno830** installer toggle that runs `fdtput dtb /soc/qcom,kgsl-3d0@3d00000 qcom,gpu-model Adreno830v2 -ts` on the `vendor_boot` DTB. The port keeps the base `vendor_boot.img`, so `scripts/dtb_patch.py` performs the same edit in pure Python when the `adreno_spoof` workflow input is enabled (`ADRENO_SPOOF=true`, default off). This only edits the DTB string (`Adreno725v1` -> `Adreno830v2`); it does not change the kernel binary. If the vendor_boot DTB or the `qcom,gpu-model` property is missing the build fails loudly instead of shipping an unspoofed vendor_boot.
+
+### Adreno GPU driver (optional)
+
+The `adreno_driver` workflow input (default off) downloads the Melt-Rebase Adreno GPU driver V837.0.9 full module (`V837.0.9-.full.zip`) and overlays its `system/vendor` tree onto the base vendor partition. This mirrors what the KernelSU/Magisk module mounts: 32-bit and 64-bit EGL/GLES/Vulkan libraries, `libgsl.so`, the Adreno/LLVM compiler and support libraries, the vulkan/GLES permission XMLs and the firmware included in the zip. `scripts/vendor_overlay.py` copies the files and gives any new path the owner/mode and SELinux label of an existing sibling in the stock vendor image; the module's `ro.hardware.vulkan=adreno` and `ro.hardware.egl=adreno` props are set in the vendor `build.prop`. No kernel module or KGSL change is involved; the zip's kernel driver stays the stock marble one. If the zip or its `system/vendor` directory is missing the build fails loudly. The option is off by default; enable it only as an experimental build and keep a known-good backup.
 
 ### Android 17 donors and `iorapd`
 
@@ -431,7 +436,7 @@ The build also runs `unzip -t` on the finished zip, so a zip damaged during pack
 Some apps are removed through `debloat_packages.txt`, so a few things are on you:
 
 - **Browser:** Xiaomi's browser is on the debloat list, so Chrome is added from `CHROME_APK` when the donor has no browser. If the build log says Chrome was skipped (Trichrome version mismatch, or no source), there is no browser at all, so have a browser APK ready.
-- **Gallery, Editor and Camera:** only the camera is replaced by default. `gallery_apk_url` and `mediaeditor_apk_url` are empty, so the donor's Gallery stays and the Editor is gone. Fill them to replace those apps too. Whether those versions run well on marble is only known after flashing. Set an input to `""` to keep the donor's (or the base's) app instead.
+- **Gallery, Editor and Camera:** only the camera is replaced by default. `gallery_apk_url` is empty and `MEDIAEDITOR_APK_URL` (workflow `env:`, empty because the dispatch form is capped at 25 inputs) is empty, so the donor's Gallery stays and the Editor is gone. Fill them to replace those apps too. Whether those versions run well on marble is only known after flashing. Set an input to `""` to keep the donor's (or the base's) app instead.
 - **Google apps:** whatever the donor ships stays. xiaomi.eu donors come with Play Store and Play Services, official Chinese OTAs usually don't. The build log lists them under `Google:`.
 - **NFC:** not removed. Nothing in `debloat_packages.txt` touches it. If you want it gone, add the NFC app to that list.
 - **Other things that are gone:** Print, SIM Toolkit, the QR Scanner, Find Device, Joyose (game profiles), the Downloads app UI (the download provider stays), Notes, Music, Sound Recorder, Compass, Health and Mi Share. `debloat_packages.txt` is the full list, and the build log shows what was actually removed.
@@ -517,6 +522,7 @@ scripts/vintf_hal_probe.py           lists the HAL instances a vendor VINTF mani
 scripts/vibrator_bridge.cpp          vendor AIDL bridge: IVibrator/default -> IVibrator/vibratorfeature (Apache-2.0)
 scripts/build_vibrator_bridge.sh     builds devices/marble/vendor/bin/hw/vibrator-bridge with the Android NDK
 scripts/vibrator_bridge_fix.py       labels the bridge, adds IVibrator/default to the stock VINTF fragment and the minimal vendor CIL rule (issue #4)
+scripts/vendor_overlay.py           overlays a vendor tree (Adreno GPU driver) onto the base vendor image and fills in its fs_config/file_contexts
 tests/test_arch64_sync.sh            regression test for the arch64 base/port config path matching
 tests/test_arch64_runtime.sh         regression test for the 32-bit runtime overlay (linker + libs as real files)
 tests/test_arch64_autodetect.sh      regression test for the 64-bit-only donor detection and ARCH64_RUNTIME=auto decision
@@ -536,6 +542,7 @@ tests/test_default_apps.sh            regression test for default Gboard / YouTu
 tests/test_framework_sigpatch.sh      regression test for the build-time framework signature bypass smali patcher
 tests/test_systemui_plugin.sh         regression test for HyperOS 3/4 MIUISystemUIPlugin selection and default install
 tests/test_adreno_spoof.sh            regression test for the Adreno830v2 vendor_boot DTB spoof
+tests/test_adreno_driver.sh            regression test for the optional Adreno GPU driver vendor overlay
 tests/test_settings_zk_patch.sh       regression test for the ZK thermal Settings UI patch
 scripts/vintf_check.py               checks VINTF, vendor vs framework
 scripts/linker_check.py              checks the libraries vendor needs
@@ -574,9 +581,13 @@ devices/marble/                      marble-specific files
 - @Kamilek655 for the reference CraftyOS build (Lunaris Dolby, the vibrator AIDL bridge design and the per-app thermal comparison)
 - BlueGradientHorizon for the open-source vibrator AIDL bridge (`scripts/vibrator_bridge.cpp`, Apache-2.0)
 - Morphe (morphe.software) for the patched Gboard, YouTube and YouTube Music builds
+- Adreno Laboratory (@adrenolaboratory) for the Adreno GPU driver V837.0.9 userspace libraries (optional `ADRENO_DRIVER`)
 - Yudharn for the Melt-Rebase kernel 5.10.276 (`boot_img` option)
+- ssut for [payload-dumper-go](https://github.com/ssut/payload-dumper-go), used to unpack `payload.bin` from OTA zips
+- Google/AOSP for the logical-partition tools (liblp: `lpmake`, `lpdump`, `lpunpack`), `e2fsdroid` and the SDK build tools (`apksigner`, `zipalign`)
 - [Apktool](https://github.com/iBotPeaches/Apktool) (iBotPeaches) and [smali/baksmali](https://github.com/google/smali) (Google) used at build time to patch the framework jars
-- Magisk (topjohnwu) for magiskboot, used to unpack/repack boot images
+- REAndroid for [APKEditor](https://github.com/REAndroid/APKEditor), the apktool fallback
+- Magisk (topjohnwu) for magiskboot, used to unpack/repack boot images, and KernelSU (tiann) for the module framework the Adreno driver was tested with
 
 ---
 

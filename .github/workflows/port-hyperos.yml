@@ -117,6 +117,11 @@ on:
         required: false
         default: false
         type: boolean
+      adreno_driver:
+        description: "Overlay the Melt-Rebase Adreno GPU driver V837.0.9 userspace libs (from V837.0.9-.full.zip) onto the base vendor partition. Default off; no kernel module is involved"
+        required: false
+        default: false
+        type: boolean
       camera_apk_url:
         description: "MiuiCamera APK URL. Empty = keep the camera from the base/donor"
         required: false
@@ -124,11 +129,6 @@ on:
         type: string
       gallery_apk_url:
         description: "MiuiGallery APK URL. Empty = keep the donor Gallery"
-        required: false
-        default: ""
-        type: string
-      mediaeditor_apk_url:
-        description: "MiMediaEditor APK URL. Empty = not installed"
         required: false
         default: ""
         type: string
@@ -199,6 +199,7 @@ env:
   RECOVERY_SUPER: raw          # INSTALLER=ours only: raw = images/super.img | zst = compressed
   SUPER_SINGLE: "true"         # INSTALLER=base: single images/super.img (raw) | false = super.img.0..8 like the base zip
   GBOARD_PACKAGE: com.google.android.inputmethod.latin   # package expected from the bundled default Morphe Gboard APK
+  MEDIAEDITOR_APK_URL: ""          # MiMediaEditor APK URL (empty = not installed). Env only: the dispatch form is capped at 25 inputs
   # from the base ROM: overlay = Devices* + Aosp/Miui framework, Settings, biometric, telephony (like toraidl)
   REPLACE_FROM_BASE: "device_features displayconfig overlay camera misound biometric"
   EU_SYSTEMSERVER_PATCH: "true"  # xiaomi.eu donor: empty the SystemServerImpl constructor (miui-services.jar), like toraidl
@@ -319,11 +320,12 @@ jobs:
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
           CAMERA_APK: ${{ inputs.camera_apk_url }}
           GALLERY_APK: ${{ inputs.gallery_apk_url }}
-          MEDIAEDITOR_APK: ${{ inputs.mediaeditor_apk_url }}
+          MEDIAEDITOR_APK: ${{ env.MEDIAEDITOR_APK_URL }}
           LUNARIS_DOLBY: ${{ inputs.lunaris_dolby }}
           THERMAL_PER_APP: ${{ inputs.thermal_zk }}
           FIT_FALLBACK_EROFS: ${{ inputs.fit_fallback_erofs }}
           ADRENO_SPOOF: ${{ inputs.adreno_spoof && 'true' || 'false' }}
+          ADRENO_DRIVER: ${{ inputs.adreno_driver && 'true' || 'false' }}
         run: |
           set -euo pipefail
           sudo -E env "PATH=$PATH" bash scripts/port.sh
@@ -415,6 +417,7 @@ jobs:
           CRAFTY_PROPS: ${{ inputs.crafty_props }}
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
           ADRENO_SPOOF: ${{ inputs.adreno_spoof && 'true' || 'false' }}
+          ADRENO_DRIVER: ${{ inputs.adreno_driver && 'true' || 'false' }}
         run: |
           {
             echo "## Port HyperOS -> ${TARGET_DEVICE}"
@@ -436,6 +439,7 @@ jobs:
             echo "| crafty props | ${CRAFTY_PROPS:-off} |"
             echo "| shared libs | ${SHARED_LIB_FIX:-auto} |"
             echo "| Adreno spoof | ${ADRENO_SPOOF} |"
+            echo "| Adreno driver | ${ADRENO_DRIVER} |"
             echo "| Unlock features | ${UNLOCK_FEATURES:-default} |"
             if ls out/*.sha256 >/dev/null 2>&1; then
               echo

@@ -138,6 +138,11 @@ jobs:
         # Melt-Rebase kernel zip option: qcom,gpu-model in the vendor_boot dtb.
         run: bash tests/test_adreno_spoof.sh
 
+      - name: Adreno GPU driver overlay regression test
+        # Optional adreno_driver boolean (default off): Melt-Rebase V837.0.9
+        # system/vendor overlay + fs_config/file_contexts for new files.
+        run: bash tests/test_adreno_driver.sh
+
       - name: MIUISystemUIPlugin HyperOS 3/4 default install regression test
         run: bash tests/test_systemui_plugin.sh
 
