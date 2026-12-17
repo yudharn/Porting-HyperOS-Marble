@@ -115,22 +115,41 @@ def fix_private_drawables(d):
 PRIVATE_ATTR = re.compile(r"style attribute 'android:attr/([A-Za-z0-9_]+)' is private")
 # W: /path/file.xml:8: error: resource android:attr/clickColor is private.
 PRIVATE_RESOURCE = re.compile(
-    r"W: (/[^:\n]+?):\d+: error: resource android:attr/([A-Za-z0-9_]+) is private\.")
+    r"W: (/[^:\n]+?):(\d+): error: resource android:attr/([A-Za-z0-9_]+) is private\.")
 
 
 def fix_private_attr_refs(text):
     """Replace ?android:attr/NAME references to private attrs with a public one."""
     n = 0
-    for f, attr in sorted(set(PRIVATE_RESOURCE.findall(text))):
+    entries = sorted(set(PRIVATE_RESOURCE.findall(text)))
+    for f, lineno, attr in entries:
         if not os.path.exists(f):
             continue
         s = open(f, encoding="utf-8").read()
-        # the decoded form can be ?android:attr/x, ?android:x or ?attr/x
-        ref = re.compile(r"\?(?:android:)?(?:attr/)?" + re.escape(attr) + r"\b")
+        # The decoded form can be ?android:attr/x, ?android:x, ?attr/x,
+        # ?androidprv:attr/x (private namespace) or ?*android:attr/x.
+        ref = re.compile(
+            r"\?(?:(?:\*?[A-Za-z0-9_]+):)?(?:attr/)?" + re.escape(attr) + r"\b")
         if "color" in attr.lower():
-            t = ref.sub("?android:attr/colorAccent", s)
+            replacement = "?android:attr/colorAccent"
+            t = ref.sub(replacement, s)
         else:
+            replacement = ""
             t = re.sub(r"[^\n]*" + ref.pattern + r"[^\n]*\n?", "", s)
+        if t == s:
+            # Last resort: apktool can leave the private attr as a raw
+            # numeric reference (e.g. ?16843820), so patch the line aapt2
+            # reported.
+            lines = s.splitlines(keepends=True)
+            i = int(lineno) - 1
+            if 0 <= i < len(lines):
+                if replacement:
+                    nl = re.sub(r"\?[^\s\"'<>]+", replacement, lines[i], count=1)
+                else:
+                    nl = ""
+                if nl != lines[i]:
+                    lines[i] = nl
+                    t = "".join(lines)
         if t != s:
             with open(f, "w", encoding="utf-8") as fh:
                 fh.write(t)

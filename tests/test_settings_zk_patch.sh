@@ -98,6 +98,20 @@ cat > "$work/dec/res/drawable/ripple.xml" <<'XML'
     <item android:color="?android:attr/clickColor" />
 </ripple>
 XML
+# Private framework attrs can be decoded in the androidprv namespace or left as
+# a raw numeric reference; both must be fixed too.
+cat > "$work/dec/res/drawable/ripple_private.xml" <<'XML'
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:androidprv="http://schemas.android.com/apk/prv/res/android">
+    <item android:color="?androidprv:attr/clickColor" />
+    <item android:color="?16843820" />
+</ripple>
+XML
+cat > "$work/dec/res/drawable/ripple_numeric.xml" <<'XML'
+<ripple xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="?16843820" />
+</ripple>
+XML
 # --fix-log removes style items that use private framework attributes
 cat > "$work/rebuild.log" <<'LOG'
 W: /tmp/settings_decoded/res/values/styles.xml:4927: error: style attribute 'android:attr/magnifierVerticalOffset' is private.
@@ -105,12 +119,18 @@ W: /tmp/settings_decoded/res/values/styles.xml:4928: error: style attribute 'and
 LOG
 sed "s|/tmp/settings_decoded|$work/dec|" "$work/rebuild.log" > "$work/rebuild2.log"
 printf 'W: %s/res/drawable/ripple.xml:2: error: resource android:attr/clickColor is private.\n' "$work/dec" >> "$work/rebuild2.log"
+printf 'W: %s/res/drawable/ripple_private.xml:3: error: resource android:attr/clickColor is private.\n' "$work/dec" >> "$work/rebuild2.log"
+printf 'W: %s/res/drawable/ripple_numeric.xml:2: error: resource android:attr/clickColor is private.\n' "$work/dec" >> "$work/rebuild2.log"
 python3 "$repo/scripts/settings_zk_patch.py" --decoded "$work/dec" --fix-log "$work/rebuild2.log" > "$work/fixlog" 2>&1
 check "private style item removed" bash -c "! grep -q magnifierVerticalOffset '$work/dec/res/values/styles.xml'"
 check "public style item kept" grep -q 'android:textColor' "$work/dec/res/values/styles.xml"
 check "fix-log reports the removal" grep -q 'removed private framework style items: magnifierVerticalOffset pathColor' "$work/fixlog"
 check "private theme attr replaced with a public color attr" \
     grep -q '?android:attr/colorAccent' "$work/dec/res/drawable/ripple.xml"
+check "private namespace theme attr replaced" \
+    grep -q '?android:attr/colorAccent' "$work/dec/res/drawable/ripple_private.xml"
+check "numeric private attr reference replaced" \
+    bash -c "grep -q '?android:attr/colorAccent' '$work/dec/res/drawable/ripple_numeric.xml' && ! grep -q '?16843820' '$work/dec/res/drawable/ripple_numeric.xml'"
 
 # fails loudly when the Additional settings screen is missing
 mkdec "$work/bad"
