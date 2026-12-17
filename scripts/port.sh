@@ -34,7 +34,7 @@ DISABLE_AVB=${DISABLE_AVB:-true}
 DEBUG_ADB=${DEBUG_ADB:-false}
 DEVICE_ANTI=${DEVICE_ANTI:-}                 # the phone's 'fastboot getvar anti' value; empty = check skipped (warning only)
 SUPER_SIZE=${SUPER_SIZE:-auto}
-REPLACE_FROM_BASE=${REPLACE_FROM_BASE:-"device_features displayconfig overlay camera misound biometric"}
+REPLACE_FROM_BASE=${REPLACE_FROM_BASE:-"device_features displayconfig overlay camera biometric"}
 # extra features in product/etc/device_features/*.xml, format "name:type:value" space separated
 # (type bool|integer|string; smart_fps_value:integer:auto = highest fps from fpsList; "none" = disable)
 UNLOCK_FEATURES=${UNLOCK_FEATURES:-"support_smart_fps:bool:true smart_fps_value:integer:auto default_eyecare_mode:integer:2 paper_eyecare_default_texture:integer:0 support_aod_fullscreen:bool:true support_aod_aon:bool:true"}
@@ -1369,6 +1369,7 @@ overlays_from_base() {
 
 # app_from_base <folder name pattern>: the app folder in the base product replaces the donor one
 # (toraidl: MiSound = audio/Dolby effects tied to the vendor HAL, *Biometric* = face unlock).
+# MiSound is no longer in the default REPLACE_FROM_BASE list: the donor MiSound is kept.
 app_from_base() {
     local pat=$1 b p rel
     b=$(find "$B_FS/product" -mindepth 2 -maxdepth 2 -type d -path "$B_FS/product/*app/*" -name "$pat" 2>/dev/null | head -n1)

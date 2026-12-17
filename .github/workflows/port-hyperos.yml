@@ -201,7 +201,8 @@ env:
   GBOARD_PACKAGE: com.google.android.inputmethod.latin   # package expected from the bundled default Morphe Gboard APK
   MEDIAEDITOR_APK_URL: ""          # MiMediaEditor APK URL (empty = not installed). Env only: the dispatch form is capped at 25 inputs
   # from the base ROM: overlay = Devices* + Aosp/Miui framework, Settings, biometric, telephony (like toraidl)
-  REPLACE_FROM_BASE: "device_features displayconfig overlay camera misound biometric"
+  # MiSound is NOT in the list: the donor MiSound is kept (add misound to opt back in)
+  REPLACE_FROM_BASE: "device_features displayconfig overlay camera biometric"
   EU_SYSTEMSERVER_PATCH: "true"  # xiaomi.eu donor: empty the SystemServerImpl constructor (miui-services.jar), like toraidl
   BRANDING_BUILD_HOST: "true"  # false = do not change ro.build.host even when ROM_AUTHOR is set
   DEBLOAT_PRESET: none         # debloat from debloat_packages.txt only (safe = + remove every data-app)

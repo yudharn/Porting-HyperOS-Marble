@@ -143,6 +143,10 @@ jobs:
         # system/vendor overlay + fs_config/file_contexts for new files.
         run: bash tests/test_adreno_driver.sh
 
+      - name: MiSound donor regression test
+        # MiSound is kept from the donor (not replaced with the base one).
+        run: bash tests/test_misound_donor.sh
+
       - name: MIUISystemUIPlugin HyperOS 3/4 default install regression test
         run: bash tests/test_systemui_plugin.sh
 
