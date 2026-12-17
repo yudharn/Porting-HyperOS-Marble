@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Label the marble vibrator-bridge files in a repacked vendor tree and add the
-minimal SELinux rule it needs.
+"""Label the marble vibrator-bridge files in a repacked vendor tree, declare
+IVibrator/default next to the stock vibratorfeature instance and add the minimal
+SELinux rule the bridge needs.
 
-The bridge binary, init rc and VINTF fragment live under devices/marble/vendor/
-and are copied into the base vendor tree by apply_device_files(). The repacker
-labels unknown files as vendor_file, so the generated config/vendor_fs_config
-and config/vendor_file_contexts need entries for the new paths (copied from the
+The bridge binary and init rc live under devices/marble/vendor/ and are copied
+into the base vendor tree by apply_device_files(). The repacker labels unknown
+files as vendor_file, so the generated config/vendor_fs_config and
+config/vendor_file_contexts need entries for the new paths (copied from the
 stock vibratorfeature HAL files next to them).
+
+The stock VINTF fragment (vendor.xiaomi.hardware.vibratorfeature.service.xml)
+uses <hal ... override="true"> and declares IVibrator/vibratorfeature. A second
+fragment without override does not survive VINTF merging: servicemanager then
+rejects addService(IVibrator/default) with -3 (VINTF declaration error). The
+helper therefore adds <fqname>IVibrator/default</fqname> to the stock fragment
+instead of shipping a separate bridge fragment.
 
 The bridge runs in the existing hal_vibrator_default domain. That domain has
 init transition, service_manager add/find and hardware access, but the vendor
@@ -31,8 +39,6 @@ LABEL_SOURCES = [
      "bin/hw/vendor.xiaomi.hardware.vibratorfeature.service"),
     ("etc/init/vibrator-bridge.rc",
      "etc/init/vendor.xiaomi.hardware.vibratorfeature.service.rc"),
-    ("etc/vintf/manifest/vibrator-bridge.xml",
-     "etc/vintf/manifest/vendor.xiaomi.hardware.vibratorfeature.service.xml"),
 ]
 
 RUNTIME_FC = [
@@ -40,9 +46,11 @@ RUNTIME_FC = [
      "u:object_r:hal_vibrator_default_exec:s0"),
     ("/(vendor|system/vendor)/etc/init/vibrator-bridge\\.rc",
      "u:object_r:vendor_configs_file:s0"),
-    ("/(vendor|system/vendor)/etc/vintf/manifest/vibrator-bridge\\.xml",
-     "u:object_r:vendor_configs_file:s0"),
 ]
+
+STOCK_VINTF = "vendor/etc/vintf/manifest/vendor.xiaomi.hardware.vibratorfeature.service.xml"
+FQNAME_RE = re.compile(
+    r"(?m)^([ \t]*)<fqname>\s*IVibrator/vibratorfeature\s*</fqname>[ \t]*$")
 
 CIL_RULES = [
     "(allow hal_vibrator_default hal_vibrator_default (binder (call transfer)))",
@@ -139,6 +147,26 @@ def update_runtime_file_contexts(root):
     return changed
 
 
+def update_vintf_manifest(root):
+    """Add IVibrator/default to the stock override fragment (keeps it in one hal)."""
+    path = os.path.join(root, STOCK_VINTF)
+    if not os.path.isfile(path):
+        raise SystemExit("vibrator-bridge: " + STOCK_VINTF + " missing")
+    text = read_text(path)
+    if re.search(r"<fqname>\s*IVibrator/default\s*</fqname>", text):
+        return []
+    match = FQNAME_RE.search(text)
+    if not match or len(FQNAME_RE.findall(text)) != 1:
+        raise SystemExit(
+            "vibrator-bridge: cannot find the stock IVibrator/vibratorfeature fqname")
+    indent = match.group(1)
+    line = match.group(0)
+    replacement = line + "\n" + indent + "<fqname>IVibrator/default</fqname>"
+    text = text[:match.start()] + replacement + text[match.end():]
+    write_text(path, text)
+    return ["vintf " + STOCK_VINTF + " declares IVibrator/default"]
+
+
 def update_policy(root):
     path = os.path.join(root, "vendor", "etc", "selinux", "vendor_sepolicy.cil")
     if not os.path.isfile(path):
@@ -184,6 +212,7 @@ def main(argv):
             return 1
         changed += copy_config_entry(root, rel, ref)
     changed += update_runtime_file_contexts(root)
+    changed += update_vintf_manifest(root)
     changed += update_policy(root)
     for line in changed:
         print("vibrator-bridge: " + line)

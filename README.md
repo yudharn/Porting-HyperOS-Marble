@@ -275,8 +275,8 @@ The Android 16/17 framework asks `ServiceManager` for AIDL HAL instances, while 
 **Vibration is fixed with a vendor AIDL bridge** shipped in `devices/marble/vendor/` (source in `scripts/vibrator_bridge.cpp`, Apache-2.0):
 
 - `vendor/bin/hw/vibrator-bridge` registers `android.hardware.vibrator.IVibrator/default` and transparently forwards every Binder transaction (including callbacks and the AIDL version/hash queries) to the stock `IVibrator/vibratorfeature` instance. It does not reimplement the HAL.
-- `vendor/etc/init/vibrator-bridge.rc` starts it in the existing `hal_vibrator_default` domain, and `vendor/etc/vintf/manifest/vibrator-bridge.xml` declares the new instance next to the stock one.
-- `scripts/vibrator_bridge_fix.py` (run by `port.sh` as `vibrator_bridge_fix`) copies the stock vibrator HAL's `fs_config`/`file_contexts` entries to the new files, appends the minimal `hal_vibrator_default` -> itself Binder call/transfer + fd use rules to `vendor_sepolicy.cil`, and removes the stale `precompiled_sepolicy` so init compiles the updated CIL. The policy is not made permissive.
+- `vendor/etc/init/vibrator-bridge.rc` starts it in the existing `hal_vibrator_default` domain. The helper adds `IVibrator/default` to the stock `vendor/etc/vintf/manifest/vendor.xiaomi.hardware.vibratorfeature.service.xml` fragment next to `IVibrator/vibratorfeature` (the stock fragment uses `override="true"`, which drops a separate non-override fragment during VINTF merging; device logs showed `addService(.../default) failed: -3` from that).
+- `scripts/vibrator_bridge_fix.py` (run by `port.sh` as `vibrator_bridge_fix`) copies the stock vibrator HAL's `fs_config`/`file_contexts` entries to the new binary and rc, adds `IVibrator/default` to the stock VINTF fragment, appends the minimal `hal_vibrator_default` -> itself Binder call/transfer + fd use rules to `vendor_sepolicy.cil`, and removes the stale `precompiled_sepolicy` so init compiles the updated CIL. The bridge rc no longer has `onrestart restart vibratorfeature-hal-service`: on device that killed the healthy HAL every time the bridge restarted. The policy is not made permissive.
 - The binary is prebuilt; `scripts/build_vibrator_bridge.sh` rebuilds it from source with the Android NDK.
 
 The `services.jar` framework patch (`framework_sigpatch.py --mode vibrator`) stays as a fallback for builds without the bridge and is skipped when `vendor/bin/hw/vibrator-bridge` exists:
@@ -284,7 +284,7 @@ The `services.jar` framework patch (`framework_sigpatch.py --mode vibrator`) sta
 - `VintfHalVibratorManager.createHalVibratorManager` and `VintfHalVibrator$DefaultVibratorSupplier.connectToService` look up `/vibratorfeature` instead of `/default`;
 - `VintfHalVibrator$DefaultHalVibrator.loadVibratorInfo` clears `ON_CALLBACK` (0x1) and `PERFORM_CALLBACK` (0x2) before the capabilities are stored, so dispatch goes through the Java `IVibrator.on/perform` path instead of the native handler that only knows `/default`.
 
-This was the reporter's device-verified workaround from issue #4 (bind-mounted `services.jar`, `dumpsys vibrator_manager` then showed `vibratorIds = [0]` and `cmd vibrator_manager synced -f oneshot 600 255` finished with a physical vibration). A missing class leaves the jar unchanged and only warns, so the signature patch is never affected. The bridge has not been flashed on a device yet.
+This was the reporter's device-verified workaround from issue #4 (bind-mounted `services.jar`, `dumpsys vibrator_manager` then showed `vibratorIds = [0]` and `cmd vibrator_manager synced -f oneshot 600 255` finished with a physical vibration). A missing class leaves the jar unchanged and only warns, so the signature patch is never affected. Device diagnostics on 2026-12-17 confirmed the stock kernel/HAL side is healthy (`qcom_hv_haptics` loaded, `/sys/class/qcom-haptics` and input `qcom-hv-haptics` present); the first bridge build failed because of the VINTF fragment conflict and the restart-kill line above, both fixed here.
 
 **IR stays a hardware gap**: an AIDL instance needs a vendor binary, an init rc, a VINTF fragment **and** `init` -> HAL domain SELinux rules, i.e. a recompiled vendor policy, which this build does not produce (and a globally permissive policy is not acceptable). The framework also has no HIDL Java classes left to fall back to. So the build says it clearly: `vendor_hal_note` reads the vendor/odm VINTF manifests (`scripts/vintf_hal_probe.py`, after `devices/` has been applied) and for Android 16+ donors prints what is still missing:
 
@@ -456,7 +456,6 @@ devices/marble/product/overlay/               DevicesOverlay.apk, DevicesAndroid
                                               AospFrameworkResOverlay.apk, MiuiFrameworkResOverlay.apk
 devices/marble/vendor/bin/hw/                 vibrator-bridge (AIDL IVibrator/default bridge)
 devices/marble/vendor/etc/init/               vibrator-bridge.rc
-devices/marble/vendor/etc/vintf/manifest/     vibrator-bridge.xml
 ```
 
 These are copied after the files taken straight from the base ROM, so when the same file exists in both places, the one in this folder wins. If there's anything else you want forced to the marble version, just drop it in here using the same folder structure as in the ROM.
@@ -510,7 +509,7 @@ scripts/device_features_unlock.py    turns on/sets features in device_features/*
 scripts/vintf_hal_probe.py           lists the HAL instances a vendor VINTF manifest declares (AIDL/HIDL)
 scripts/vibrator_bridge.cpp          vendor AIDL bridge: IVibrator/default -> IVibrator/vibratorfeature (Apache-2.0)
 scripts/build_vibrator_bridge.sh     builds devices/marble/vendor/bin/hw/vibrator-bridge with the Android NDK
-scripts/vibrator_bridge_fix.py       labels the bridge files and adds the minimal vendor CIL rule (issue #4)
+scripts/vibrator_bridge_fix.py       labels the bridge, adds IVibrator/default to the stock VINTF fragment and the minimal vendor CIL rule (issue #4)
 tests/test_arch64_sync.sh            regression test for the arch64 base/port config path matching
 tests/test_arch64_runtime.sh         regression test for the 32-bit runtime overlay (linker + libs as real files)
 tests/test_arch64_autodetect.sh      regression test for the 64-bit-only donor detection and ARCH64_RUNTIME=auto decision
@@ -524,7 +523,7 @@ tests/test_ai_key.sh                  regression test for hiding the AI button c
 tests/test_rear_screen.sh             regression test for dropping the donor rear-screen payload
 tests/test_cellbroadcast.sh           regression test for copying the cell broadcast receiver from the base
 tests/test_vendor_hal_note.sh         regression test for the AIDL-vs-HIDL warnings (IR, vibrator)
-tests/test_vibrator_bridge.sh         regression test for the vibrator bridge files, labels, CIL rule and stale policy removal
+tests/test_vibrator_bridge.sh         regression test for the vibrator bridge, VINTF fragment merge, labels, CIL rule and stale policy removal
 tests/test_ydos_branding.sh           regression test for the always-on Xiaomi YDOS logo overlay
 tests/test_default_apps.sh            regression test for default Gboard / YouTube / YouTube Music + default system APKs installs with no workflow option
 tests/test_framework_sigpatch.sh      regression test for the build-time framework signature bypass smali patcher
