@@ -1070,9 +1070,10 @@ vendor_hal_note() {
     elif grep -qxF 'android.hardware.vibrator.IVibrator/vibratorfeature' <<< "$hal_out"; then
         warn "HAL: the vendor only declares android.hardware.vibrator.IVibrator/vibratorfeature, the Android $sdk framework waits for IVibrator/default -> vibration stays dead (issue #4). Needs the vendor AIDL bridge (devices/<device>/vendor) or a framework patch"
     fi
-    if grep -qxF 'android.hardware.ir@1.0::IConsumerIr/default' <<< "$hal_out" &&
-       ! grep -qxF 'android.hardware.ir.IConsumerIr/default' <<< "$hal_out"; then
-        warn "HAL: the vendor only provides the HIDL android.hardware.ir@1.0 HAL, the Android $sdk framework waits for the AIDL android.hardware.ir.IConsumerIr/default -> ConsumerIrManager.hasIrEmitter() stays false (issue #3)"
+    if grep -qxF 'android.hardware.ir.IConsumerIr/default' <<< "$hal_out"; then
+        log "HAL: the vendor declares IConsumerIr/default"
+    elif grep -qxF 'android.hardware.ir@1.0::IConsumerIr/default' <<< "$hal_out"; then
+        warn "HAL: the base vendor only provides the HIDL android.hardware.ir@1.0 HAL, the Android $sdk framework waits for the AIDL android.hardware.ir.IConsumerIr/default -> ConsumerIrManager.hasIrEmitter() stays false (issue #1)"
     fi
 }
 
@@ -1748,6 +1749,21 @@ hw_codec_fix() {
     fi
     while IFS= read -r line; do log "$line"; done < "$logf"
     ok "hw-codec: hardware decoders ranked first and _canoe_sku3 XMLs created"
+}
+
+# Label the marble IR AIDL bridge (devices/marble/vendor): the stock vendor
+# policy already allows hal_ir_default to register hal_ir_service and use
+# /dev/ir_spi, so only the vendor fs_config/file_contexts entries are needed;
+# see scripts/ir_bridge_fix.py (issue #1).
+ir_bridge_fix() {
+    local bridge="$DEVICE_FILES_DIR/vendor/bin/hw/ir-bridge" logf="$WORK/ir_bridge.log" line
+    [[ -f $bridge ]] || return 0
+    if ! python3 "$SCRIPT_DIR/ir_bridge_fix.py" "$B_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "ir-bridge: cannot label the vendor tree (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "ir-bridge: vendor AIDL IConsumerIr/default service included"
 }
 
 # ------------------------------------------------------------------ patch: vendor
@@ -2438,6 +2454,7 @@ main() {
     patch_port_resources
     apply_device_files
     vibrator_bridge_fix  # label devices/marble/vendor vibrator bridge + add its vendor CIL rule (issue #4)
+    ir_bridge_fix  # label devices/marble/vendor IR AIDL service (issue #1)
     hw_codec_fix  # HWCodecFix v1.7: patch vendor codec XMLs + create _canoe_sku3 variant
     vendor_hal_note  # A17 donor + vendor HALs: report what is still missing (after devices/)
     apps_from_url      # default YouTube/YouTube Music + Gallery/Editor/Camera from URLs (APPS_FROM_URL), overrides debloat, devices/ and the base

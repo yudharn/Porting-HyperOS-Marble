@@ -99,6 +99,10 @@ jobs:
         # Issue #4: vendor AIDL IVibrator/default bridge, file labels, minimal
         # hal_vibrator_default CIL rule and stale precompiled policy removal.
         run: bash tests/test_vibrator_bridge.sh
+      - name: IR AIDL bridge regression test
+        # Issue #1: own vendor AIDL IConsumerIr/default service over the stock
+        # consumerir.qcom.so module, file labels and runtime file_contexts.
+        run: bash tests/test_ir_bridge.sh
       - name: Hardware codec fix regression test
         # HWCodecFix v1.7: rank hardware decoders first, software last, create
         # the Android 17 _canoe_sku3 variant XMLs and label the new files.
