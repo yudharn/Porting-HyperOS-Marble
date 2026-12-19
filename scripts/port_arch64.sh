@@ -193,9 +193,12 @@ PY
 # binaries that need them. Experimental fix: keep the donor's 64-bit runtime APEX,
 # but put the base 32-bit linker and libs in /system/bin/linker and /system/lib as
 # real files (not the dangling symlinks to the donor APEX). The base 32-bit bionic
-# matches the base vendor binaries. Untested on a real device.
+# matches the base vendor binaries. APEX lib symlinks that point into /system/lib
+# (A15: libc++.so, libbase.so, ld-android.so, liblzma.so, libprocinfo.so,
+# libunwindstack.so) are resolved against the base system/lib copies instead of
+# being copied as self-referential symlinks over them.
 a64_runtime_32bit_overlay() {
-    local bsys=$1 psys=$2 list=$3 apex tmp pay out linker f b n=0 tool src tb resolved hops
+    local bsys=$1 psys=$2 list=$3 apex tmp pay out linker f b n=0 skipped=0 tool src tb resolved hops
     apex=$(find "$bsys/apex" -maxdepth 1 -type f \( -name 'com.android.runtime*.apex' -o -name 'com.android.runtime*.capex' \) -print -quit 2>/dev/null || true)
     [[ -n $apex ]] || { warn "arch64_runtime: base com.android.runtime APEX not found, overlay skipped"; return 0; }
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/a64rt.XXXXXX") || return 0
@@ -249,17 +252,40 @@ PY
         while [[ -L $src && $hops -lt 5 ]]; do
             tb=$(basename "$(readlink "$src")")
             resolved=$(find "$out" -type f -name "$tb" -path '*/lib/*' -print -quit 2>/dev/null || true)
+            if [[ -z $resolved && -e $bsys/lib/$tb ]]; then
+                # The base runtime APEX symlinks some libs to /system/lib
+                # (libc++.so, libbase.so, ld-android.so, ...); their real files
+                # are in the base system/lib that ARCH64_COPY_LIB already copied.
+                # Resolve the target there so we don't overwrite the real base
+                # file with a self-referential symlink (issue #5).
+                resolved=$(readlink -f "$bsys/lib/$tb" 2>/dev/null || true)
+                [[ -n $resolved && -f $resolved ]] || resolved=""
+                if [[ -n $resolved ]]; then
+                    log "arch64_runtime: $b is an APEX symlink -> base system/lib/$tb, copying as a real file"
+                fi
+            fi
             [[ -n $resolved ]] || break
             src=$resolved
             hops=$((hops + 1))
         done
+        if [[ -L $src ]]; then
+            # Unresolved symlink: never clobber an existing real file with a
+            # dangling/self symlink; keep the base file already in /system/lib.
+            skipped=$((skipped + 1))
+            if [[ -e $psys/lib/$b && ! -L $psys/lib/$b ]]; then
+                log "arch64_runtime: $b: unresolved APEX symlink, keeping the real base file already in /system/lib"
+            else
+                warn "arch64_runtime: $b: APEX symlink target not found in the APEX or base system/lib, skipped"
+            fi
+            continue
+        fi
         rm -f "$psys/lib/$b"
         cp -a "$src" "$psys/lib/$b"
         printf 'system/system/lib/%s\n' "$b" >> "$list"
         n=$((n + 1))
     done < <(find "$out" \( -type f -o -type l \) -path '*/lib/*' -print0 2>/dev/null)
     [[ $n -gt 0 ]] || warn "arch64_runtime: 32-bit libs not found in the base runtime APEX, linker only"
-    ok "arch64_runtime: base 32-bit linker + $n libs overlaid into /system (experimental)"
+    ok "arch64_runtime: base 32-bit linker + $n libs overlaid into /system (experimental; $skipped unresolved symlinks skipped)"
     rm -rf "$tmp"
 }
 
