@@ -2481,6 +2481,7 @@ main() {
     thermal_per_app_install  # optional (THERMAL_PER_APP=off|true, default off): ZK per-app thermal profiles in services.jar
     browser_fallback   # after debloat: ROM without a browser -> install Chrome (BROWSER_FALLBACK=auto|true|false)
     drop_broken_google_overlays   # GMS static overlays whose package the donor does not ship (issue #2)
+    drop_autoinstall_packages     # remove Play Auto Install (PAI/VPA) stubs/configs: no post-setup app installs
     shared_lib_fix # A17 strict multiArch check: workers lose their shared libraries (issue #2)
     fix_aod_overlay
     fix_miui_idmap_policy  # A17: libmiui_runtime idmap policy + force re-sign MIUI overlays (WebView/GMS)

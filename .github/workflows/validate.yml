@@ -113,6 +113,11 @@ jobs:
         # setupwizard.feature.show_pai_screen_in_main_flow is 0 in build.prop.
         run: bash tests/test_setupwizard_pai.sh
 
+      - name: Play Auto Install (PAI/VPA) stub removal regression test
+        # Even with the PAI screen hidden, Play Store downloads the autoinstalls config and
+        # installs its required apps; drop every android.autoinstalls.config.* package.
+        run: bash tests/test_autoinstall.sh
+
       - name: AI button entry regression test
         # Issue #6: the donor mi_ext cust feature enables the "AI button" Settings
         # row on marble, which has no AI key.

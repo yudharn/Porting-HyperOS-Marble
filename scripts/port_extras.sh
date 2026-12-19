@@ -17,6 +17,7 @@
 #    crafty_props               optional CraftyOS RC1.0 reference props, issue #9 (CRAFTY_PROPS=off default)
 #    hide_ai_key                hide the donor "AI button" Settings entry, issue #6
 #    drop_rear_screen           drop the donor rear-screen payload, issue #7
+#    drop_autoinstall_packages  drop Play Auto Install (PAI/VPA) stubs and configs (android.autoinstalls.config.*)
 #    cellbroadcast_from_base    donor without the cell broadcast receiver -> take the base one, issue #8
 #    files_from_base            bootanimation, VoiceTrigger (base A15), light props (HyperOS-Port-Python)
 #    rom_branding               "by xiaomi.eu" / "by %s" in About phone -> "by $ROM_AUTHOR" (RRO overlay)
@@ -736,6 +737,38 @@ drop_rear_screen() {
     done < <(find "$P_FS" -mindepth 4 -maxdepth 6 -type d \
                   -path '*/etc/pipeline_infos/com.xiaomi.subscreencenter' -print0 2>/dev/null)
     [[ $n -gt 0 ]] || log "rear screen: the donor ships no subscreencenter payload"
+}
+
+# ------------------------------------------------------------------ Play Auto Install (PAI/VPA)
+# The donor product ships /product/app/PlayAutoInstallStubApp (package
+# android.autoinstalls.config.Xiaomi.model). During setup Play Store downloads the
+# matching PAI config (replacing the stub with versionCode > 1000) and installs its
+# requiredPreload apps (Files, Google Pay, Find My Device, ...) even when
+# setupwizard.feature.show_pai_screen_in_main_flow=0 only hides the wizard screen.
+# Drop every android.autoinstalls.config.* package folder from the port, plus any
+# PlayAutoInstallStubApp folder whose APK manifest cannot be read.
+drop_autoinstall_packages() {
+    local idx="$WORK/apk_index.tsv" d n=0 pkgs=""
+    python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" > "$idx" 2>/dev/null || true
+    pkgs=$(awk -F'\t' '$1 ~ /^android\.autoinstalls\.config\./ {print $2}' "$idx" | sort -u || true)
+    while IFS= read -r d; do
+        [[ -n $d && -d "$P_FS/$d" ]] || continue
+        rm -rf "${P_FS:?}/$d"
+        ok "autoinstall: dropped $d (Play Auto Install stub/config package)"
+        n=$((n + 1))
+    done <<< "$pkgs"
+    while IFS= read -r -d '' d; do
+        rm -rf "$d"
+        ok "autoinstall: dropped ${d#"$P_FS"/} (Play Auto Install stub, unreadable manifest)"
+        n=$((n + 1))
+    done < <(find "$P_FS" -mindepth 3 -maxdepth 6 -type d \
+                  \( -path '*/app/PlayAutoInstallStubApp' -o -path '*/priv-app/PlayAutoInstallStubApp' \
+                     -o -path '*/data-app/PlayAutoInstallStubApp' \) -prune -print0 2>/dev/null)
+    if [[ $n -eq 0 ]]; then
+        log "autoinstall: no android.autoinstalls.config.* / PlayAutoInstallStubApp package in the port"
+    else
+        ok "autoinstall: $n Play Auto Install package(s) removed (PAI/VPA installs prevented)"
+    fi
 }
 
 # ------------------------------------------------------------------ cell broadcast (issue #8)
