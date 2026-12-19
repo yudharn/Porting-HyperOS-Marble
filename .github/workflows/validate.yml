@@ -99,6 +99,10 @@ jobs:
         # Issue #4: vendor AIDL IVibrator/default bridge, file labels, minimal
         # hal_vibrator_default CIL rule and stale precompiled policy removal.
         run: bash tests/test_vibrator_bridge.sh
+      - name: Hardware codec fix regression test
+        # HWCodecFix v1.7: rank hardware decoders first, software last, create
+        # the Android 17 _canoe_sku3 variant XMLs and label the new files.
+        run: bash tests/test_hw_codec_fix.sh
       - name: CraftyOS prop tweaks regression test
         run: bash tests/test_crafty_props.sh
 

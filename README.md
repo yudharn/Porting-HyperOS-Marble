@@ -24,6 +24,7 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
 - **Props:** build.prop is adjusted for marble (codename, model, density, and the audio/bluetooth/etc. props from the base).
 - **Device files:** `device_features`, `displayconfig`, the device overlays and MiuiCamera are taken from marble, not the donor (the camera is then replaced by the `camera_apk_url` input, see **Gallery, Editor and Camera from URL** below). The camera's privileged-permission allowlist from marble is copied along with it, otherwise system_server can refuse to boot.
 - **More pieces from marble** (the same list [toraidl/hyperos_port](https://github.com/toraidl/hyperos_port) uses): the framework, MIUI framework, Settings, biometric and telephony overlays, which carry the brightness range, camera cutout, rounded corners and fingerprint sensor position, plus the face unlock app. MiSound is kept from the donor (it is not in the default `REPLACE_FROM_BASE` list; add `misound` to that env to use the base one again).
+- **Hardware video codecs (HWCodecFix v1.7, always on):** the Android 17 donor framework looks for the `_canoe_sku3` codec XML variant in `/vendor/etc`, while marble's stock vendor ships the `_ukee` variant, so video playback fell back to the software codecs. The build applies the same fix as `HWCodecFix-v1.7.zip` directly to the vendor image: `c2.qti` hardware decoders get `rank="1"`, `c2.android` software video decoders get `rank="512"`, and `media_codecs_canoe_sku3.xml` plus `media_codecs_performance_canoe_sku3.xml` are created with the right fs_config/SELinux labels. No Magisk module or KernelSU is needed; see **Hardware video codecs (HWCodecFix v1.7)** below.
 - **Updater removed:** the donor's updater app would offer OTAs built for another phone, and installing one on marble can brick it.
 - **From [HyperOS-Port-Python](https://github.com/toraidl/HyperOS-Port-Python):** the carrier config and SystemUI device overlays, bootanimation, and on an Android 15 base with a HyperOS 3 donor, marble's VoiceTrigger (the donor one crashes there). `ro.miui.density.primaryscale` is dropped and `ro.miui.cust_erofs` is set. If the overlay still points AOD at `com.miui.aod`, it is redirected to the doze service in the donor's SystemUI.
 - **xiaomi.eu donors:** like toraidl, the constructor of `SystemServerImpl` in `miui-services.jar` is emptied so it only calls its parent class, and `device_info.json` comes from marble. The original constructor is printed in the build log so you can see what was removed.
@@ -154,6 +155,7 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `ARCH64_COPY_LIB` | `auto` | `auto` copies the base `system/lib` + `system_ext/lib` 32-bit libs only where the donor has none. `true` overwrites everything, `false` copies nothing |
 | `ARCH64_RUNTIME` | `auto` | inside the 64-bit flow: `auto` overlays the base 32-bit `linker` + libs into `/system` when a 64-bit-only donor is detected (experimental), `base32` forces the overlay, `off` keeps the donor runtime untouched. The workflow input `arch64_runtime` sets this |
 | `SHARED_LIB_FIX` | `auto` | `auto` adds a legacy shared-library mapping in `system_ext/etc/permissions` for Android 17 donors when a `multiArch` APK has only 64-bit libs, `true` always, `false` off. The workflow input `shared_lib_fix` sets this |
+| `HW_CODEC_FIX` | `true` | applies the HWCodecFix v1.7 build-time patch to the base vendor codec XMLs: ranks the `c2.qti` hardware decoders first, the software video decoders last, and creates the `_canoe_sku3` variant XMLs the Android 17 donor framework looks for. `false` skips it. Environment only (always on by default, no workflow input) |
 | `IORAPD` | `auto` | `persist.sys.stability.PrereadEnable`: `auto` sets it to `false` for Android 17 (API 37) donors so `iorapd` does not crash-loop, `off` sets `false` for every donor, `keep` leaves the donor value. The workflow input `iorapd` sets this |
 | `MATERIAL_PROPS` | `auto` | writes the HyperOS 4 material props (`persist.sys.background_blur_*`, `persist.sys.advanced_visual_release`, `persist.sys.bionic_material_supported`) into `product/etc/build.prop`: `auto` only for Android 16+ donors with a blur-capable base, `true` always, `false` off. The workflow input `material_props` sets this |
 | `CRAFTY_PROPS` | `off` | optional CraftyOS RC1.0 props from issue #9: `off` leaves the build unchanged, `true` applies only the safe subset (scheduler/affinity/minfree, perf HAL/input boost, audio HIFI/offload, haptics) and never the not-recommended/risky props (privapp=log, debug.*, thermal limit, density 440, hibernate, display cwb/svi, safemedia bypass, SF timers, branding). The workflow input `crafty_props` sets this |
@@ -262,6 +264,19 @@ adb shell su -c 'settings put secure ime_support_subscreen false'
 ### Cell broadcast receiver from the base
 
 A donor that ships `com.android.cellbroadcastservice` but no `com.android.cellbroadcastreceiver` makes `MiuiPhoneUtils` log `IllegalArgumentException: Unknown component: ...CellBroadcastReceiver`, and emergency alerts cannot arrive. The receiver is a plain privileged app, so `cellbroadcast_from_base` (`CELLBROADCAST_FROM_BASE=auto`) copies it from the base ROM together with its privapp allowlist when the donor has none. `true` always copies, `false` turns it off. If the donor ships a *different* receiver package (for example `com.google.android.cellbroadcastreceiver`), `auto` does not add the AOSP one on top of it — two receivers for the same broadcasts mean duplicate alerts — and says so; `true` forces the copy anyway. The copy is the base app on top of a newer framework, so emergency-alert reception still needs a device test with a test alert.
+
+### Hardware video codecs (HWCodecFix v1.7)
+
+On a HyperOS 4 / Android 17 donor, video playback fell back to the software codecs because the donor framework looks for the `_canoe_sku3` codec XML variant in `/vendor/etc`, while the marble vendor (xiaomi.eu HyperOS 3 base) ships the `_ukee` variant. The stock variant name comes from `ro.media.xml_variant.codecs` (default `_ukee` when unset).
+
+`scripts/hw_codec_fix.py` (run by `port.sh` as `hw_codec_fix`, always on unless `HW_CODEC_FIX=false`) is the build-time equivalent of `HWCodecFix-v1.7.zip`, so the fix is inside the vendor image and no Magisk module/KernelSU is needed on the phone:
+
+- `c2.qti.avc/hevc/vp9.decoder*` entries in `vendor/etc/media_codecs<variant>.xml`, `media_codecs<variant>_vendor.xml` and `media_codecs.xml` get `rank="1"` (highest priority; existing rank attributes on those lines are replaced).
+- `c2.android.*.decoder` video entries in `media_codecs_google_c2_video.xml` get `rank="512"` (software last).
+- `media_codecs_canoe_sku3.xml` is created from the patched stock variant XML and `media_codecs_performance_canoe_sku3.xml` is copied from the performance XML. New files get the `fs_config` owner/mode and SELinux label of the stock file they were copied from, plus an entry in `vendor/etc/selinux/vendor_file_contexts`.
+- The patch is idempotent and fails the build loudly if the variant XML cannot be created, a patched line would have duplicate rank attributes, or the MediaCodec count changes.
+
+Verify on the phone after flashing with `adb shell dumpsys media.player` (video/avc decoder list should show the `c2.qti` hardware decoder first) and play a YouTube video; the logcat should no longer show the software codec (`c2.android.*.decoder`) being chosen first.
 
 ### IR blaster and vibration: the hardware gaps (issue #3 / #4)
 
@@ -510,6 +525,7 @@ scripts/vintf_hal_probe.py           lists the HAL instances a vendor VINTF mani
 scripts/vibrator_bridge.cpp          vendor AIDL bridge: IVibrator/default -> IVibrator/vibratorfeature (Apache-2.0)
 scripts/build_vibrator_bridge.sh     builds devices/marble/vendor/bin/hw/vibrator-bridge with the Android NDK
 scripts/vibrator_bridge_fix.py       labels the bridge, adds IVibrator/default to the stock VINTF fragment and the minimal vendor CIL rule (issue #4)
+scripts/hw_codec_fix.py              HWCodecFix v1.7: ranks hardware codecs first, creates the _canoe_sku3 vendor XMLs and labels them
 tests/test_arch64_sync.sh            regression test for the arch64 base/port config path matching
 tests/test_arch64_runtime.sh         regression test for the 32-bit runtime overlay (linker + libs as real files)
 tests/test_arch64_autodetect.sh      regression test for the 64-bit-only donor detection and ARCH64_RUNTIME=auto decision
@@ -524,6 +540,7 @@ tests/test_rear_screen.sh             regression test for dropping the donor rea
 tests/test_cellbroadcast.sh           regression test for copying the cell broadcast receiver from the base
 tests/test_vendor_hal_note.sh         regression test for the AIDL-vs-HIDL warnings (IR, vibrator)
 tests/test_vibrator_bridge.sh         regression test for the vibrator bridge, VINTF fragment merge, labels, CIL rule and stale policy removal
+tests/test_hw_codec_fix.sh            regression test for the HWCodecFix codec ranking, variant XMLs, labels and fail-loud checks
 tests/test_ydos_branding.sh           regression test for the always-on Xiaomi YDOS logo overlay
 tests/test_default_apps.sh            regression test for default Gboard / YouTube / YouTube Music + default system APKs installs with no workflow option
 tests/test_framework_sigpatch.sh      regression test for the build-time framework signature bypass smali patcher

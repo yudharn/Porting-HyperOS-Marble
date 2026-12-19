@@ -74,6 +74,7 @@ DEBLOAT_SAFE_KEEP=${DEBLOAT_SAFE_KEEP:-"MIUIGallery"}  # data-app folders not re
 FIT_FALLBACK_EROFS=${FIT_FALLBACK_EROFS:-false}  # true: super does not fit -> vendor/odm become EROFS automatically. false: build fails with a clear message
 IORAPD=${IORAPD:-auto}                      # persist.sys.stability.PrereadEnable: auto = false for A17 donors (no /dev/iorap_dev) | off = always false | keep = donor value
 SHARED_LIB_FIX=${SHARED_LIB_FIX:-auto}      # A17 strict multiArch check: auto = legacy <library> mapping for 64-bit-only shared-library APKs | true | false
+HW_CODEC_FIX=${HW_CODEC_FIX:-true}         # HWCodecFix v1.7: rank hardware codecs + create the Android 17 _canoe_sku3 variant XMLs in vendor/etc
 EXTRACT_EROFS=${EXTRACT_EROFS:-}           # optional: a newer extract.erofs (tried first)
 WORK=${WORK:-$PWD/work}
 OUT=${OUT:-$PWD/out}
@@ -1731,6 +1732,24 @@ vibrator_bridge_fix() {
     ok "vibrator-bridge: vendor AIDL bridge included (IVibrator/default -> vibratorfeature)"
 }
 
+# HWCodecFix v1.7 for the Android 17 donor: rank the hardware decoders first
+# and provide the _canoe_sku3 codec XML variant the framework looks for in
+# /vendor/etc (the stock marble vendor ships _ukee); see
+# scripts/hw_codec_fix.py. Runs on the extracted base vendor before repack.
+hw_codec_fix() {
+    if ! is_true "$HW_CODEC_FIX"; then
+        log "hw-codec: skipped (HW_CODEC_FIX=$HW_CODEC_FIX)"
+        return 0
+    fi
+    local logf="$WORK/hw_codec.log" line
+    if ! python3 "$SCRIPT_DIR/hw_codec_fix.py" "$B_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "hw-codec: cannot patch the vendor codec XMLs (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "hw-codec: hardware decoders ranked first and _canoe_sku3 XMLs created"
+}
+
 # ------------------------------------------------------------------ patch: vendor
 # FSTAB_FLAGS: fstab_patch.py argument string (lists use commas, intentionally word-split)
 build_fstab_flags() {
@@ -2419,6 +2438,7 @@ main() {
     patch_port_resources
     apply_device_files
     vibrator_bridge_fix  # label devices/marble/vendor vibrator bridge + add its vendor CIL rule (issue #4)
+    hw_codec_fix  # HWCodecFix v1.7: patch vendor codec XMLs + create _canoe_sku3 variant
     vendor_hal_note  # A17 donor + vendor HALs: report what is still missing (after devices/)
     apps_from_url      # default YouTube/YouTube Music + Gallery/Editor/Camera from URLs (APPS_FROM_URL), overrides debloat, devices/ and the base
     systemui_plugin_install  # default HyperOS 3/4 MIUISystemUIPlugin from prebuilts (no option), replaces the donor plugin
