@@ -49,6 +49,11 @@ jobs:
         # Issue #5: base A15 vold under an A17 donor init exits 1 and triggers reboot_on_failure.
         run: bash tests/test_arch64_vold.sh
 
+      - name: GMS Core in APEX regression test
+        # Issue #5: A17 global donors ship com.google.android.gms in the com.google.android.gmssystem
+        # APEX; copying the base product GmsCore shadows it as a duplicate and downgrades GMS.
+        run: bash tests/test_gms_apex.sh
+
       - name: fs_config / file_contexts regression test
         # Issue #2: an extractor that writes keys without the mount point made
         # both repackers fall back to root:root + u:object_r:system_file.
