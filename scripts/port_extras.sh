@@ -9,9 +9,11 @@
 #  Fungsi:
 #    fix_aod_overlay            DevicesAndroidOverlay -> SystemUI DozeService (when the donor has no com.miui.aod)
 #    fix_rro_signatures         re-sign v1-only/unsigned static overlays (Android 16+ requires v2/v3), issue #5
+#    fix_miui_idmap_policy      patch libmiui_runtime idmap policy + force re-sign the MIUI framework overlays
 #    millet_fix                 set ro.millet.netlink to the marble value
 #    unlock_device_features     enable extra features in product/etc/device_features/*.xml
 #    material_props             HyperOS 4 material props (Advanced textures / Visual style), issue #5
+#    disable_setupwizard_pai    skip the Google SetupWizard "More apps" (Play VPA/PAI) step
 #    crafty_props               optional CraftyOS RC1.0 reference props, issue #9 (CRAFTY_PROPS=off default)
 #    hide_ai_key                hide the donor "AI button" Settings entry, issue #6
 #    drop_rear_screen           drop the donor rear-screen payload, issue #7
@@ -112,6 +114,126 @@ except OSError:
 PY
 }
 
+# ------------------------------------------------------------------ RRO value merge
+# merge_overlay_values_from_base <donor_apk> <base_apk> <label>
+# Keep the donor APK as the shell (its manifest and resources.arsc structure match the
+# A17 framework target), but replace every resource value present in the base overlay
+# with the base value, and append base-only resources. Donor-only resources are kept.
+# This preserves all base values (including ones unknown in A17) without shipping the
+# base A16 resource table as the active RRO.
+merge_overlay_values_from_base() {
+    local donor=$1 base=$2 label=${3:-overlay}
+    local dir="$WORK/overlay_merge_$label" summary
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    if ! apk_tool d "$donor" "$dir/donor"; then
+        warn "overlay merge: $label donor decode failed, donor copy kept"; return 0
+    fi
+    if ! apk_tool d "$base" "$dir/base"; then
+        warn "overlay merge: $label base decode failed, donor copy kept"; return 0
+    fi
+    if ! summary=$(python3 - "$dir/base" "$dir/donor" <<'PY'
+import copy
+import glob
+import os
+import sys
+import xml.etree.ElementTree as ET
+
+base_dir, donor_dir = sys.argv[1], sys.argv[2]
+SKIP = {'public', 'public-group', 'java-symbol', 'add-resource', 'skip', 'eat-comment'}
+
+def values_files(root):
+    out = []
+    res = os.path.join(root, 'res')
+    if not os.path.isdir(res):
+        return out
+    for d in sorted(glob.glob(os.path.join(res, 'values*'))):
+        if os.path.isdir(d):
+            for fn in sorted(glob.glob(os.path.join(d, '*.xml'))):
+                out.append(fn)
+    return out
+
+def key_of(el):
+    name = el.get('name')
+    if not name or el.tag in SKIP:
+        return None
+    if el.tag == 'item':
+        typ = el.get('type')
+        if typ:
+            return (typ, name)
+    return (el.tag, name)
+
+base_values = {}
+for fn in values_files(base_dir):
+    try:
+        tree = ET.parse(fn)
+    except Exception:
+        continue
+    root = tree.getroot()
+    if root.tag != 'resources':
+        continue
+    for el in list(root):
+        key = key_of(el)
+        if key is not None:
+            base_values[key] = el
+
+found = set()
+replaced = 0
+for fn in values_files(donor_dir):
+    if os.path.basename(fn) == 'public.xml':
+        continue
+    try:
+        tree = ET.parse(fn)
+    except Exception:
+        continue
+    root = tree.getroot()
+    if root.tag != 'resources':
+        continue
+    changed = False
+    for idx, el in enumerate(list(root)):
+        key = key_of(el)
+        if key is None:
+            continue
+        found.add(key)
+        src = base_values.get(key)
+        if src is None:
+            continue
+        new_el = copy.deepcopy(src)
+        new_el.tail = el.tail
+        root[idx] = new_el
+        replaced += 1
+        changed = True
+    if changed:
+        tree.write(fn, encoding='utf-8', xml_declaration=True)
+
+added_keys = [k for k in base_values if k not in found]
+if added_keys:
+    out = os.path.join(donor_dir, 'res', 'values', 'zz_base_overlay_values.xml')
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    if os.path.exists(out):
+        tree = ET.parse(out)
+        root = tree.getroot()
+    else:
+        root = ET.Element('resources')
+        tree = ET.ElementTree(root)
+    for key in added_keys:
+        root.append(copy.deepcopy(base_values[key]))
+    tree.write(out, encoding='utf-8', xml_declaration=True)
+
+donor_only = len(found - set(base_values))
+print(f"replaced={replaced} added={len(added_keys)} donor_only={donor_only}")
+PY
+); then
+        warn "overlay merge: $label value merge failed, donor copy kept"; return 0
+    fi
+    rm -rf "$dir/donor/original"
+    if ! apk_tool b "$dir/donor" "$dir/merged.apk"; then
+        warn "overlay merge: $label rebuild failed, donor copy kept"; return 0
+    fi
+    cp -f "$dir/merged.apk" "$donor"
+    ok "overlay merge: $label donor shell + base values ($summary)"
+}
+
 # ------------------------------------------------------------------ static RRO signatures
 # Android 16/17 PackageManager rejects static overlays that are unsigned or carry
 # only a v1 signature: "No APK Signature Scheme v2 signature" (issue #5). The base
@@ -142,6 +264,89 @@ fix_rro_signatures() {
         log "overlay sign: all $n static overlay(s) already have v2/v3 signatures"
     else
         ok "overlay sign: $signed/$n static overlay(s) re-signed (Android 16+ requires v2/v3)"
+    fi
+}
+
+# ------------------------------------------------------------------ MIUI idmap policy (Android 17 WebView/GMS)
+# libmiui_runtime.so makes zygote build static idmaps for a hardcoded list of MIUI
+# overlays with idmap2 policies public+product+signature (0x19). OverlayManagerService
+# calculates the fulfilled policy itself: public+product+signature only when the overlay
+# signer matches the target framework-ext-res.apk, otherwise public+product (0x09).
+# The base framework overlays are re-signed with the port test key (different from the
+# Xiaomi framework key), so for them OMS expects 0x09 while zygote created 0x19. OMS
+# then rewrites the idmap later in boot; AssetManager.isUpToDate() turns false,
+# ResourcesManager logs "Skip appending shared library asset paths..." and WebView/GMS
+# die with "Package not found: com.google.android.webview".
+#
+# Two halves keep zygote and OMS in agreement:
+#  1. patch the "signature" idmap2 policy argument in libmiui_runtime.so to "public"
+#     (same length, idempotent), so the zygote idmap carries policy 0x09;
+#  2. force re-sign the overlays named in libmiui_runtime's hardcoded list with the port
+#     test key, so OMS also expects 0x09 even when the shipped copy already had a valid
+#     platform v2/v3 signature (e.g. the base MiuiFrameworkTelephonyResOverlay.apk).
+# framework-ext-res.apk itself is NOT touched: it is the target and needs its signature
+# permissions.
+fix_miui_idmap_policy() {
+    local f out n=0 resigned=0
+    for f in "$P_FS/system_ext/lib64/libmiui_runtime.so" "$P_FS/system_ext/lib/libmiui_runtime.so"; do
+        [[ -f $f ]] || continue
+        if ! out=$(python3 - "$f" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, "rb") as fh:
+    data = fh.read()
+old = b"\x00signature\x00"
+new = b"\x00public\x00\x00\x00\x00"
+olds = data.count(old)
+news = data.count(new)
+if olds == 1:
+    data = data.replace(old, new, 1)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    print("patched")
+elif olds == 0 and news >= 1:
+    print("already")
+else:
+    print(f"unexpected signature={olds} public={news}")
+    raise SystemExit(1)
+PY
+); then
+            warn "idmap: ${f#"$P_FS"/} not patched ($out)"
+            continue
+        fi
+        if [[ $out == patched ]]; then
+            ok "idmap: ${f#"$P_FS"/} policy signature -> public (matches OMS for test-signed overlays)"
+        else
+            log "idmap: ${f#"$P_FS"/} already patched"
+        fi
+        n=$((n + 1))
+    done
+    [[ $n -gt 0 ]] || log "idmap: libmiui_runtime.so not in the port, skipped"
+
+    local d base
+    while IFS= read -r -d '' f; do
+        base=$(basename "$f")
+        case $base in
+            MiuiFrameworkResOverlay.apk|MiuiFrameworkTelephonyResOverlay.apk|\
+            MiuiDefaultConfigOverlay.apk|CcmMiuiFrameworkResOverlay.apk|\
+            FrameworkExtResCustomizedRegionOverlay.apk|MiuiProcessResOverlay.apk) ;;
+            *) continue ;;
+        esac
+        log "idmap: forcing port test-key re-sign of ${f#"$P_FS"/} (in libmiui_runtime idmap list)"
+        apk_sign "$f"
+        resigned=$((resigned + 1))
+    done < <(
+        for d in "$P_FS/product/overlay" "$P_FS/mi_ext/product/overlay" "$P_FS/mi_ext/overlay" \
+                 "$P_FS/system_ext/overlay" "$P_FS/system/overlay" "$P_FS/system/system/overlay"; do
+            [[ -d $d ]] || continue
+            find "$d" -maxdepth 1 -type f -name '*.apk' -print0 2>/dev/null
+        done
+    )
+    if [[ $resigned -gt 0 ]]; then
+        ok "idmap: $resigned MIUI framework overlay(s) re-signed with the port test key"
+    else
+        log "idmap: no MIUI framework overlay from the libmiui_runtime list in the port"
     fi
 }
 
@@ -262,6 +467,7 @@ unlock_device_features() {
 # persist.* props: the build.prop value applies on a clean /data and is stored in
 # /data/property afterwards, so an update keeps the value it already had.
 MATERIAL_PROPS=${MATERIAL_PROPS:-auto}     # auto = Android 16+ donor with a blur-capable base | true | false
+SETUPWIZARD_PAI_FIX=${SETUPWIZARD_PAI_FIX:-true}  # true | false: hide the SetupWizard "More apps" (Play VPA/PAI) step
 AI_KEY_FIX=${AI_KEY_FIX:-auto}             # auto = marble only: hide the donor "AI button" Settings entry
 CELLBROADCAST_FROM_BASE=${CELLBROADCAST_FROM_BASE:-auto}  # auto = donor without the cell broadcast receiver -> take the base one
 CRAFTY_PROPS=${CRAFTY_PROPS:-off}          # off (default) | true: append the optional CraftyOS RC1.0 props (issue #9)
@@ -312,6 +518,40 @@ sync_security_patch() {
     [[ -f $target ]] || target="$B_FS/vendor/build.prop"
     set_port_prop ro.vendor.build.security_patch "$val" "$target"
     ok "security patch: vendor date -> $val (same as ro.build.version.security_patch)"
+}
+
+# ------------------------------------------------------------------ SetupWizard "More apps" (PAI/VPA)
+# During the first setup Google SetupWizard (com.google.android.setupwizard) runs its
+# PaiWrapper step: it binds Play Store's Play Setup service and launches
+# com.android.vending/com.google.android.finsky.setupui.VpaSelectionOptionalStepActivity
+# ("More apps" / "Apps will be downloaded over Wi-Fi", strings come from Phonesky).
+# The app list is not stored in the ROM: it is a Google Play virtual-preload (VPA)
+# response for the device fingerprint (POCO/marble_id/marble), cached by Play Store in
+# /data/data/com.android.vending/files/finsky/shared/pai_response_valuestore.pb.
+# PaiWrapper checks the flag show_pai_screen_in_main_flow (default true). It reads the
+# SetupWizard "phenotype" prefs string first and, when absent (the normal clean /data
+# case), falls back to SystemProperties setupwizard.feature.<flag>; the
+# SuggestedActionsActivity check uses the same flag. Setting the property to 0 makes
+# SetupWizard skip the step, so the screen never appears and nothing is offered for
+# download. No ro./persist. prefix is needed: the property is loaded from build.prop
+# on every boot (like the other setupwizard.feature.* props in mi_ext/etc/build.prop).
+disable_setupwizard_pai() {
+    local mode=${SETUPWIZARD_PAI_FIX,,} key=setupwizard.feature.show_pai_screen_in_main_flow
+    case $mode in
+        ""|true|1|yes|on) ;;
+        false|0|no|off)
+            log "setupwizard PAI: disabled (SETUPWIZARD_PAI_FIX=$SETUPWIZARD_PAI_FIX)"
+            return 0 ;;
+        *)
+            warn "setupwizard PAI: SETUPWIZARD_PAI_FIX '$SETUPWIZARD_PAI_FIX' unknown (true|false), skipped"
+            return 0 ;;
+    esac
+    if [[ ! -f $P_FS/product/etc/build.prop ]]; then
+        warn "setupwizard PAI: $P_FS/product/etc/build.prop does not exist, skipped"
+        return 0
+    fi
+    set_port_prop "$key" 0
+    ok "setupwizard PAI: hidden ($key=0: no \"More apps\" VPA/PAI screen during setup)"
 }
 
 material_props() {

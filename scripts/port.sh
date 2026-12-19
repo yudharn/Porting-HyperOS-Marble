@@ -1339,9 +1339,23 @@ PY
 # other-device config overlays (toraidl/hyperos_port): framework/Settings/biometric resources
 # specific to the hardware (brightness, camera cutout, screen corners, fingerprint sensor). Replaced with the base version if
 # both exist. Telephony: copied from the base, or dropped if the base has none.
-OVERLAYS_FROM_BASE="AospFrameworkResOverlay MiuiFrameworkResOverlay MiuiCarrierConfigOverlay SettingsRroDeviceSystemUiOverlay SettingsRroDeviceHideStatusBarOverlay MiuiBiometricResOverlay"
+OVERLAYS_FROM_BASE="AospFrameworkResOverlay MiuiCarrierConfigOverlay SettingsRroDeviceSystemUiOverlay SettingsRroDeviceHideStatusBarOverlay MiuiBiometricResOverlay"
 overlays_from_base() {
     local f b p
+    # MiuiFrameworkResOverlay: keep the donor A17 APK as the shell (manifest/resource
+    # scaffolding compatible with the donor framework-ext-res), but merge every value
+    # from the marble base overlay into it (issue #5: base A16 APK breaks A17 idmaps).
+    b=$(find "$B_FS/product" -type f -name "MiuiFrameworkResOverlay.apk" 2>/dev/null | head -n1)
+    p=$(find "$P_FS/product" -type f -name "MiuiFrameworkResOverlay.apk" 2>/dev/null | head -n1)
+    if [[ -n $b && -n $p ]]; then
+        merge_overlay_values_from_base "$p" "$b" MiuiFrameworkResOverlay
+    elif [[ -n $p ]]; then
+        log "overlay: MiuiFrameworkResOverlay.apk not in the base, donor copy kept"
+    elif [[ -n $b ]]; then
+        mkdir -p "$P_FS/product/overlay"
+        cp -f "$b" "$P_FS/product/overlay/MiuiFrameworkResOverlay.apk"
+        ok "overlay from base: MiuiFrameworkResOverlay.apk"
+    fi
     for f in $OVERLAYS_FROM_BASE; do
         b=$(find "$B_FS/product" -type f -name "$f.apk" 2>/dev/null | head -n1)
         p=$(find "$P_FS/product" -type f -name "$f.apk" 2>/dev/null | head -n1)
@@ -2469,10 +2483,12 @@ main() {
     drop_broken_google_overlays   # GMS static overlays whose package the donor does not ship (issue #2)
     shared_lib_fix # A17 strict multiArch check: workers lose their shared libraries (issue #2)
     fix_aod_overlay
+    fix_miui_idmap_policy  # A17: libmiui_runtime idmap policy + force re-sign MIUI overlays (WebView/GMS)
     fix_rro_signatures  # Android 16+ rejects v1-only/unsigned static overlays (issue #5)
     millet_fix
     unlock_device_features
     material_props     # HyperOS 4 "Advanced textures" / "Visual style" (issue #5)
+    disable_setupwizard_pai  # hide Play "More apps" (VPA/PAI) screen during Google SetupWizard
     crafty_props       # optional CraftyOS RC1.0 prop tweaks (issue #9, CRAFTY_PROPS=off|true, default off)
     hide_ai_key        # marble has no AI key: hide the donor Settings entry (issue #6)
     drop_rear_screen   # marble has no second display: drop the donor rear-screen app (issue #7)

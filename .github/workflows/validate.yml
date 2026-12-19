@@ -65,6 +65,18 @@ jobs:
           fi
           bash tests/test_overlay_sign.sh
 
+      - name: MIUI idmap policy / WebView regression test
+        # Android 17: libmiui_runtime zygote idmap policy (signature) vs OMS for test-signed
+        # MIUI framework overlays (no signature) made AssetManager.isUpToDate() false and
+        # WebView/GMS fail with "Package not found: com.google.android.webview".
+        run: |
+          set -euo pipefail
+          if ! { command -v apksigner && command -v zipalign && command -v keytool && command -v java; } >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq apksigner zipalign default-jre-headless >/dev/null
+          fi
+          bash tests/test_miui_idmap.sh
+
       - name: fs_config / file_contexts regression test
         # Issue #2: an extractor that writes keys without the mount point made
         # both repackers fall back to root:root + u:object_r:system_file.
@@ -95,6 +107,11 @@ jobs:
         # Issue #5: HyperOS 4 Settings hides "Advanced textures" and "Visual style"
         # unless the persist.sys background blur / bionic material props are set.
         run: bash tests/test_material_props.sh
+
+      - name: SetupWizard "More apps" (PAI/VPA) regression test
+        # The PaiWrapper step launches Play Store's VPA selection screen during setup unless
+        # setupwizard.feature.show_pai_screen_in_main_flow is 0 in build.prop.
+        run: bash tests/test_setupwizard_pai.sh
 
       - name: AI button entry regression test
         # Issue #6: the donor mi_ext cust feature enables the "AI button" Settings
