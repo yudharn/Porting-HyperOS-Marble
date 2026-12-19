@@ -97,10 +97,15 @@ apksigner sign --ks "$work/old.jks" --ks-pass pass:android --key-pass pass:andro
 apksigner sign --ks "$work/old.jks" --ks-pass pass:android --key-pass pass:android \
     --out "$port/product/overlay/DonorV3Overlay.apk" \
     "$work/fixture/raw_donor.apk" >/dev/null 2>&1
+# The fixture signing also writes v4 .idsig sidecars; keep the port clean here.
+rm -f "$port/product/overlay/BaseV1Overlay.apk.idsig" \
+      "$port/product/overlay/DonorV3Overlay.apk.idsig"
 # Donor mi_ext overlay: shipped unsigned
 cp "$work/fixture/raw_unsigned.apk" \
     "$port/mi_ext/product/overlay/AICoreConfigOverlay-release-unsigned.apk"
 printf 'not an apk\n' > "$port/product/overlay/notes.txt"
+# stale v4 sidecar from an earlier signing run must be removed too
+printf 'stale idsig\n' > "$port/product/overlay/StaleOverlay.apk.idsig"
 
 cp "$port/product/overlay/DonorV3Overlay.apk" "$work/donor.before"
 
@@ -137,6 +142,12 @@ check "log names the unsigned overlay" \
     grep -q 'overlay sign: mi_ext/product/overlay/AICoreConfigOverlay-release-unsigned.apk has no v2/v3 signature' "$work/out1"
 check "already signed overlay not touched or logged" \
     bash -c "! grep -q 'DonorV3Overlay' '$work/out1'"
+check "stale .idsig sidecar removed" \
+    test ! -e "$port/product/overlay/StaleOverlay.apk.idsig"
+check "sidecar removal is logged" \
+    grep -q 'overlay sign: removed sidecar product/overlay/StaleOverlay.apk.idsig' "$work/out1"
+check "signing leaves no .idsig sidecars anywhere" \
+    bash -c "! find '$port' -name '*.idsig' -print -quit | grep -q ."
 check "summary counts 2 of 3 overlays re-signed" \
     grep -q 'overlay sign: 2/3 static overlay(s) re-signed' "$work/out1"
 

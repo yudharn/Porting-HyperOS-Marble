@@ -47,6 +47,9 @@ apk_tool() {
 # overlay on system/product does not need the same signature as the target
 # (that check applies only to non-preloaded overlays), but Android 16+ rejects
 # an overlay that has no v2/v3 signature ("No APK Signature Scheme v2 signature").
+# apksigner also writes a v4 sidecar <apk>.idsig; it must NOT be shipped next to a
+# system overlay: PackageManager then tries APK Signature Scheme v4, fs-verity fails
+# on the image (EACCES) and the whole overlay scan fails.
 apk_sign() {
     local apk=$1 ks="$WORK/port_test.jks"
     if ! command -v apksigner >/dev/null; then
@@ -62,8 +65,10 @@ apk_sign() {
             || { warn "sign: keytool failed to create the test key"; return 0; }
     fi
     if apksigner sign --ks "$ks" --ks-pass pass:android --key-pass pass:android "$apk" >/dev/null 2>&1; then
+        rm -f "$apk.idsig"
         ok "sign: $(basename "$apk") signed (test key)"
     else
+        rm -f "$apk.idsig"
         warn "sign: apksigner failed for $(basename "$apk")"
     fi
 }
@@ -120,6 +125,11 @@ fix_rro_signatures() {
     for d in "$P_FS/product/overlay" "$P_FS/mi_ext/product/overlay" "$P_FS/mi_ext/overlay" \
              "$P_FS/system_ext/overlay" "$P_FS/system/overlay" "$P_FS/system/system/overlay"; do
         [[ -d $d ]] || continue
+        # a shipped .idsig sidecar makes SystemServer try v4/fs-verity, fail and drop the overlay
+        while IFS= read -r -d '' f; do
+            rm -f "$f"
+            log "overlay sign: removed sidecar ${f#"$P_FS"/}"
+        done < <(find "$d" -maxdepth 1 -type f -name '*.idsig' -print0 2>/dev/null)
         while IFS= read -r -d '' f; do
             n=$((n + 1))
             if apk_has_sig_block "$f"; then continue; fi
