@@ -45,6 +45,10 @@ jobs:
       - name: arch64 auto-detect regression test
         run: bash tests/test_arch64_autodetect.sh
 
+      - name: arch64 vold version gate regression test
+        # Issue #5: base A15 vold under an A17 donor init exits 1 and triggers reboot_on_failure.
+        run: bash tests/test_arch64_vold.sh
+
       - name: fs_config / file_contexts regression test
         # Issue #2: an extractor that writes keys without the mount point made
         # both repackers fall back to root:root + u:object_r:system_file.

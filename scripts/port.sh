@@ -778,14 +778,16 @@ drop_broken_google_overlays() {
     local pkgs apexes installed
     pkgs=$(python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null | cut -f1 | sort -u)
     # The Google ExtServices package can also live inside an APEX
-    # (com.google.android.extservices.apex); apk_index only reads APKs, so add
-    # the package when its APEX is present instead of dropping a working overlay.
-    apexes=$(find "$P_FS" -type f -name '*.apex' -printf '%f\n' 2>/dev/null | sort -u)
+    # (com.google.android.extservices.apex or a suffixed variant such as
+    # com.google.android.extservices_tplus_compressed.apex); apk_index only reads
+    # APKs, so add the package when its APEX is present instead of dropping a
+    # working overlay.
+    apexes=$(find "$P_FS" -type f \( -name '*.apex' -o -name '*.capex' \) -printf '%f\n' 2>/dev/null | sort -u)
     installed=$pkgs
-    if grep -qE '^com\.google\.android\.extservices(@[^/]*)?\.apex$' <<< "$apexes"; then
+    if grep -qE '^com\.google\.android\.extservices([@_][^/]*)?\.(apex|capex)$' <<< "$apexes"; then
         installed+=$'\ncom.google.android.ext.services'
     fi
-    if grep -qE '^com\.google\.android\.modulemetadata(@[^/]*)?\.apex$' <<< "$apexes"; then
+    if grep -qE '^com\.google\.android\.modulemetadata([@_][^/]*)?\.(apex|capex)$' <<< "$apexes"; then
         installed+=$'\ncom.google.android.modulemetadata'
     fi
     while IFS= read -r -d '' f; do

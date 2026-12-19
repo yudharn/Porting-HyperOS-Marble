@@ -23,7 +23,7 @@
 #  Steps (numbers = numbers in the guide):
 #    1+2  /system/bin/{linker,linker_asan} and /system/bin/bootstrap/{linker,linker_asan}
 #         replaced with symlinks from the base (linker_asan64 & linker_hwasan64 stay the donor's)
-#    2    /system/bin/vold and vold_prepare_subdirs from the base
+#    2    /system/bin/vold and vold_prepare_subdirs from the base (only when the donor is not newer Android than the base)
 #    3    (optional) system/lib and system_ext/lib from the base
 #    4    odm build.prop   : abilist=arm64-v8a, abilist32=, abilist64=arm64-v8a, ro.zygote=zygote64, dex2oat64
 #    5    vendor build.prop: same as odm
@@ -64,6 +64,17 @@ a64_take() {
     printf 'system/system/%s\n' "$1" >> "$A64_LIST_SYS"
     if [[ -L $s ]]; then ok "arch64: system/$rel <- base (symlink -> $(readlink "$s"))"
     else ok "arch64: system/$rel <- base"; fi
+}
+
+# a64_keep_donor_vold <base sdk> <donor sdk>
+# A vold built for an older Android can exit 1 under a newer donor's init (the
+# A17 vold.rc has reboot_on_failure), rebooting the phone before the boot
+# animation (issue #5). Keep the donor's own vold/vold_prepare_subdirs when the
+# donor SDK is newer than the base SDK; take the base ones otherwise.
+a64_keep_donor_vold() {
+    local base_sdk=$1 donor_sdk=$2
+    [[ $base_sdk =~ ^[0-9]+$ && $donor_sdk =~ ^[0-9]+$ ]] || return 1
+    (( donor_sdk > base_sdk ))
 }
 
 # a64_prop <file> k=v ...  : fill the main file; other *build.prop files in the same folder are changed only if they already define the key
@@ -388,12 +399,19 @@ arch64_fix() {
     fi
     sysdir="$P_FS/system/system"
 
-    # --- 1+2: linker & vold from the base
+    # --- 1: linker from the base; 2: vold from the base (unless the donor is newer)
     for f in bin/linker bin/linker_asan bin/bootstrap/linker bin/bootstrap/linker_asan; do a64_take "$f" || true; done
     log "arch64: linker_asan64 & linker_hwasan64 stay the donor's (per the guide)"
-    for f in bin/vold bin/vold_prepare_subdirs; do
-        if a64_take "$f"; then chmod 0755 "$sysdir/$f" 2>/dev/null || true; fi
-    done
+    local base_sdk donor_sdk
+    base_sdk=$(get_prop "$A64_BASE_SYS/build.prop" ro.build.version.sdk)
+    donor_sdk=$(get_prop "$sysdir/build.prop" ro.build.version.sdk)
+    if a64_keep_donor_vold "$base_sdk" "$donor_sdk"; then
+        log "arch64: donor SDK ${donor_sdk} is newer than base SDK ${base_sdk} -> keeping the donor's vold/vold_prepare_subdirs"
+    else
+        for f in bin/vold bin/vold_prepare_subdirs; do
+            if a64_take "$f"; then chmod 0755 "$sysdir/$f" 2>/dev/null || true; fi
+        done
+    fi
 
     # --- 3: 32-bit libs from the base. auto = only missing ones (no overwrite), true = overwrite all
     local cp_mode=${ARCH64_COPY_LIB,,} cpo=(-a)
