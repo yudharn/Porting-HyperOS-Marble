@@ -54,6 +54,17 @@ jobs:
         # APEX; copying the base product GmsCore shadows it as a duplicate and downgrades GMS.
         run: bash tests/test_gms_apex.sh
 
+      - name: Static overlay signature regression test
+        # Issue #5: Android 16/17 rejects unsigned/v1-only static overlays ("No APK Signature Scheme v2
+        # signature"); fix_rro_signatures re-signs them with the port test key and keeps valid ones.
+        run: |
+          set -euo pipefail
+          if ! { command -v apksigner && command -v zipalign && command -v keytool && command -v java; } >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq apksigner zipalign default-jre-headless >/dev/null
+          fi
+          bash tests/test_overlay_sign.sh
+
       - name: fs_config / file_contexts regression test
         # Issue #2: an extractor that writes keys without the mount point made
         # both repackers fall back to root:root + u:object_r:system_file.

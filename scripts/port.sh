@@ -128,7 +128,7 @@ set_prop() { # file key value (replace or append)
 
 need() { local t; for t in "$@"; do command -v "$t" >/dev/null || die "tool missing: $t"; done; }
 
-# extras: AOD overlay, Millet, unlock device_features, patch signature services.jar (functions only)
+# extras: AOD overlay, static RRO signatures, Millet, unlock device_features, patch signature services.jar (functions only)
 # shellcheck source=port_extras.sh
 source "$SCRIPT_DIR/port_extras.sh"
 # shellcheck source=port_arch64.sh
@@ -2469,6 +2469,7 @@ main() {
     drop_broken_google_overlays   # GMS static overlays whose package the donor does not ship (issue #2)
     shared_lib_fix # A17 strict multiArch check: workers lose their shared libraries (issue #2)
     fix_aod_overlay
+    fix_rro_signatures  # Android 16+ rejects v1-only/unsigned static overlays (issue #5)
     millet_fix
     unlock_device_features
     material_props     # HyperOS 4 "Advanced textures" / "Visual style" (issue #5)

@@ -8,6 +8,7 @@
 #
 #  Fungsi:
 #    fix_aod_overlay            DevicesAndroidOverlay -> SystemUI DozeService (when the donor has no com.miui.aod)
+#    fix_rro_signatures         re-sign v1-only/unsigned static overlays (Android 16+ requires v2/v3), issue #5
 #    millet_fix                 set ro.millet.netlink to the marble value
 #    unlock_device_features     enable extra features in product/etc/device_features/*.xml
 #    material_props             HyperOS 4 material props (Advanced textures / Visual style), issue #5
@@ -42,8 +43,10 @@ apk_tool() {
     fi
 }
 
-# apk_sign <apk>: zipalign + sign with a test key (in place). An overlay in /product does not
-# need the same signature as the target, but an unsigned APK can be rejected by PackageManager.
+# apk_sign <apk>: zipalign + sign with a test key (in place). A preinstalled
+# overlay on system/product does not need the same signature as the target
+# (that check applies only to non-preloaded overlays), but Android 16+ rejects
+# an overlay that has no v2/v3 signature ("No APK Signature Scheme v2 signature").
 apk_sign() {
     local apk=$1 ks="$WORK/port_test.jks"
     if ! command -v apksigner >/dev/null; then
@@ -62,6 +65,73 @@ apk_sign() {
         ok "sign: $(basename "$apk") signed (test key)"
     else
         warn "sign: apksigner failed for $(basename "$apk")"
+    fi
+}
+
+# apk_has_sig_block <apk>: 0 when the APK has an APK Signing Block (v2/v3/v3.1).
+# Fast check without starting Java: read the EOCD, then the 16 bytes right before
+# the central directory (the magic sits at the end of the APK Signing Block).
+apk_has_sig_block() {
+    python3 - "$1" <<'PY'
+import struct, sys
+try:
+    with open(sys.argv[1], "rb") as fh:
+        fh.seek(0, 2)
+        size = fh.tell()
+        tail_len = min(size, 65557)
+        fh.seek(size - tail_len)
+        tail = fh.read(tail_len)
+        i = tail.rfind(b"PK\x05\x06")
+        if i < 0 or i + 22 > len(tail):
+            sys.exit(1)
+        cd_off = struct.unpack_from("<I", tail, i + 16)[0]
+        if cd_off == 0xFFFFFFFF:
+            # zip64: the Zip64 EOCD locator sits right before the EOCD
+            j = tail.rfind(b"PK\x06\x07", 0, i)
+            if j < 0 or j + 20 > len(tail):
+                sys.exit(1)
+            z_off = struct.unpack_from("<Q", tail, j + 8)[0]
+            if z_off + 56 > size:
+                sys.exit(1)
+            fh.seek(z_off)
+            z = fh.read(56)
+            if len(z) < 56 or z[:4] != b"PK\x06\x06":
+                sys.exit(1)
+            cd_off = struct.unpack_from("<Q", z, 48)[0]
+        if cd_off < 16 or cd_off > size:
+            sys.exit(1)
+        fh.seek(cd_off - 16)
+        sys.exit(0 if fh.read(16) == b"APK Sig Block 42" else 1)
+except OSError:
+    sys.exit(1)
+PY
+}
+
+# ------------------------------------------------------------------ static RRO signatures
+# Android 16/17 PackageManager rejects static overlays that are unsigned or carry
+# only a v1 signature: "No APK Signature Scheme v2 signature" (issue #5). The base
+# A15 marble overlays copied by overlays_from_base are v1-only, and some donor
+# overlays are shipped unsigned (e.g. mi_ext/product/overlay/AICoreConfigOverlay-
+# release-unsigned.apk). Preinstalled system/product overlays may use a foreign key
+# (only non-preloaded overlays are checked against the target certificate), so any
+# overlay lacking an APK Signing Block is re-signed with the port test key.
+fix_rro_signatures() {
+    local f d n=0 signed=0
+    for d in "$P_FS/product/overlay" "$P_FS/mi_ext/product/overlay" "$P_FS/mi_ext/overlay" \
+             "$P_FS/system_ext/overlay" "$P_FS/system/overlay" "$P_FS/system/system/overlay"; do
+        [[ -d $d ]] || continue
+        while IFS= read -r -d '' f; do
+            n=$((n + 1))
+            if apk_has_sig_block "$f"; then continue; fi
+            log "overlay sign: ${f#"$P_FS"/} has no v2/v3 signature -> signing with the test key"
+            apk_sign "$f"
+            signed=$((signed + 1))
+        done < <(find "$d" -maxdepth 1 -type f -name '*.apk' -print0 2>/dev/null)
+    done
+    if [[ $signed -eq 0 ]]; then
+        log "overlay sign: all $n static overlay(s) already have v2/v3 signatures"
+    else
+        ok "overlay sign: $signed/$n static overlay(s) re-signed (Android 16+ requires v2/v3)"
     fi
 }
 
