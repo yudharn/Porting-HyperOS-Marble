@@ -173,6 +173,12 @@ jobs:
       - name: CraftyOS prop tweaks regression test
         run: bash tests/test_crafty_props.sh
 
+      - name: Uniperf/perf2/qnextgen AIDL HAL regression test
+        # A17 framework waits for AIDL perf2/uniperf and perf2 needs the donor
+        # qnextgen SnapdragonServices provider; donor binaries/libs/configs are
+        # extracted from the donor images during the port, only labels/policy
+        # and the in-tree launcher are kept in the repository.
+        run: bash tests/test_uniperf_perf2_fix.sh
       - name: Xiaomi YDOS branding regression test
         # Always-on About phone logo RRO generated from the donor Settings
         # drawables; the OS version line is left untouched.

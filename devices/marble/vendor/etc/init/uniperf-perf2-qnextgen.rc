@@ -1,0 +1,48 @@
+# Donor Android 17 AIDL perf2 / uniperf / SnapdragonServices (qnextgen) HALs.
+# The binaries and their private library directories are extracted from the
+# donor vendor/odm images by scripts/uniperf_perf2_fix.py; run-with-libs sets
+# LD_LIBRARY_PATH before exec so the donor libraries stay out of /vendor/lib64.
+service qnextgen-api-fwk-mgr /vendor/bin/hw/run-with-libs-qesd /vendor/qnextgen/lib64:/vendor/lib64 /vendor/bin/hw/qnextgen-api-fwk-mgr
+    class hal
+    user system
+    group system
+    socket qesd seqpacket 666 root system
+
+service perf2-hal-1-0 /vendor/bin/hw/run-with-libs /vendor/uniperf-perf2/lib64:/vendor/lib64 /vendor/bin/hw/vendor.qti.hardware.perf2-hal-service
+    class hal
+    user root
+    group root system readproc oem_2907
+    interface aidl vendor.qti.hardware.perf2
+
+service uniperf_halservice /vendor/bin/hw/run-with-libs /vendor/uniperf-perf2/lib64:/vendor/lib64 /vendor/bin/hw/vendor.xiaomi.hardware.uniperf-service
+    class hal
+    user root
+    group system root
+    interface aidl vendor.xiaomi.hardware.uniperf
+
+on post-fs-data
+    mkdir /data/vendor/gaming 0770 root system
+    mkdir /data/vendor/qesdk 0777 root system
+    restorecon /data/vendor/qesdk
+
+on property:vendor.change.cgroup=fg && property:vendor.change.cgroup.for.pid=*
+    write /dev/cpuset/foreground/tasks ${vendor.change.cgroup.for.pid}
+    write /dev/cpuctl/foreground/tasks ${vendor.change.cgroup.for.pid}
+    write /proc/${vendor.change.cgroup.for.pid}/timerslack_ns 50000
+
+on property:vendor.change.cgroup=bg && property:vendor.change.cgroup.for.pid=*
+    write /dev/blkio/background/tasks ${vendor.change.cgroup.for.pid}
+    write /dev/cpuctl/background/tasks ${vendor.change.cgroup.for.pid}
+    write /proc/${vendor.change.cgroup.for.pid}/timerslack_ns 40000000
+
+on property:vendor.change.cgroup=def && property:vendor.change.cgroup.for.pid=*
+    write /dev/blkio/tasks ${vendor.change.cgroup.for.pid}
+    write /dev/cpuctl/tasks ${vendor.change.cgroup.for.pid}
+    write /dev/cpuset/tasks ${vendor.change.cgroup.for.pid}
+    write /proc/${vendor.change.cgroup.for.pid}/timerslack_ns 50000
+
+on property:persist.vendor.uniperf.debug.loglevel=* && property:persist.vendor.uniperf.debug.trace=*
+    start uniperf_halservice
+
+on property:init.svc.zygote=restarting
+    restart uniperf_halservice
