@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Regression test for HWCodecFix v1.7 build-time integration:
 # scripts/hw_codec_fix.py ranks the hardware decoders first, pushes the
-# software video decoders last, creates the _canoe_sku3 variant XMLs the
-# Android 17 donor framework looks for and copies the fs_config/file_contexts
+# software video decoders last, creates the codec/performance variant XMLs
+# the ported ROM's effective runtime properties request (for any HyperOS 4
+# donor suffix, not just _canoe_sku3) and copies the fs_config/file_contexts
 # entries for the new files.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -12,15 +13,17 @@ trap 'rm -rf "$work"' EXIT
 fail=0
 check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then echo "ok: $d"; else echo "FAIL: $d"; fail=1; fi; }
 
-root="$work/b"
-mkdir -p "$root/vendor/etc/selinux" "$root/config"
+# Build a minimal stock marble base tree (android 15 base vendor, _ukee variant).
+make_base() {
+    local root=$1
+    mkdir -p "$root/vendor/etc/selinux" "$root/config"
 
-cat > "$root/vendor/build.prop" <<'EOF'
+    cat > "$root/vendor/build.prop" <<'EOF'
 ro.product.vendor.device=marble
 ro.media.xml_variant.codecs=_ukee
 EOF
 
-cat > "$root/vendor/etc/media_codecs_ukee.xml" <<'EOF'
+    cat > "$root/vendor/etc/media_codecs_ukee.xml" <<'EOF'
 <MediaCodecs>
     <Decoders>
         <MediaCodec name="c2.qti.avc.decoder" type="video/avc" rank="0" />
@@ -30,28 +33,28 @@ cat > "$root/vendor/etc/media_codecs_ukee.xml" <<'EOF'
     </Decoders>
 </MediaCodecs>
 EOF
-cat > "$root/vendor/etc/media_codecs_ukee_vendor.xml" <<'EOF'
+    cat > "$root/vendor/etc/media_codecs_ukee_vendor.xml" <<'EOF'
 <MediaCodecs>
     <Decoders>
         <MediaCodec name="c2.qti.vp9.decoder" type="video/x-vnd.on2.vp9" />
     </Decoders>
 </MediaCodecs>
 EOF
-cat > "$root/vendor/etc/media_codecs.xml" <<'EOF'
+    cat > "$root/vendor/etc/media_codecs.xml" <<'EOF'
 <MediaCodecs>
     <Decoders>
         <MediaCodec name="c2.qti.hevc.decoder" type="video/hevc" rank="9" />
     </Decoders>
 </MediaCodecs>
 EOF
-cat > "$root/vendor/etc/media_codecs_performance_ukee.xml" <<'EOF'
+    cat > "$root/vendor/etc/media_codecs_performance_ukee.xml" <<'EOF'
 <MediaCodecs>
     <Decoders>
         <MediaCodec name="c2.qti.avc.decoder" type="video/avc" />
     </Decoders>
 </MediaCodecs>
 EOF
-cat > "$root/vendor/etc/media_codecs_google_c2_video.xml" <<'EOF'
+    cat > "$root/vendor/etc/media_codecs_google_c2_video.xml" <<'EOF'
 <MediaCodecs>
     <Decoders>
         <MediaCodec name="c2.android.vp9.decoder" type="video/x-vnd.on2.vp9" rank="3" />
@@ -60,11 +63,11 @@ cat > "$root/vendor/etc/media_codecs_google_c2_video.xml" <<'EOF'
     </Decoders>
 </MediaCodecs>
 EOF
-cat > "$root/vendor/etc/selinux/vendor_file_contexts" <<'EOF'
+    cat > "$root/vendor/etc/selinux/vendor_file_contexts" <<'EOF'
 /vendor/etc/media_codecs_ukee\.xml u:object_r:vendor_configs_file:s0
 EOF
 
-cat > "$root/config/vendor_fs_config" <<'EOF'
+    cat > "$root/config/vendor_fs_config" <<'EOF'
 / 0 0 0755
 vendor/etc/media_codecs.xml 0 0 0644
 vendor/etc/media_codecs_ukee.xml 0 0 0644
@@ -73,7 +76,7 @@ vendor/etc/media_codecs_performance_ukee.xml 0 0 0644
 vendor/etc/media_codecs_google_c2_video.xml 0 0 0644
 vendor/etc/selinux/vendor_file_contexts 0 0 0644
 EOF
-cat > "$root/config/vendor_file_contexts" <<'EOF'
+    cat > "$root/config/vendor_file_contexts" <<'EOF'
 / u:object_r:vendor_file:s0
 /vendor/etc/media_codecs\.xml u:object_r:vendor_configs_file:s0
 /vendor/etc/media_codecs_ukee\.xml u:object_r:vendor_configs_file:s0
@@ -82,10 +85,23 @@ cat > "$root/config/vendor_file_contexts" <<'EOF'
 /vendor/etc/media_codecs_google_c2_video\.xml u:object_r:vendor_configs_file:s0
 /vendor/etc/selinux/vendor_file_contexts u:object_r:vendor_configs_file:s0
 EOF
+}
 
-check "helper succeeds on the stock marble vendor layout" \
-    bash -c "python3 '$repo/scripts/hw_codec_fix.py' '$root' >'$work/first.out' 2>&1"
-check "helper log names the enforced variant" grep -q 'variant _ukee -> _canoe_sku3 ready' "$work/first.out"
+# ---------------------------------------------------------------------------
+# 1. Android 17 / HyperOS 4 donor asking for _canoe_sku3 (the original case).
+#    The donor props live on the port tree, not only on the base vendor.
+root="$work/b"
+port="$work/p"
+make_base "$root"
+mkdir -p "$port/product/etc"
+cat > "$port/product/etc/build.prop" <<'EOF'
+ro.media.xml_variant.codecs=_canoe_sku3
+ro.media.xml_variant.codecs_performance=_canoe_sku3
+EOF
+
+check "helper succeeds with base+port trees" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble '$root' '$port' >'$work/first.out' 2>&1"
+check "helper log names the effective variant" grep -q 'variant _ukee -> _canoe_sku3 ready' "$work/first.out"
 
 # hardware decoders ranked 1, existing rank replaced (not duplicated)
 check "stock avc heuristic decoder ranked 1" \
@@ -118,12 +134,12 @@ check "android hevc software decoder rank replaced with 512" \
     grep -qF '<MediaCodec name="c2.android.hevc.decoder" type="video/hevc" rank="512" />' \
     "$root/vendor/etc/media_codecs_google_c2_video.xml"
 
-# enforced variant files
+# requested variant files
 check "media_codecs_canoe_sku3.xml created" test -f "$root/vendor/etc/media_codecs_canoe_sku3.xml"
-check "enforced XML matches the patched variant XML" \
+check "requested XML matches the patched variant XML" \
     cmp -s "$root/vendor/etc/media_codecs_canoe_sku3.xml" \
            "$root/vendor/etc/media_codecs_ukee.xml"
-check "performance XML copied to the enforced name" \
+check "performance XML copied to the requested name" \
     cmp -s "$root/vendor/etc/media_codecs_performance_canoe_sku3.xml" \
            "$root/vendor/etc/media_codecs_performance_ukee.xml"
 
@@ -137,19 +153,19 @@ for path in sorted(glob.glob(sys.argv[1] + "/*.xml")):
 PY
 
 # labels for the new files copied from the stock siblings
-check "fs_config entry for enforced XML" \
+check "fs_config entry for requested XML" \
     grep -qx 'vendor/etc/media_codecs_canoe_sku3\.xml 0 0 0644' "$root/config/vendor_fs_config" || \
     grep -qx 'vendor/etc/media_codecs_canoe_sku3.xml 0 0 0644' "$root/config/vendor_fs_config"
-check "fs_config entry for enforced performance XML" \
+check "fs_config entry for requested performance XML" \
     grep -qx 'vendor/etc/media_codecs_performance_canoe_sku3.xml 0 0 0644' \
     "$root/config/vendor_fs_config"
-check "file_contexts entry for enforced XML" \
+check "file_contexts entry for requested XML" \
     grep -qxF '/vendor/etc/media_codecs_canoe_sku3\.xml u:object_r:vendor_configs_file:s0' \
     "$root/config/vendor_file_contexts"
-check "file_contexts entry for enforced performance XML" \
+check "file_contexts entry for requested performance XML" \
     grep -qxF '/vendor/etc/media_codecs_performance_canoe_sku3\.xml u:object_r:vendor_configs_file:s0' \
     "$root/config/vendor_file_contexts"
-check "runtime vendor_file_contexts labels the enforced XML" \
+check "runtime vendor_file_contexts labels the requested XML" \
     grep -qF '/(vendor|system/vendor)/etc/media_codecs_canoe_sku3\.xml u:object_r:vendor_configs_file:s0' \
     "$root/vendor/etc/selinux/vendor_file_contexts"
 check "runtime vendor_file_contexts labels the performance XML" \
@@ -159,44 +175,198 @@ check "runtime vendor_file_contexts labels the performance XML" \
 # idempotent: a second run gives byte-identical output and does not duplicate config lines
 before=$(sha256sum "$root/vendor/etc/"*.xml "$root/config/vendor_fs_config" "$root/config/vendor_file_contexts" | sha256sum)
 check "second run succeeds (idempotent)" \
-    bash -c "python3 '$repo/scripts/hw_codec_fix.py' '$root' >'$work/second.out' 2>&1"
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble '$root' '$port' >'$work/second.out' 2>&1"
 after=$(sha256sum "$root/vendor/etc/"*.xml "$root/config/vendor_fs_config" "$root/config/vendor_file_contexts" | sha256sum)
 check "second run leaves the files unchanged" test "$before" = "$after"
 check "fs_config entry not duplicated" \
     test "$(grep -cxF 'vendor/etc/media_codecs_canoe_sku3.xml 0 0 0644' "$root/config/vendor_fs_config")" -eq 1
 
-# fallback when the variant property is absent
+# ---------------------------------------------------------------------------
+# 2. Any other donor suffix, distinct performance suffix, donor mi_ext overriding product.
 root2="$work/b2"
-mkdir -p "$root2/vendor/etc/selinux" "$root2/config"
-printf '<MediaCodecs><Decoders><MediaCodec name="c2.qti.avc.decoder" type="video/avc" /></Decoders></MediaCodecs>\n' \
-    > "$root2/vendor/etc/media_codecs_ukee.xml"
-printf '/ 0 0 0755\nvendor/etc/media_codecs_ukee.xml 0 0 0644\n' > "$root2/config/vendor_fs_config"
-printf '/ u:object_r:vendor_file:s0\n/vendor/etc/media_codecs_ukee\\.xml u:object_r:vendor_configs_file:s0\n' \
-    > "$root2/config/vendor_file_contexts"
-printf '/vendor/etc/media_codecs_ukee\\.xml u:object_r:vendor_configs_file:s0\n' \
-    > "$root2/vendor/etc/selinux/vendor_file_contexts"
-check "no variant prop falls back to _ukee" \
-    bash -c "python3 '$repo/scripts/hw_codec_fix.py' '$root2' >'$work/fallback.out' 2>&1"
-check "fallback created _canoe_sku3" test -f "$root2/vendor/etc/media_codecs_canoe_sku3.xml"
+port2="$work/p2"
+make_base "$root2"
+mkdir -p "$port2/product/etc" "$port2/mi_ext/etc"
+cat > "$port2/product/etc/build.prop" <<'EOF'
+ro.media.xml_variant.codecs=_wrong_product
+EOF
+cat > "$port2/mi_ext/etc/build.prop" <<'EOF'
+ro.media.xml_variant.codecs=_anorak
+ro.media.xml_variant.codecs_performance=_anorak_perf
+EOF
+check "arbitrary donor variant succeeds" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble '$root2' '$port2' >'$work/arbitrary.out' 2>&1"
+check "arbitrary variant log shows donor suffix" \
+    grep -q 'variant _ukee -> _anorak ready' "$work/arbitrary.out"
+check "arbitrary main XML created" test -f "$root2/vendor/etc/media_codecs_anorak.xml"
+check "arbitrary main XML is the patched stock XML" \
+    cmp -s "$root2/vendor/etc/media_codecs_anorak.xml" "$root2/vendor/etc/media_codecs_ukee.xml"
+check "arbitrary main XML ranked" \
+    grep -qF '<MediaCodec name="c2.qti.avc.decoder" rank="1" type="video/avc" />' \
+    "$root2/vendor/etc/media_codecs_anorak.xml"
+check "separate performance suffix created" \
+    test -f "$root2/vendor/etc/media_codecs_performance_anorak_perf.xml"
+check "performance XML content matches stock performance XML" \
+    cmp -s "$root2/vendor/etc/media_codecs_performance_anorak_perf.xml" \
+           "$root2/vendor/etc/media_codecs_performance_ukee.xml"
+check "no XML for overridden product variant" test ! -e "$root2/vendor/etc/media_codecs_wrong_product.xml"
+check "fs_config entry for arbitrary main XML" \
+    grep -qxF 'vendor/etc/media_codecs_anorak.xml 0 0 0644' "$root2/config/vendor_fs_config"
+check "fs_config entry for arbitrary performance XML" \
+    grep -qxF 'vendor/etc/media_codecs_performance_anorak_perf.xml 0 0 0644' "$root2/config/vendor_fs_config"
+check "runtime context for arbitrary main XML" \
+    grep -qF '/(vendor|system/vendor)/etc/media_codecs_anorak\.xml u:object_r:vendor_configs_file:s0' \
+    "$root2/vendor/etc/selinux/vendor_file_contexts"
+check "runtime context for arbitrary performance XML" \
+    grep -qF '/(vendor|system/vendor)/etc/media_codecs_performance_anorak_perf\.xml u:object_r:vendor_configs_file:s0' \
+    "$root2/vendor/etc/selinux/vendor_file_contexts"
 
-# fails loudly when the variant cannot be built
+# ---------------------------------------------------------------------------
+# 3. Unset performance variant uses the framework's unprefixed default name.
 root3="$work/b3"
-mkdir -p "$root3/vendor/etc" "$root3/config"
+port3="$work/p3"
+make_base "$root3"
+mkdir -p "$port3/product/etc"
+cat > "$port3/product/etc/build.prop" <<'EOF'
+ro.media.xml_variant.codecs=_anorak
+ro.media.xml_variant.codecs_performance=
+EOF
+check "empty performance variant succeeds" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble '$root3' '$port3' >'$work/emptyperf.out' 2>&1"
+check "default media_codecs_performance.xml created" \
+    test -f "$root3/vendor/etc/media_codecs_performance.xml"
+check "default performance XML matches stock performance XML" \
+    cmp -s "$root3/vendor/etc/media_codecs_performance.xml" \
+           "$root3/vendor/etc/media_codecs_performance_ukee.xml"
+check "fs_config entry for default performance XML" \
+    grep -qxF 'vendor/etc/media_codecs_performance.xml 0 0 0644' "$root3/config/vendor_fs_config"
+check "runtime context for default performance XML" \
+    grep -qF '/(vendor|system/vendor)/etc/media_codecs_performance\.xml u:object_r:vendor_configs_file:s0' \
+    "$root3/vendor/etc/selinux/vendor_file_contexts"
+
+# ---------------------------------------------------------------------------
+# 4. A single combined root (no separate port argument) also reads the donor
+#    product build.prop after the base vendor/odm props.
+root4="$work/b4"
+make_base "$root4"
+mkdir -p "$root4/product/etc"
+cat > "$root4/product/etc/build.prop" <<'EOF'
+ro.media.xml_variant.codecs=_lahaina
+ro.media.xml_variant.codecs_performance=_lahaina
+EOF
+check "single-root combined tree succeeds" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' '$root4' >'$work/combined.out' 2>&1"
+check "single-root creates donor product variant" \
+    test -f "$root4/vendor/etc/media_codecs_lahaina.xml"
+check "single-root creates donor product performance variant" \
+    test -f "$root4/vendor/etc/media_codecs_performance_lahaina.xml"
+
+# ---------------------------------------------------------------------------
+# 5. Base vendor prop is overridden by donor props only when init precedence
+#    says so: mi_ext is loaded after product, which is loaded after vendor.
+root5="$work/b5"
+port5="$work/p5"
+make_base "$root5"
+mkdir -p "$port5/system_ext/etc" "$port5/product/etc" "$port5/mi_ext/etc"
+printf 'ro.media.xml_variant.codecs=_early_system_ext\n' > "$port5/system_ext/etc/build.prop"
+printf 'ro.media.xml_variant.codecs=_product_mid\n' > "$port5/product/etc/build.prop"
+printf 'ro.media.xml_variant.codecs=_final_mi_ext\n' > "$port5/mi_ext/etc/build.prop"
+check "init precedence case succeeds" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' '$root5' '$port5' >'$work/order.out' 2>&1"
+check "mi_ext (last) wins over product and vendor" \
+    test -f "$root5/vendor/etc/media_codecs_final_mi_ext.xml"
+check "shadowed product variant not created" \
+    test ! -e "$root5/vendor/etc/media_codecs_product_mid.xml"
+check "system_ext variant (loaded before vendor) not effective" \
+    test ! -e "$root5/vendor/etc/media_codecs_early_system_ext.xml"
+
+# ---------------------------------------------------------------------------
+# 6. ODM sku import at boot is followed when resolving the runtime variant.
+root6="$work/b6"
+make_base "$root6"
+mkdir -p "$root6/odm/etc"
+cat > "$root6/odm/etc/build.prop" <<'EOF'
+import /odm/etc/${ro.boot.product.hardware.sku}_build.prop
+EOF
+printf 'ro.media.xml_variant.codecs=_aston\n' > "$root6/odm/etc/marble_build.prop"
+check "ODM sku import resolution succeeds" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble '$root6' >'$work/import.out' 2>&1"
+check "ODM import variant is created from the stock XML" \
+    test -f "$root6/vendor/etc/media_codecs_aston.xml"
+check "ODM import variant XML is ranked" \
+    grep -qF '<MediaCodec name="c2.qti.avc.decoder" rank="1" type="video/avc" />' \
+    "$root6/vendor/etc/media_codecs_aston.xml"
+
+# ---------------------------------------------------------------------------
+# 7. An earlier search path (/product/etc) shadowing the vendor target is ranked too.
+root7="$work/b7"
+port7="$work/p7"
+make_base "$root7"
+mkdir -p "$port7/product/etc"
+printf 'ro.media.xml_variant.codecs=_anorak\nro.media.xml_variant.codecs_performance=_anorak\n' \
+    > "$port7/product/etc/build.prop"
+cat > "$port7/product/etc/media_codecs_anorak.xml" <<'EOF'
+<MediaCodecs>
+    <Decoders>
+        <MediaCodec name="c2.qti.avc.decoder" type="video/avc" />
+    </Decoders>
+</MediaCodecs>
+EOF
+check "earlier search path case succeeds" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' '$root7' '$port7' >'$work/shadow.out' 2>&1"
+check "shadowing product XML is ranked too" \
+    grep -qF '<MediaCodec name="c2.qti.avc.decoder" rank="1" type="video/avc" />' \
+    "$port7/product/etc/media_codecs_anorak.xml"
+check "vendor XML is still created/patched" \
+    test -f "$root7/vendor/etc/media_codecs_anorak.xml"
+
+# ---------------------------------------------------------------------------
+# 8. Unsafe variant property fails loudly instead of creating odd filenames.
+root8="$work/b8"
+port8="$work/p8"
+make_base "$root8"
+mkdir -p "$port8/product/etc"
+printf 'ro.media.xml_variant.codecs=../bad\n' > "$port8/product/etc/build.prop"
+check "unsafe variant fails the build" \
+    bash -c "! python3 '$repo/scripts/hw_codec_fix.py' '$root8' '$port8' >'$work/bad.out' 2>&1"
+check "unsafe variant error names the property" \
+    grep -q 'invalid ro.media.xml_variant.codecs' "$work/bad.out"
+
+# ---------------------------------------------------------------------------
+# 9. Unset variant falls back to the only stock suffixed variant XML; when
+#    there are no hardware entries the build fails loudly.
+root9="$work/b9"
+make_base "$root9"
+rm -f "$root9/vendor/etc/media_codecs.xml"
+sed -i '/ro.media.xml_variant.codecs=/d' "$root9/vendor/build.prop"
+check "no variant prop falls back to the stock _ukee XML" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' '$root9' >'$work/fallback.out' 2>&1"
+check "default unprefixed media_codecs.xml is created" \
+    test -f "$root9/vendor/etc/media_codecs.xml"
+check "fallback XML contains ranked hardware decoders" \
+    grep -qF '<MediaCodec name="c2.qti.avc.decoder" rank="1" type="video/avc" />' \
+    "$root9/vendor/etc/media_codecs.xml"
+
+root10="$work/b10"
+mkdir -p "$root10/vendor/etc" "$root10/config"
 printf '<MediaCodecs><Decoders><MediaCodec name="c2.android.avc.decoder" type="video/avc" /></Decoders></MediaCodecs>\n' \
-    > "$root3/vendor/etc/media_codecs_ukee.xml"
-printf '/ 0 0 0755\nvendor/etc/media_codecs_ukee.xml 0 0 0644\n' > "$root3/config/vendor_fs_config"
+    > "$root10/vendor/etc/media_codecs_ukee.xml"
+printf '/ 0 0 0755\nvendor/etc/media_codecs_ukee.xml 0 0 0644\n' > "$root10/config/vendor_fs_config"
 printf '/ u:object_r:vendor_file:s0\n/vendor/etc/media_codecs_ukee\\.xml u:object_r:vendor_configs_file:s0\n' \
-    > "$root3/config/vendor_file_contexts"
-check "unknown/missing variant fails the build" \
-    bash -c "! python3 '$repo/scripts/hw_codec_fix.py' '$root3' >'$work/fail.out' 2>&1"
+    > "$root10/config/vendor_file_contexts"
+check "stock XML without hardware decoders fails the build" \
+    bash -c "! python3 '$repo/scripts/hw_codec_fix.py' '$root10' >'$work/fail.out' 2>&1"
 check "failure message mentions the missing hardware decoders" \
     grep -q 'no hardware decoder entries' "$work/fail.out"
 
+# ---------------------------------------------------------------------------
 # wiring in port.sh
 check "port.sh defaults HW_CODEC_FIX to true" \
     grep -q '^HW_CODEC_FIX=\${HW_CODEC_FIX:-true}' "$repo/scripts/port.sh"
 check "port.sh calls hw_codec_fix before repack" \
     grep -q '^    hw_codec_fix ' "$repo/scripts/port.sh"
+check "port.sh passes base and port trees plus sku to hw_codec_fix.py" \
+    grep -q 'hw_codec_fix.py" --sku "$TARGET_DEVICE" "$B_FS" "$P_FS"' "$repo/scripts/port.sh"
 check "validate workflow runs this test" \
     grep -q 'tests/test_hw_codec_fix.sh' "$repo/.github/workflows/validate.yml"
 
