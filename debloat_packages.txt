@@ -25,7 +25,6 @@ com.google.android.as.oss                     | Private Compute Services
 com.google.android.apps.docs                  | Google Docs
 com.google.android.apps.wellbeing             | Digital Wellbeing
 com.google.android.feedback                   | Feedback app
-com.google.android.marvin.talkback            | TalkBack
 com.google.android.printservice.recommendation | Mobile Printing
 com.google.ar.lens                            | AR Lens
 com.google.android.gms.supervision            | Family Link / parental controls
@@ -51,10 +50,8 @@ com.miui.analytics                            | Analytics / telemetry
 com.miui.android.fashiongallery               | Wallpaper Carousel
 com.miui.bugreport                            | Bug report
 com.miui.compass                              | Compass
-com.miui.mishare.connectivity                 | Mi Share
 com.miui.msa.global                           | MSA (ads)
 com.miui.notes                                | Notes
-com.xiaomi.joyose                             | Joyose (game performance/thermal profiles)
 com.xiaomi.midrop                             | Mi Drop / ShareMe
 com.xiaomi.scanner                            | Scanner
 com.iflytek.inputmethod.miui                  | iFlytek keyboard (Gboard becomes default)
@@ -75,7 +72,6 @@ com.xiaomi.vipaccount
 com.xiaomi.gamecenter
 com.duokan.reader
 com.miui.voiceassistProxy
-com.duokan.phone.remotecontroller
 com.miui.huanji
 com.xiaomi.market
 com.xiaomi.aiasst.vision
@@ -94,7 +90,6 @@ com.xiaomi.bestphotos
 com.xiaomi.mibrain.speech
 
 # Optional Xiaomi apps - some features are lost, remove the '#' if you want them:
-# com.duokan.phone.remotecontroller           | Mi Remote (IR blaster) - do NOT remove if you use the IR remote
 # com.miui.contentcatcher                     | Content Catcher (saran konten; App Vault/rekomendasi)
 # com.miui.catcherpatch                       | Content Catcher companion
 com.xiaomi.aiasst.service                    | AI Translation / call captions
@@ -131,7 +126,6 @@ Mirror                                     | Xiaomi screen mirroring
 MiLinkService                              | HyperConnect / cast
 MiConnectService                           | HyperConnect
 LinkToWindows
-MiShare                                    | Mi Share / Quick Share
 MiMover                                    | Mi Mover
 MiService                                  | Services & Feedback
 MiuiBugReport
@@ -190,3 +184,14 @@ product/data-app/MiMediaEditor
 !product/priv-app/MIUIAICR                   | AI (text/image recognition)
 !product/priv-app/MIUIAccessibility          | accessibility
 !com.miui.accessibility                      | accessibility
+!com.google.android.marvin.talkback          | TalkBack (accessibility)
+!com.google.android.accessibility.switchaccess | Switch Access (accessibility)
+!SwitchAccess                                | Switch Access (accessibility)
+!com.miui.gallery                            | Gallery
+!HyperGalleryPluginCn                        | Gallery plugin
+!com.xiaomi.calendar                         | Global Calendar
+!MiuiCalendarGlobal                          | Global Calendar
+!com.miui.mishare.connectivity               | Mi Share
+!MiShare                                     | Mi Share
+!com.duokan.phone.remotecontroller           | IR Remote
+!com.xiaomi.joyose                           | Joyose (donor copy kept)

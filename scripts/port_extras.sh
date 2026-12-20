@@ -18,7 +18,7 @@
 #    files_from_base            bootanimation, VoiceTrigger (base A15), light props (HyperOS-Port-Python)
 #    rom_branding               "by xiaomi.eu" / "by %s" in About phone -> "by $ROM_AUTHOR" (RRO overlay)
 #    ydos_branding              always-on "Xiaomi YDOS" About phone logo (RRO)
-#    corepatch_install          install bundled CorePatch 1.1 APK unprivileged; warn if LSPosed/libxposed is absent
+#    framework_sigpatch_install  build-time APK signature bypass patch for framework.jar/services.jar/miui-services.jar
 # =============================================================================
 
 AOD_FIX=${AOD_FIX:-auto}            # auto | true | false
@@ -662,7 +662,7 @@ thermal_per_app_install() {
     else
         warn "Thermal per-app profiles: product/etc/build.prop missing, ro.zk.thermal_config not set (UI defaults to 1)"
     fi
-    log_line=$(_sigpatch_run "$f" thermal "$WORK/thermal_per_app" "$WORK/thermal_per_app.log" "" "$inject")
+    log_line=$(_sigpatch_run "$f" thermal "$WORK/thermal_per_app" "$WORK/thermal_per_app.log" "$inject")
     case $log_line in
         patched*) ok "Thermal per-app profiles: services.jar patched (com/thermalzk injected, ActivityRecord + DisplayPowerController hooks)" ;;
         already*) log "Thermal per-app profiles: already applied" ;;
@@ -676,34 +676,59 @@ thermal_per_app_install() {
 }
 
 # ------------------------------------------------------------------ Framework signature bypass (build-time)
-# Applies the DisableApkSignatureVerification smali patch logic (from the
+# Applies the v4.2ApkProtectionRemove smali recipes (from the
 # @kashis_cringey_stuffs Magisk module) to the ported ROM's framework.jar,
-# services.jar and miui-services.jar at build time. No APK is installed into the
-# ROM; the framework jars are modified directly so signature verification is
-# bypassed for sideloaded / updated system apps. Requires java + baksmali/smali
-# from the toolkit (3.0.5, falling back to the older baksmali.jar/smali.jar
-# when 3.0.5 crashes on a MIUI dex).
+# services.jar and miui-services.jar at build time. No APK or helper class is
+# installed into the ROM; the framework jars are modified directly so signature
+# verification is bypassed for sideloaded / updated system apps. Android 15+
+# donors use the framework.jar ApkSignatureVerifier recipes; Android 13-14
+# donors use the services.jar ParsingPackageUtils/ScanPackageUtils/
+# PackageManagerServiceUtils recipes. Requires java + baksmali/smali from the
+# toolkit (3.0.5, falling back to the older baksmali.jar/smali.jar when 3.0.5
+# crashes on a MIUI dex).
 FRAMEWORK_SIGPATCH=${FRAMEWORK_SIGPATCH:-auto}   # auto | true | false
 
-# _sigpatch_run <jar> <mode> <workdir> <logfile> [xdconfig] [inject_dir]
+# _sigpatch_android_mode: prints framework (Android 15+), services (Android 13-14),
+# unsupported (older) or unknown from the donor system build.prop.
+_sigpatch_android_mode() {
+    local sdk rel
+    sdk=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
+    if [[ $sdk =~ ^[0-9]+$ ]]; then
+        if (( sdk >= 35 )); then echo framework
+        elif (( sdk >= 33 )); then echo services
+        else echo unsupported
+        fi
+        return 0
+    fi
+    rel=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.release)
+    rel=${rel%%.*}
+    if [[ $rel =~ ^[0-9]+$ ]]; then
+        if (( rel >= 15 )); then echo framework
+        elif (( rel >= 13 )); then echo services
+        else echo unsupported
+        fi
+        return 0
+    fi
+    echo unknown
+}
+
+# _sigpatch_run <jar> <mode> <workdir> <logfile> [inject_dir]
 # Runs framework_sigpatch.py with the toolkit smali 3.0.5 jars and retries with
 # the older toolkit baksmali.jar/smali.jar when 3.0.5 fails (smali 3.0.5 can
 # throw IndexOutOfBoundsException in DebugInfoCache on some MIUI dexes; the
 # older smali assembles them). Prints the RESULT line of the last run.
 _sigpatch_run() {
-    local jar=$1 m=$2 w=$3 lg=$4 xd=${5:-} inj=${6:-}
+    local jar=$1 m=$2 w=$3 lg=$4 inj=${5:-}
     local bj="$TOOLS_DIR/bin/apktool/baksmali-3.0.5.jar"
     local sj="$TOOLS_DIR/bin/apktool/smali-3.0.5.jar"
     local bj_old="$TOOLS_DIR/bin/apktool/baksmali.jar"
     local sj_old="$TOOLS_DIR/bin/apktool/smali.jar"
     local args=(--jar "$jar" --mode "$m" --work "$w" --baksmali "$bj" --smali "$sj" --api 34)
-    [[ -n $xd ]] && args+=(--xdconfig "$xd")
     [[ -n $inj ]] && args+=(--inject-dir "$inj")
     python3 "$SCRIPT_DIR/framework_sigpatch.py" "${args[@]}" > "$lg" 2>&1 || true
     if grep -q '^RESULT error' "$lg" && [[ -f $bj_old && -f $sj_old ]]; then
         log "Framework signature patch: smali 3.0.5 failed for $(basename "$jar"), retrying with the older toolkit smali" >&2
         args=(--jar "$jar" --mode "$m" --work "$w" --baksmali "$bj_old" --smali "$sj_old" --api 34)
-        [[ -n $xd ]] && args+=(--xdconfig "$xd")
         [[ -n $inj ]] && args+=(--inject-dir "$inj")
         python3 "$SCRIPT_DIR/framework_sigpatch.py" "${args[@]}" > "$lg" 2>&1 || true
     fi
@@ -729,49 +754,68 @@ framework_sigpatch_install() {
         warn "Framework signature patch: java / smali not available -> framework jars NOT patched (signature verification stays enabled)"
         return 0
     fi
-    local xdconfig="$SCRIPT_DIR/../prebuilts/default_apps/DisableApkSignatureVerification/XdConfig.smali"
-    if [[ ! -s $xdconfig ]]; then
-        warn "Framework signature patch: XdConfig.smali not found ($xdconfig) -> patch skipped"
-        return 0
-    fi
+    local sig_mode
+    sig_mode=$(_sigpatch_android_mode)
+    case $sig_mode in
+        framework|services) ;;
+        unsupported)
+            if [[ $mode == true ]]; then
+                die "Framework signature patch: donor Android is older than Android 13; v4.2 recipes need Android 13+"
+            fi
+            warn "Framework signature patch: donor Android is older than Android 13 -> skipped (FRAMEWORK_SIGPATCH=$FRAMEWORK_SIGPATCH)"
+            return 0 ;;
+        *)
+            if [[ $mode == true ]]; then
+                die "Framework signature patch: cannot determine donor Android version from $P_FS/system/system/build.prop"
+            fi
+            warn "Framework signature patch: cannot determine donor Android version -> skipped (FRAMEWORK_SIGPATCH=$FRAMEWORK_SIGPATCH)"
+            return 0 ;;
+    esac
+    log "Framework signature patch: donor Android mode = $sig_mode (v4.2ApkProtectionRemove recipes)"
     local work="$WORK/framework_sigpatch"; rm -rf "$work"; mkdir -p "$work"
     local jar f patched=0 skipped=0 failed=0 log_line
 
-    # framework.jar
-    jar=$(find "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name framework.jar 2>/dev/null | head -n1 || true)
-    if [[ -n $jar ]]; then
-        f=$(readlink -f "$jar")
-        log_line=$(_sigpatch_run "$f" framework "$work/framework" "$work/framework.log" "$xdconfig")
-        case $log_line in
-            patched*) ok "Framework signature patch: framework.jar patched"; patched=$((patched + 1)) ;;
-            already*) log "Framework signature patch: framework.jar already patched"; skipped=$((skipped + 1)) ;;
-            notfound*) warn "Framework signature patch: framework.jar target classes not found -> not patched"; failed=$((failed + 1)) ;;
-            *) warn "Framework signature patch: framework.jar patch failed (see $work/framework.log)"; failed=$((failed + 1)) ;;
-        esac
-        # drop stale oat/vdex built from the old jar
-        local o
-        while IFS= read -r -d '' o; do
-            rm -f "$o"; log "Framework signature patch: ${o#"$P_FS"/} dropped (built from the old jar)"
-        done < <(find "$(dirname "$jar")/oat" -type f -name 'framework.*' -print0 2>/dev/null || true)
-    else
-        warn "Framework signature patch: framework.jar not found in the port, skipped"
+    # framework.jar: Android 15+ donor recipes (ApkSignatureVerifier)
+    if [[ $sig_mode == framework ]]; then
+        jar=$(find "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name framework.jar 2>/dev/null | head -n1 || true)
+        if [[ -n $jar ]]; then
+            f=$(readlink -f "$jar")
+            log_line=$(_sigpatch_run "$f" framework "$work/framework" "$work/framework.log")
+            case $log_line in
+                patched*) ok "Framework signature patch: framework.jar patched (Android 15+ ApkSignatureVerifier recipe)"; patched=$((patched + 1)) ;;
+                already*) log "Framework signature patch: framework.jar already patched"; skipped=$((skipped + 1)) ;;
+                notfound*) warn "Framework signature patch: framework.jar target classes not found -> not patched"; failed=$((failed + 1)) ;;
+                *) warn "Framework signature patch: framework.jar patch failed (see $work/framework.log)"; failed=$((failed + 1)) ;;
+            esac
+            # drop stale oat/vdex built from the old jar
+            local o
+            while IFS= read -r -d '' o; do
+                rm -f "$o"; log "Framework signature patch: ${o#"$P_FS"/} dropped (built from the old jar)"
+            done < <(find "$(dirname "$jar")/oat" -type f -name 'framework.*' -print0 2>/dev/null || true)
+        else
+            warn "Framework signature patch: framework.jar not found in the port"
+            failed=$((failed + 1))
+        fi
     fi
 
-    # services.jar
+    # services.jar: Android 13-14 donor recipes (ParsingPackageUtils etc.); the
+    # vibrator HAL workaround is independent of the donor version.
     jar=$(find "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name services.jar 2>/dev/null | head -n1 || true)
     if [[ -n $jar ]]; then
         f=$(readlink -f "$jar")
-        log_line=$(_sigpatch_run "$f" services "$work/services" "$work/services.log")
-        case $log_line in
-            patched*) ok "Framework signature patch: services.jar patched"; patched=$((patched + 1)) ;;
-            already*) log "Framework signature patch: services.jar already patched"; skipped=$((skipped + 1)) ;;
-            notfound*) warn "Framework signature patch: services.jar target classes not found -> not patched"; failed=$((failed + 1)) ;;
-            *) warn "Framework signature patch: services.jar patch failed (see $work/services.log)"; failed=$((failed + 1)) ;;
-        esac
-        local o
-        while IFS= read -r -d '' o; do
-            rm -f "$o"; log "Framework signature patch: ${o#"$P_FS"/} dropped (built from the old jar)"
-        done < <(find "$(dirname "$jar")/oat" -type f -name 'services.*' -print0 2>/dev/null || true)
+        if [[ $sig_mode == services ]]; then
+            log_line=$(_sigpatch_run "$f" services "$work/services" "$work/services.log")
+            case $log_line in
+                patched*) ok "Framework signature patch: services.jar patched (Android 13-14 ParsingPackageUtils recipe)"; patched=$((patched + 1)) ;;
+                already*) log "Framework signature patch: services.jar already patched"; skipped=$((skipped + 1)) ;;
+                notfound*) warn "Framework signature patch: services.jar target classes not found -> not patched"; failed=$((failed + 1)) ;;
+                *) warn "Framework signature patch: services.jar patch failed (see $work/services.log)"; failed=$((failed + 1)) ;;
+            esac
+            local o
+            while IFS= read -r -d '' o; do
+                rm -f "$o"; log "Framework signature patch: ${o#"$P_FS"/} dropped (built from the old jar)"
+            done < <(find "$(dirname "$jar")/oat" -type f -name 'services.*' -print0 2>/dev/null || true)
+        fi
 
         # Vibrator HAL instance workaround (issue #4): the base vendor registers
         # AIDL IVibrator/vibratorfeature, the donor framework looks for /default.
@@ -793,7 +837,12 @@ framework_sigpatch_install() {
             log "Vibrator HAL patch: vendor does not declare IVibrator/vibratorfeature, skipped"
         fi
     else
-        warn "Framework signature patch: services.jar not found in the port, skipped"
+        if [[ $sig_mode == services ]]; then
+            warn "Framework signature patch: services.jar not found in the port"
+            failed=$((failed + 1))
+        else
+            log "Vibrator HAL patch: services.jar not found in the port, skipped"
+        fi
     fi
 
     # miui-services.jar
@@ -816,10 +865,9 @@ framework_sigpatch_install() {
     fi
 
     if [[ $failed -gt 0 ]]; then
-        warn "Framework signature patch: $failed jar(s) failed, $patched patched, $skipped already patched"
-    else
-        ok "Framework signature patch: $patched jar(s) patched, $skipped already patched"
+        die "Framework signature patch: $failed jar(s) failed, $patched patched, $skipped already patched (see $work)"
     fi
+    ok "Framework signature patch: $patched jar(s) patched, $skipped already patched"
 }
 
 # branding_probe: find in which code the About phone "by ..." text is built (framework.jar + Settings)

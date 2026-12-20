@@ -103,17 +103,28 @@ jobs:
         run: bash tests/test_crafty_props.sh
 
       - name: Xiaomi YDOS branding regression test
-        # Always-on About phone brand: logo RRO generated from the donor
-        # Settings drawables and "By Yudharn" via ro.miui.cust_incremental.
+        # Always-on About phone logo RRO generated from the donor Settings
+        # drawables; the OS version line is left untouched.
         run: bash tests/test_ydos_branding.sh
+
+      - name: Debloat keep/remove reconciliation regression test
+        # Requested features (Accessibility, Mi Share, Gallery, Global Calendar,
+        # IR Remote, Play Store, donor Joyose, patched AppVault) must not be
+        # removed by the default debloat list.
+        run: bash tests/test_debloat_reconcile.sh
+
+      - name: Requested feature status documentation test
+        # README must cover every requested changelog item and mark unbundled
+        # gaps honestly instead of overclaiming.
+        run: bash tests/test_feature_status.sh
 
       - name: Default apps (Gboard / YouTube / YouTube Music + system APKs) regression test
         # Default-installed apps with no workflow input/toggle.
         run: bash tests/test_default_apps.sh
 
       - name: Framework signature bypass regression test
-        # Build-time smali patch for framework.jar, services.jar, miui-services.jar
-        # (from DisableApkSignatureVerification @kashis_cringey_stuffs)
+        # Build-time smali patches for framework.jar / services.jar /
+        # miui-services.jar (v4.2ApkProtectionRemove @kashis_cringey_stuffs).
         run: bash tests/test_framework_sigpatch.sh
 
       - name: Settings APK logo patch regression test

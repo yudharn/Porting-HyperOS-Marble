@@ -3,11 +3,12 @@
 framework_sigpatch.py - build-time APK signature bypass patcher for framework.jar,
 services.jar and miui-services.jar.
 
-Ports the smali patch logic from DisableApkSignatureVerification@kashis_cringey_stuffs.zip
+Ports the smali patch logic from v4.2ApkProtectionRemove@kashis_cringey_stuffs.zip
 (a Magisk/Dynamic Installer module by @kashis_cringey_stuffs) to the port build: the
 ported ROM's framework jars are patched at build time instead of shipping a module APK
-into the ROM. No APK named "DisableApkSignatureVerification" is installed; the patch
-modifies the framework jars directly.
+into the ROM. No helper class is injected; the recipes replace the
+target method bodies with plain constants (Android 15+ framework.jar ApkSignatureVerifier,
+Android 13-14 services.jar ParsingPackageUtils/ScanPackageUtils/PackageManagerServiceUtils).
 
 Each target class/method is verified to exist before patching. If a target class or
 method is missing, or the toolchain (java + baksmali/smali 3.0.5) is unavailable, the
@@ -17,11 +18,12 @@ Patch operations per class/method:
   remake <text>      - replace the whole method body with <text> (keep .method/.end method)
   before-line <anchor> <text> - insert <text> before the line matching <anchor> in the method
   after-line  <anchor> <text> - insert <text> after  the line matching <anchor> in the method
+  replace-line <old> <new>    - replace lines containing <old> with <new>
+  before-last <anchor> <text> - insert <text> before the last matching <anchor>
 
 Usage:
   framework_sigpatch.py --jar framework.jar --mode framework --work DIR \
-      --baksmali baksmali-3.0.5.jar --smali smali-3.0.5.jar --api 34 \
-      --xdconfig XdConfig.smali
+      --baksmali baksmali-3.0.5.jar --smali smali-3.0.5.jar --api 34
 
   framework_sigpatch.py --jar services.jar --mode services --work DIR \
       --baksmali ... --smali ... --api 34
@@ -32,6 +34,10 @@ Usage:
   framework_sigpatch.py --jar services.jar --mode vibrator --work DIR \
       --baksmali ... --smali ... --api 34
       (only for an old-vendor AIDL IVibrator/vibratorfeature instance)
+
+  framework_sigpatch.py --jar services.jar --mode thermal --work DIR \
+      --baksmali ... --smali ... --api 34 --inject-dir DIR
+      (ZK per-app thermal profiles, injects the smali tree in DIR)
 
 Prints "RESULT patched|already|notfound|error <message>" on stdout. Exit code is 0;
 the caller reads the RESULT line.
@@ -45,114 +51,108 @@ import sys
 import zipfile
 
 # ------------------------------------------------------------------ smali patch text
-# From DisableApkSignatureVerification customize.sh (unchanged patch recipes).
-SIG_REMAKE_TRUE = (
+# v4.2ApkProtectionRemove recipes (unchanged from the module's customize.sh).
+REMAKE_FALSE = (
     ".locals 1\n"
-    "    invoke-static {}, Landroid/os/XdConfig;->RETURN_TRUE()Z\n"
-    "    move-result v0\n"
+    "    const/4 v0, 0x0\n"
     "    return v0\n"
 )
 
-SIG_REMAKE_FALSE = (
+REMAKE_TRUE = (
     ".locals 1\n"
-    "    invoke-static {}, Landroid/os/XdConfig;->RETURN_FALSE()Z\n"
-    "    move-result v0\n"
+    "    const/4 v0, 0x1\n"
     "    return v0\n"
 )
 
-SIG_REMAKE_VOID = (
+REMAKE_VOID = (
     ".locals 0\n"
     "    return-void\n"
 )
 
-SIG_INVOKE_TRUE = (
-    "    invoke-static {}, Landroid/os/XdConfig;->RETURN_TRUE()Z\n"
-)
-
-SIG_PRELOADS_SHAREDUIDS = (
-    ".locals 1\n"
-    "    invoke-static {}, Landroid/os/XdConfig;->RETURN_TRUE()Z\n"
+PROT1 = (
+    ".locals 4\n"
+    "    .annotation system Ldalvik/annotation/Signature;\n"
+    "        value = {\n"
+    "            \"(\",\n"
+    "            \"Landroid/content/pm/parsing/result/ParseInput;\",\n"
+    "            \"Ljava/lang/String;\",\n"
+    "            \"ZZ\",\n"
+    "            \"Landroid/content/pm/SigningDetails;\",\n"
+    "            \"I)\",\n"
+    "            \"Landroid/content/pm/parsing/result/ParseResult<\",\n"
+    "            \"Landroid/content/pm/SigningDetails;\",\n"
+    "            \">;\"\n"
+    "        }\n"
+    "    .end annotation\n"
+    "    invoke-static {p5}, Landroid/util/apk/ApkSignatureVerifier;->getMinimumSignatureSchemeVersionForTargetSdk(I)I\n"
     "    move-result v0\n"
-    "    sput-boolean v0, Lcom/android/server/pm/ReconcilePackageUtils;"
-    "->ALLOW_NON_PRELOADS_SYSTEM_SHAREDUIDS:Z\n"
-    "    return-void\n"
+    "    if-eqz p3, :cond_1\n"
+    "    const/4 v0, 0x2\n"
+    "    :cond_1\n"
+    "    if-eqz p2, :cond_2\n"
+    "    const/4 v0, 0x1\n"
+    "    invoke-static {p0, p1, v0}, Landroid/util/apk/ApkSignatureVerifier;->unsafeGetCertsWithoutVerification(Landroid/content/pm/parsing/result/ParseInput;Ljava/lang/String;I)Landroid/content/pm/parsing/result/ParseResult;\n"
+    "    move-result-object v1\n"
+    "    goto :goto_1\n"
+    "    :cond_2\n"
+    "    invoke-static {p0, p1, v0}, Landroid/util/apk/ApkSignatureVerifier;->verify(Landroid/content/pm/parsing/result/ParseInput;Ljava/lang/String;I)Landroid/content/pm/parsing/result/ParseResult;\n"
+    "    move-result-object v1\n"
+    "    :goto_1\n"
+    "    invoke-interface {v1}, Landroid/content/pm/parsing/result/ParseResult;->isError()Z\n"
+    "    move-result v2\n"
+    "    if-eqz v2, :cond_3\n"
+    "    invoke-interface {p0, v1}, Landroid/content/pm/parsing/result/ParseInput;->error(Landroid/content/pm/parsing/result/ParseResult;)Landroid/content/pm/parsing/result/ParseResult;\n"
+    "    move-result-object v2\n"
+    "    return-object v2\n"
+    "    :cond_3\n"
+    "    sget-object v2, Landroid/content/pm/SigningDetails;->UNKNOWN:Landroid/content/pm/SigningDetails;\n"
+    "    if-ne p4, v2, :cond_4\n"
+    "    return-object v1\n"
+    "    :cond_4\n"
+    "    invoke-virtual {p4}, Landroid/content/pm/SigningDetails;->getSignatures()[Landroid/content/pm/Signature;\n"
+    "    move-result-object v2\n"
+    "    invoke-interface {v1}, Landroid/content/pm/parsing/result/ParseResult;->getResult()Ljava/lang/Object;\n"
+    "    move-result-object v3\n"
+    "    check-cast v3, Landroid/content/pm/SigningDetails;\n"
+    "    invoke-virtual {v3}, Landroid/content/pm/SigningDetails;->getSignatures()[Landroid/content/pm/Signature;\n"
+    "    move-result-object v3\n"
+    "    invoke-static {v2, v3}, Landroid/content/pm/Signature;->areExactMatch([Landroid/content/pm/Signature;[Landroid/content/pm/Signature;)Z\n"
+    "    move-result v2\n"
+    "    invoke-interface {p0, p4}, Landroid/content/pm/parsing/result/ParseInput;->success(Ljava/lang/Object;)Landroid/content/pm/parsing/result/ParseResult;\n"
+    "    move-result-object v2\n"
+    "    return-object v2\n"
 )
-
-# S1 / S2 are the signature-matching anchor lines, inserted before the call
-# (never after: an instruction between an invoke and its move-result is a
-# VerifyError, issue #10).
-S1 = "Ljava/security/MessageDigest;->isEqual([B[B)Z"
-S2 = "Ljava/security/Signature;->verify([B)Z"
 
 # ------------------------------------------------------------------ patch specs
 # Each entry: (smali_class_file, method_signature, op, [op args...])
 # op: "remake" <body> | "before-line" <anchor> <insert> | "after-line" <anchor> <insert>
 FRAMEWORK_PATCHES = [
-    # StrictJarVerifier.verifyMessageDigest -> always true
-    ("StrictJarVerifier.smali", "verifyMessageDigest([B[B)Z", "remake", SIG_REMAKE_TRUE),
-    # StrictJarVerifier.<init> -> force rollback protections off before the iput-boolean
-    ("StrictJarVerifier.smali",
-     "<init>(Ljava/lang/String;Landroid/util/jar/StrictJarManifest;Ljava/util/HashMap;Z)V",
-     "before-line",
-     "iput-boolean p4, p0, Landroid/util/jar/StrictJarVerifier;"
-     "->signatureSchemeRollbackProtectionsEnforced:Z",
-     "const/4 p4, 0x0"),
-    # ApkSigningBlockUtils.verifyIntegrityFor1MbChunkBasedAlgorithm -> before isEqual, return true
-    # (before, not after: an instruction between an invoke and its move-result is
-    # rejected by ART -> VerifyError/bootstrap loop, issue #10)
-    ("ApkSigningBlockUtils.smali", "verifyIntegrityFor1MbChunkBasedAlgorithm", "before-line", S1, SIG_INVOKE_TRUE),
-    ("ApkSigningBlockUtils.smali", "verifyProofOfRotationStruct", "before-line", S2, SIG_INVOKE_TRUE),
-    # ApkSignatureSchemeV2/V3/V4Verifier.verifySigner -> before isEqual / verify, return true
-    ("ApkSignatureSchemeV2Verifier.smali", "verifySigner", "before-line", S1, SIG_INVOKE_TRUE),
-    ("ApkSignatureSchemeV2Verifier.smali", "verifySigner", "before-line", S2, SIG_INVOKE_TRUE),
-    ("ApkSignatureSchemeV3Verifier.smali", "verifySigner", "before-line", S1, SIG_INVOKE_TRUE),
-    ("ApkSignatureSchemeV3Verifier.smali", "verifySigner", "before-line", S2, SIG_INVOKE_TRUE),
-    ("ApkSignatureSchemeV4Verifier.smali", "verifySigner", "before-line", S1, SIG_INVOKE_TRUE),
-    ("ApkSignatureSchemeV4Verifier.smali", "verifySigner", "before-line", S2, SIG_INVOKE_TRUE),
-    # PackageParser$SigningDetails + SigningDetails: signature checks -> true
-    ("PackageParser$SigningDetails.smali", "checkCapability", "remake", SIG_REMAKE_TRUE),
-    ("PackageParser$SigningDetails.smali", "checkCapabilityRecover", "remake", SIG_REMAKE_TRUE),
-    ("PackageParser$SigningDetails.smali", "hasCommonAncestor", "remake", SIG_REMAKE_TRUE),
-    ("PackageParser$SigningDetails.smali", "signaturesMatchExactly", "remake", SIG_REMAKE_TRUE),
-    ("SigningDetails.smali", "checkCapability", "remake", SIG_REMAKE_TRUE),
-    ("SigningDetails.smali", "checkCapabilityRecover", "remake", SIG_REMAKE_TRUE),
-    ("SigningDetails.smali", "hasCommonAncestor", "remake", SIG_REMAKE_TRUE),
-    ("SigningDetails.smali", "signaturesMatchExactly", "remake", SIG_REMAKE_TRUE),
-    # AssetManager.containsAllocatedTable -> false
-    ("AssetManager.smali", "containsAllocatedTable", "remake", SIG_REMAKE_FALSE),
-    # StrictJarFile.<init> -> force the read-only flag on AFTER the invoke's
-    # move-result-object (ART rejects an instruction between invoke and
-    # move-result: VerifyError in zygote, bootloop)
-    ("StrictJarFile.smali",
-     "<init>(Ljava/lang/String;Ljava/io/FileDescriptor;ZZ)V",
-     "after-line",
-     "move-result-object v6",
-     "const/4 v6, 0x1"),
-    # ApkSignatureVerifier.getMinimumSignatureSchemeVersionForTargetSdk -> true
-    ("ApkSignatureVerifier.smali", "getMinimumSignatureSchemeVersionForTargetSdk", "remake", SIG_REMAKE_TRUE),
+    # Android 15+: ApkSignatureVerifier.getMinimumSignatureSchemeVersionForTargetSdk -> 1
+    ("ApkSignatureVerifier.smali",
+     "getMinimumSignatureSchemeVersionForTargetSdk", "remake", REMAKE_TRUE),
+    # Android 15+: before every verifyV call inside verifySignaturesInternal, const/4 p3, 0x0
+    ("ApkSignatureVerifier.smali", "verifySignaturesInternal", "before-line",
+     "Landroid/util/apk/ApkSignatureVerifier;->verifyV", "const/4 p3, 0x0"),
 ]
 
 SERVICES_PATCHES = [
-    # PackageManagerServiceUtils.checkDowngrade -> no-op
-    ("PackageManagerServiceUtils.smali", "checkDowngrade", "remake", SIG_REMAKE_VOID),
-    # PackageManagerServiceUtils signature match -> false
-    ("PackageManagerServiceUtils.smali", "matchSignaturesCompat", "remake", SIG_REMAKE_FALSE),
-    ("PackageManagerServiceUtils.smali", "matchSignaturesRecover", "remake", SIG_REMAKE_FALSE),
-    ("PackageManagerServiceUtils.smali", "matchSignatureInSystem", "remake", SIG_REMAKE_FALSE),
-    ("PackageManagerServiceUtils.smali", "verifySignatures", "remake", SIG_REMAKE_FALSE),
-    # KeySetManagerService.checkUpgradeKeySetLocked -> true
-    ("KeySetManagerService.smali", "checkUpgradeKeySetLocked", "remake", SIG_REMAKE_TRUE),
-    # VerifyingSession.isVerificationEnabled -> false
-    ("VerifyingSession.smali", "isVerificationEnabled", "remake", SIG_REMAKE_FALSE),
-    # ReconcilePackageUtils.<clinit> -> allow non-preload shared UIDs
-    ("ReconcilePackageUtils.smali", "<clinit>()V", "remake", SIG_PRELOADS_SHAREDUIDS),
+    # Android 13-14: ParsingPackageUtils.getSigningDetails -> PROT1 recipe
+    ("ParsingPackageUtils.smali",
+     "getSigningDetails(Landroid/content/pm/parsing/result/ParseInput;"
+     "Ljava/lang/String;ZZLandroid/content/pm/SigningDetails;I)"
+     "Landroid/content/pm/parsing/result/ParseResult;", "remake", PROT1),
+    # Android 13-14: ScanPackageUtils.assertMinSignatureSchemeIsValid -> no-op
+    ("ScanPackageUtils.smali", "assertMinSignatureSchemeIsValid", "remake", REMAKE_VOID),
+    # Android 13-14: PackageManagerServiceUtils signature match -> false
+    ("PackageManagerServiceUtils.smali", "matchSignaturesCompat", "remake", REMAKE_FALSE),
+    ("PackageManagerServiceUtils.smali", "matchSignaturesRecover", "remake", REMAKE_FALSE),
 ]
 
 MIUI_SERVICES_PATCHES = [
     # PackageManagerServiceImpl.verifyIsolationViolation -> no-op
-    ("PackageManagerServiceImpl.smali", "verifyIsolationViolation", "remake", SIG_REMAKE_VOID),
+    ("PackageManagerServiceImpl.smali", "verifyIsolationViolation", "remake", REMAKE_VOID),
     # PackageManagerServiceImpl.canBeUpdate -> no-op
-    ("PackageManagerServiceImpl.smali", "canBeUpdate", "remake", SIG_REMAKE_VOID),
+    ("PackageManagerServiceImpl.smali", "canBeUpdate", "remake", REMAKE_VOID),
 ]
 
 # Vibrator HAL instance workaround (marble base vendor, A16/17 donor):
@@ -236,22 +236,20 @@ def remake_body(method_sig, text):
     a return opcode that does not match the declaration, which would fail the
     whole jar, so adapt the body to the declared return type.
     """
+    if text == PROT1:
+        return PROT1
     ret = method_sig.split(")", 1)[-1] if ")" in method_sig else "V"
-    if "RETURN_TRUE" in text:
-        want = True
-    elif "RETURN_FALSE" in text:
+    if ret == "V":
+        return REMAKE_VOID
+    if "return-void" in text:
         want = False
     else:
-        want = None
-    if ret == "V":
-        return SIG_REMAKE_VOID
+        want = "const/4 v0, 0x1" in text
     if ret == "Z":
-        return SIG_REMAKE_TRUE if want else SIG_REMAKE_FALSE
-    if want is not None:
-        return ".locals 1\n    const/4 v0, 0x%x\n    return v0\n" % (1 if want else 0)
+        return REMAKE_TRUE if want else REMAKE_FALSE
     if ret.startswith("L") or ret.startswith("["):
         return ".locals 1\n    const/4 v0, 0x0\n    return-object v0\n"
-    return ".locals 1\n    const/4 v0, 0x0\n    return v0\n"
+    return ".locals 1\n    const/4 v0, 0x%x\n    return v0\n" % (1 if want else 0)
 
 
 def _apply_specs(body, specs):
@@ -262,20 +260,24 @@ def _apply_specs(body, specs):
             insert = remake_body(_m_sig, args[0])
             if not insert.endswith("\n"):
                 insert += "\n"
-            out = [insert]
+            out = insert.splitlines(keepends=True)
         elif op in ("before-line", "after-line"):
             anchor, insert = args[0], args[1]
             if not insert.endswith("\n"):
                 insert += "\n"
             new_out = []
-            for ln in out:
-                if op == "before-line" and anchor in ln:
+            for i, ln in enumerate(out):
+                add = None
+                if anchor in ln:
                     indent = ln[:len(ln) - len(ln.lstrip())]
-                    new_out.append(insert if insert[:1] in (" ", "\t") else indent + insert)
+                    add = insert if insert[:1] in (" ", "\t") else indent + insert
+                if op == "before-line" and add is not None:
+                    if not (new_out and new_out[-1] == add):
+                        new_out.append(add)
                 new_out.append(ln)
-                if op == "after-line" and anchor in ln:
-                    indent = ln[:len(ln) - len(ln.lstrip())]
-                    new_out.append(insert if insert[:1] in (" ", "\t") else indent + insert)
+                if op == "after-line" and add is not None:
+                    if not (i + 1 < len(out) and out[i + 1] == add):
+                        new_out.append(add)
             out = new_out
         elif op == "replace-line":
             old_s, new_s = args[0], args[1]
@@ -374,7 +376,7 @@ def patch_smali_file(smali_path, patches, applied=None):
                 insert = remake_body(method_sig_in_file, args[0])
                 if not insert.endswith("\n"):
                     insert += "\n"
-                accumulated = [insert]
+                accumulated = insert.splitlines(keepends=True)
             elif op == "before-line":
                 anchor, insert = args[0], args[1]
                 if not insert.endswith("\n"):
@@ -384,7 +386,10 @@ def patch_smali_file(smali_path, patches, applied=None):
                     if anchor in ln:
                         # keep the anchor's indentation when the insert has none
                         indent = ln[:len(ln) - len(ln.lstrip())]
-                        new_acc.append(insert if insert[:1] in (" ", "\t") else indent + insert)
+                        add = insert if insert[:1] in (" ", "\t") else indent + insert
+                        # idempotent: do not duplicate the same line on a retry
+                        if not (new_acc and new_acc[-1] == add):
+                            new_acc.append(add)
                     new_acc.append(ln)
                 accumulated = new_acc
             elif op == "after-line":
@@ -392,11 +397,13 @@ def patch_smali_file(smali_path, patches, applied=None):
                 if not insert.endswith("\n"):
                     insert += "\n"
                 new_acc = []
-                for ln in accumulated:
+                for i, ln in enumerate(accumulated):
                     new_acc.append(ln)
                     if anchor in ln:
                         indent = ln[:len(ln) - len(ln.lstrip())]
-                        new_acc.append(insert if insert[:1] in (" ", "\t") else indent + insert)
+                        add = insert if insert[:1] in (" ", "\t") else indent + insert
+                        if not (i + 1 < len(accumulated) and accumulated[i + 1] == add):
+                            new_acc.append(add)
                 accumulated = new_acc
             elif op == "replace-line":
                 old, new = args[0], args[1]
@@ -472,27 +479,6 @@ def inject_smali_tree(smali_root, src_dir):
     return n
 
 
-def inject_xdconfig(smali_root, xdconfig_path):
-    """Copy XdConfig.smali into android/os/ under the highest-numbered
-    smali/classesN directory. Returns True on success."""
-    best_dir = None
-    best_num = 0
-    for entry in os.listdir(smali_root):
-        m = re.fullmatch(r"smali/classes(\d+)", entry)
-        if m:
-            n = int(m.group(1))
-            if n > best_num:
-                best_num = n
-                best_dir = os.path.join(smali_root, entry)
-    if best_dir is None:
-        # fallback: smali/
-        best_dir = smali_root
-    dest_dir = os.path.join(best_dir, "android", "os")
-    os.makedirs(dest_dir, exist_ok=True)
-    shutil.copyfile(xdconfig_path, os.path.join(dest_dir, "XdConfig.smali"))
-    return True
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--jar", required=True)
@@ -501,7 +487,6 @@ def main():
     ap.add_argument("--smali", required=True)
     ap.add_argument("--api", default="34")
     ap.add_argument("--work", required=True)
-    ap.add_argument("--xdconfig", default=None)
     ap.add_argument("--inject-dir", default=None,
                     help="smali tree injected into the first dex (thermal mode)")
     a = ap.parse_args()
@@ -516,9 +501,6 @@ def main():
         a.api = str(min(int(a.api), 34))
     except ValueError:
         a.api = "34"
-
-    if a.mode == "framework" and a.xdconfig and not os.path.isfile(a.xdconfig):
-        return result("error xdconfig not found: %s" % a.xdconfig)
 
     patches = MODE_SPECS[a.mode]
     # Group patches by smali class file
@@ -541,7 +523,7 @@ def main():
 
     any_patched = False
     found_classes = set()
-    xd_injected = False
+    helper_injected = False
     applied = set()
 
     for n in dexes:
@@ -578,16 +560,11 @@ def main():
                 applied |= {(cls_file,) + x for x in local_applied}
 
         # helper classes: inject once, into the first dex
-        if a.mode == "framework" and a.xdconfig and not xd_injected:
-            inject_xdconfig(smali_dir, a.xdconfig)
-            xd_injected = True
-            dex_changed = True
-            any_patched = True
-        if a.mode == "thermal" and a.inject_dir and not xd_injected:
+        if a.mode == "thermal" and a.inject_dir and not helper_injected:
             count = inject_smali_tree(smali_dir, a.inject_dir)
             if count:
                 print("injected %d thermal smali classes" % count)
-            xd_injected = True
+            helper_injected = True
             dex_changed = True
             any_patched = True
 
