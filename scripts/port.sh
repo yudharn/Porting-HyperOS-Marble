@@ -1782,6 +1782,20 @@ ir_bridge_fix() {
     ok "ir-bridge: vendor AIDL IConsumerIr/default service included"
 }
 
+# A17 donor: GMS runs in its own gmscore_app domain, which the base vendor
+# policy omits from vendor_hal_qspmhal_client (only dontaudit rules exist).
+# libadreno_app_profiles.so cannot find the stock HIDL QSPM HAL in that domain
+# and skips Adreno app profiles; see scripts/qspm_fix.py.
+qspm_fix() {
+    local logf="$WORK/qspm_fix.log" line
+    if ! python3 "$SCRIPT_DIR/qspm_fix.py" "$B_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "qspm-fix: cannot patch vendor sepolicy (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "qspm-fix: gmscore_app allowed to use HIDL vendor_hal_qspmhal"
+}
+
 # ------------------------------------------------------------------ patch: vendor
 # FSTAB_FLAGS: fstab_patch.py argument string (lists use commas, intentionally word-split)
 build_fstab_flags() {
@@ -2471,6 +2485,7 @@ main() {
     apply_device_files
     vibrator_bridge_fix  # label devices/marble/vendor vibrator bridge + add its vendor CIL rule (issue #4)
     ir_bridge_fix  # label devices/marble/vendor IR AIDL service (issue #1)
+    qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
     hw_codec_fix  # HWCodecFix v1.7: patch vendor codec XMLs + create _canoe_sku3 variant
     vendor_hal_note  # A17 donor + vendor HALs: report what is still missing (after devices/)
     apps_from_url      # default YouTube/YouTube Music + Gallery/Editor/Camera from URLs (APPS_FROM_URL), overrides debloat, devices/ and the base

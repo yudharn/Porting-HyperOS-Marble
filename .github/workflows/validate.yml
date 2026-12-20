@@ -162,6 +162,10 @@ jobs:
         # Issue #1: own vendor AIDL IConsumerIr/default service over the stock
         # consumerir.qcom.so module, file labels and runtime file_contexts.
         run: bash tests/test_ir_bridge.sh
+      - name: QSPM HIDL client regression test
+        # A17 GMS core runs in gmscore_app, which the base vendor policy omits
+        # from vendor_hal_qspmhal_client; add it so Adreno app profiles work.
+        run: bash tests/test_qspm_fix.sh
       - name: Hardware codec fix regression test
         # HWCodecFix v1.7: rank hardware decoders first, software last, create
         # the Android 17 _canoe_sku3 variant XMLs and label the new files.
