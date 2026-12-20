@@ -234,7 +234,7 @@ check "prebuilts: MIUIThemeManager present" test -s "$repo/prebuilts/default_app
 check "prebuilts: MiuiPackageInstaller present" test -s "$repo/prebuilts/default_apps/package_installer/MiuiPackageInstaller.apk"
 check "prebuilts: GooglePackageInstaller present" test -s "$repo/prebuilts/default_apps/package_installer/GooglePackageInstaller.apk"
 check "prebuilts: AppVault present" test -s "$repo/prebuilts/default_apps/appvault/AppVault.apk"
-check "prebuilts: XdConfig.smali present" test -s "$repo/prebuilts/default_apps/DisableApkSignatureVerification/XdConfig.smali"
+check "prebuilts: obsolete XdConfig.smali removed" test ! -e "$repo/prebuilts/default_apps/DisableApkSignatureVerification/XdConfig.smali"
 
 # prebuilts: permission XMLs present
 check "prebuilts: launcher perms XML (OS3)" test -s "$repo/prebuilts/default_apps/launcher/hyperos3/privapp-permissions-com.miui.home-kashi.xml"

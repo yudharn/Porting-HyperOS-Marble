@@ -37,13 +37,16 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
 - **fstab and vbmeta:** `/data` encryption is removed (in `vendor/etc/fstab.qcom` and in the first-stage fstab inside `vendor_boot`), the partitions in `ext4_partitions` are built as writable EXT4 images (no shared blocks, free space) but mounted read-only at boot by default, and verity is disabled in `vbmeta` and `vbmeta_system`. Set `MOUNT_RW=true` to also mount them rw (banking apps refuse a rw system partition; remount manually when you need to edit).
 - **Keyboard and default apps (always installed, no workflow input/toggle):** Morphe Gboard (`com.google.android.inputmethod.latin`) is installed as a system keyboard, plus Morphe YouTube (`com.google.android.youtube`) and Morphe YouTube Music (`app.morphe.android.apps.youtube.music`). They come from the `yudharn/YouTube-Patched` release links hardcoded in `scripts/port.sh` and `scripts/port_apps.sh`; the URLs are checked in stage 0, native libs are extracted next to the APK, and duplicate folders with the same package are removed. With no other keyboard left, Gboard becomes the default on its own. The Chinese keyboards (Sogou, Baidu, iFlytek) are still removed.
 - **MIUISystemUIPlugin (always installed, no workflow input/toggle):** the donor `miui.systemui.plugin` is replaced by the supplied APK matching the donor HyperOS generation: `HyperOS3-MIUISystemUIPlugin.apk` for HyperOS 3 (`OS3…`) and `HyperOS4-MIUISystemUIPlugin.apk` for HyperOS 4 (`OS4…`). The choice is read only from donor props (`ro.mi.os.version.incremental`, `ro.mi.os.version.name`, `ro.miui.ui.version.name`), with `ro.build.version.sdk` as fallback (37+ = HyperOS 4, older = HyperOS 3); if neither is readable the build fails instead of installing the wrong plugin. Both APKs live under `prebuilts/MIUISystemUIPlugin/`, are copied byte-for-byte with their signatures untouched, and are installed after debloat and `devices/` independently of `APPS_FROM_URL`. If the donor already ships the package, its folder is replaced whole and native libs are extracted; if not, `product/app/MIUISystemUIPlugin` is created. Not tested on a device yet.
-- **Framework signature bypass (build-time):** the `DisableApkSignatureVerification` smali patch logic
-  (from `@kashis_cringey_stuffs`) is applied to the ported ROM's `framework.jar`, `services.jar` and
-  `miui-services.jar` at build time via `scripts/framework_sigpatch.py`. No APK is installed into the ROM;
-  the framework jars are modified directly so APK signature verification is bypassed for updated /
-  sideloaded system apps. XdConfig.smali is injected into `framework.jar`. Fails loudly if the toolchain
-  (java + baksmali/smali 3.0.5) is missing or a target class/method is not found. Controlled by
-  `FRAMEWORK_SIGPATCH=auto|true|false` (default `auto`, off when java/smali are unavailable).
+- **Framework signature bypass (build-time):** the build-time smali patch recipes from
+  `v4.2ApkProtectionRemove@kashis_cringey_stuffs` are applied to the ported ROM's jars by
+  `scripts/framework_sigpatch.py`. Android 15+ donors patch `framework.jar`
+  (`ApkSignatureVerifier`); Android 13-14 donors patch `services.jar` (`ParsingPackageUtils`,
+  `ScanPackageUtils`, `PackageManagerServiceUtils`); `miui-services.jar` checks are also emptied.
+  No APK or helper class is installed into the ROM; the
+  framework jars are modified directly, so APK signature verification is bypassed for updated or
+  sideloaded system apps. Fails loudly if the toolchain (java + baksmali/smali 3.0.5) is missing
+  or a target class/method is not found. Controlled by `FRAMEWORK_SIGPATCH=auto|true|false`
+  (default `auto`, skipped with a warning when java/smali are unavailable).
 - **Default system APKs (always installed, no workflow input/toggle):** the following APKs are bundled
   byte-for-byte under `prebuilts/default_apps/` and installed into the ported ROM after debloat/`devices/`,
   independently of `APPS_FROM_URL`. The launcher is chosen by the donor HyperOS major version (same
@@ -68,6 +71,34 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
 - **device_features unlock:** a few extra features are switched on in `marble.xml` and `marblein.xml` (smart FPS at the highest refresh rate, default eye-care mode, AOD fullscreen/always-on). Use the `unlock_features` input to change the list, or `none` to turn it off.
 - **Debloat:** unneeded apps are removed based on `debloat_packages.txt`.
 - **boot.img:** `boot_img` is `false` by default, so the stock marble kernel from the base ROM is kept: the safest choice for a first flash. Set it to `true` to use the Melt-Rebase kernel **5.10.276** rebuilt by Yudharn (`https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/boot.img`), which backports `epoll_pwait2` (needed by Android 17 donors). `BOOT_IMG` also still accepts a URL/path to any other boot.img. The build checks that a custom boot.img still has a ramdisk (marble has no init_boot, so first-stage init lives there) and that the kernel is the same 5.10 series as the base. The modules in `vendor_boot` and `vendor_dlkm` are built for the base kernel, so if only the sublevel differs (for example 5.10.236 vs 5.10.270) the build just prints a warning. If the screen or touch is dead after boot, look for `disagrees about version` or `version magic` in `dmesg`.
+
+### Requested features and current status
+
+This table maps the requested HyperOS 4 marble feature list to what the build actually does.
+"Not bundled" or "not implemented" means the matching module/APK/patch was not present in the
+supplied uploads, donor ROM or partial reference filesystem and is not silently claimed as shipped.
+
+| Requested item | Status in this build |
+|---|---|
+| Fully decrypted & R/W enabled | **Implemented:** encryption/verity are disabled in fstab/vbmeta, and `rw_mount` (default `true`) builds the EXT4 partitions writable with free space. They still boot mounted read-only by default; `MOUNT_RW=true` mounts them rw at boot (banking apps refuse a rw system partition). |
+| Debloated useless China apps | **Implemented:** the default `debloat_packages.txt` removes the China/telemetry apps; requested features below have explicit keep entries. |
+| Restored Accessibility functionality | **Implemented:** TalkBack (`com.google.android.marvin.talkback`), Switch Access (`com.google.android.accessibility.switchaccess` / `SwitchAccess`), `MIUIAccessibility` and `com.miui.accessibility` are protected/kept instead of debloated. |
+| Added Corepatch & Disabled Flag Secure | **Partial:** the Corepatch equivalent is the build-time `v4.2ApkProtectionRemove` framework signature bypass (below). `Disabled Flag Secure` is **not bundled**; no smali/binary artifact exists in the available uploads, so apps that set `FLAG_SECURE` still block screenshots. |
+| Added Revived Installer (XAPK support) | `Revived Installer` is **not bundled**: no InstallerX Revived APK is present in the supplied files. The bundled Kashi HyperOS package installer (MIUI + Google, with privapp allowlist) is always installed instead. Build-time URL app slots can unpack `.apkm`/`.apks`/`.xapk` bundles with `scripts/apk_bundle.py`, but that is not an on-device XAPK-capable installer UI. |
+| Added Joyose Peace | `Joyose Peace` is **not bundled/applied**: no patch artifact exists. The old debloat removal was dropped and `com.xiaomi.joyose` is kept so a later patched replacement can be added without first restoring the app. |
+| Added Google Play Store | **Implemented when the donor lacks it:** `GMS_FROM_BASE=auto` copies Play Services, GSF and Play Store (`com.android.vending`) from the base ROM, and `com.android.vending` is protected from debloat. |
+| Added Gallery + Global Calendar | **Implemented:** donor Gallery (`com.miui.gallery` / `HyperGalleryPluginCn`) and Global Calendar (`com.xiaomi.calendar` / `MiuiCalendarGlobal`) are kept/protected; optional `gallery_apk_url` can still override the Gallery. |
+| Fixed delayed notifications (even after clearing recents) | **Not implemented:** no notification-delay prop, smali or overlay fix was found in this repo, the donor, or the partial reference; not claimed as fixed. |
+| Fixed Quick Share & Mi Share | **Partial:** Mi Share (`com.miui.mishare.connectivity` / `MiShare`) is kept instead of debloated, and GMS/Quick Share comes from the base when missing. No separate Quick Share/Mi Share patch is bundled. |
+| Fixed haptics with media playback | **Partial:** the included vendor AIDL vibrator bridge fixes the `IVibrator/default` HAL path; the optional `CRAFTY_PROPS=true` haptics props exist but are off by default. Media-playback haptics specifically is not device-tested and no separate media-haptic patch is bundled. |
+| Fixed IR Remote | **Partial:** the IR app (`com.duokan.phone.remotecontroller`) is kept when the donor ships it, but the marble base vendor exposes only HIDL IR while Android 16+ waits for AIDL, and no IR bridge/policy is bundled (see **IR blaster and vibration**); `hasIrEmitter()` stays false. |
+| Fixed Theme reset issue | **Partial:** the bundled Kashi Theme Manager is always installed over the donor app; no separate theme-reset patch is bundled and that bug was not device-tested. |
+| Fixed fingerprint delay | **Not implemented:** marble biometric/fingerprint overlays are taken from the base, but no fingerprint-delay prop or tweak exists in the available files; not claimed as fixed. |
+| Screenshot (Kashi) | **Not bundled:** both donor and reference `MIUIScreenshot.apk` copies are truncated/corrupt (no valid central directory/EOCD), so the Kashi Screenshot app is not shipped; the donor screenshot app is left in place. |
+| Stock App Vault (patched) | **Implemented:** the bundled Kashi AppVault (`com.miui.personalassistant`) is always installed to `product/priv-app/MIUIPersonalAssistantPhoneOS2NoBeta` with its privapp allowlist; the old donor `PersonalAssistant` folder is removed first. |
+| Added VoLTE status bar icon | **Not implemented:** no VoLTE icon prop/overlay patch is bundled; carrier/IMS behavior comes from the donor and base telephony config. |
+| Added Extra Dim & corner radius overlay | **Partial:** marble's existing display/framework overlays are copied from the base (brightness, cutout, rounded corners), but no additional Extra Dim or corner-radius overlay is bundled. |
+| Enhanced Keyboard + Gboard (with iOS emojis) | **Partial:** Morphe Gboard is installed as the system keyboard by default (and becomes the default IME once Chinese keyboards are debloated). The Kashi Enhanced Keyboard module and iOS emoji resources are **not bundled**. |
 
 ## What's inside the zip
 
@@ -161,7 +192,7 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `CRAFTY_PROPS` | `off` | optional CraftyOS RC1.0 props from issue #9: `off` leaves the build unchanged, `true` applies only the safe subset (scheduler/affinity/minfree, perf HAL/input boost, audio HIFI/offload, haptics) and never the not-recommended/risky props (privapp=log, debug.*, thermal limit, density 440, hibernate, display cwb/svi, safemedia bypass, SF timers, branding). The workflow input `crafty_props` sets this |
 | `AI_KEY_FIX` | `auto` | sets `input_shortcut_support_ai_key=false` in the donor `mi_ext` cust features so Settings hides the **AI button** row: `auto` for marble only, `true` always, `false` off. Environment only: GitHub caps the dispatch form at 25 inputs, so the form has no field for it |
 | `CELLBROADCAST_FROM_BASE` | `auto` | copies `com.android.cellbroadcastreceiver` (and its privapp allowlist) from the base when the donor only ships the cell broadcast service: `auto`, `true`, `false`. Environment only, same 25-input cap |
-| `FRAMEWORK_SIGPATCH` | `auto` | build-time APK signature bypass patch for `framework.jar`, `services.jar` and `miui-services.jar` (from `DisableApkSignatureVerification`): `auto` runs when java + baksmali/smali are available, `true` requires them and fails the build if missing, `false` turns it off. Environment only (no workflow input due to the 25-input cap) |
+| `FRAMEWORK_SIGPATCH` | `auto` | build-time APK signature bypass patch from `v4.2ApkProtectionRemove@kashis_cringey_stuffs`: Android 15+ patches `framework.jar` (`ApkSignatureVerifier`), Android 13-14 patches `services.jar` (`ParsingPackageUtils`, `ScanPackageUtils`, `PackageManagerServiceUtils`), and `miui-services.jar` checks are emptied. `auto` runs when java + baksmali/smali are available, `true` requires them and fails the build if missing, `false` turns it off. Environment only (no workflow input due to the 25-input cap) |
 | `LUNARIS_DOLBY` | `off` | workflow `lunaris_dolby`: `true` installs Lunaris Dolby Atmos (`org.lunaris.dolby`, from the reference CraftyOS build) into `product/priv-app` with its privapp allowlist and hiddenapi whitelist. Its notification-listener binding is a signature permission, so automatic profile switching stays unavailable without the platform signature |
 | `THERMAL_PER_APP` | `off` | workflow `thermal_zk`: `true` applies the ZK PerApp Thermal V2 patch (`@zuri153 x ProjectZK`) to `services.jar`: `com/thermalzk` is injected and the foreground package / screen-off events are forwarded. Profiles are read from `/data/user_de/0/com.android.settings/shared_prefs/ThermalConfig.xml`. The Settings UI is built separately by the manual **Patch Settings APK for ZK Thermal UI** workflow (artifact only; the port does not push or replace Settings.apk) |
 
@@ -442,7 +473,7 @@ Some apps are removed through `debloat_packages.txt`, so a few things are on you
 - **Gallery, Editor and Camera:** only the camera is replaced by default. `gallery_apk_url` is empty and `MEDIAEDITOR_APK_URL` (workflow `env:`, empty because the dispatch form is capped at 25 inputs) is empty, so the donor's Gallery stays and the Editor is gone. Fill them to replace those apps too. Whether those versions run well on marble is only known after flashing. Set an input to `""` to keep the donor's (or the base's) app instead.
 - **Google apps:** whatever the donor ships stays. xiaomi.eu donors come with Play Store and Play Services, official Chinese OTAs usually don't. The build log lists them under `Google:`.
 - **NFC:** not removed. Nothing in `debloat_packages.txt` touches it. If you want it gone, add the NFC app to that list.
-- **Other things that are gone:** Print, SIM Toolkit, the QR Scanner, Find Device, Joyose (game profiles), the Downloads app UI (the download provider stays), Notes, Music, Sound Recorder, Compass, Health and Mi Share. `debloat_packages.txt` is the full list, and the build log shows what was actually removed.
+- **Other things that are gone:** Print, SIM Toolkit, the QR Scanner, Find Device, the Downloads app UI (the download provider stays), Notes, Music, Sound Recorder, Compass and Health. TalkBack, Switch Access, Mi Share, Gallery, Global Calendar, the IR app, Play Store and donor Joyose are kept (see **Requested features and current status**). `debloat_packages.txt` is the full list, and the build log shows what was actually removed.
 
 ## Tweaking the debloat list
 
@@ -513,12 +544,12 @@ scripts/lp_tool.py                   reads super & payload.bin metadata
 scripts/fstab_patch.py               patches fstab
 scripts/prop_merge.py                merges marble props into the port
 scripts/prop_effective.py            shows which props actually apply at boot (init load order)
-scripts/port_extras.sh               AOD overlay, Millet, device_features unlock, material props, AI key, rear screen, cell broadcast, files from base, framework signature bypass (build-time)
+scripts/port_extras.sh               AOD overlay, Millet, device_features unlock, material props, AI key, rear screen, cell broadcast, files from base, framework signature bypass (build-time; v4.2ApkProtectionRemove recipes)
 scripts/port_arch64.sh               64-bit-only donor fixes on top of the 64-32 marble vendor (ARCH64_FIX) + experimental 32-bit runtime overlay (ARCH64_RUNTIME)
 scripts/port_gms.sh                  copies Play Services / GSF / Play Store from the base when the donor has none
 scripts/port_chrome.sh               installs Chrome when the donor has no browser (checks the Trichrome version)
 scripts/port_apps.sh                 installs default YouTube / YouTube Music / MIUISystemUIPlugin + default system APKs (launcher HyperOS 3/4, Security Center, Theme Manager, Package Installer, AppVault), replaces Gallery / Editor / Camera from links
-scripts/framework_sigpatch.py        build-time APK signature bypass patcher for framework.jar, services.jar and miui-services.jar (DisableApkSignatureVerification logic, no Java at runtime)
+scripts/framework_sigpatch.py        build-time APK signature bypass patcher for framework.jar, services.jar and miui-services.jar (v4.2ApkProtectionRemove recipes, no Java at runtime)
 scripts/jar_smali_patch.py           patches SystemServerImpl in miui-services.jar (xiaomi.eu donors)
 scripts/device_features_unlock.py    turns on/sets features in device_features/*.xml (also single-file mode for mi_ext cust features)
 scripts/vintf_hal_probe.py           lists the HAL instances a vendor VINTF manifest declares (AIDL/HIDL)
@@ -565,7 +596,7 @@ AGENTS.md                            instructions for AI agents in forks: the YD
 LICENSE.txt                          MIT + the YDOS branding condition (forks must keep the brand)
 prebuilts/MIUISystemUIPlugin/HyperOS3-MIUISystemUIPlugin.apk   bundled HyperOS 3 MIUISystemUIPlugin (credit: @kashis_cringey_stuffs and Mebey)
 prebuilts/MIUISystemUIPlugin/HyperOS4-MIUISystemUIPlugin.apk   bundled HyperOS 4 MIUISystemUIPlugin (credit: @kashis_cringey_stuffs and Mebey)
-prebuilts/default_apps/              default system APKs (launcher HyperOS 3/4, Security Center, Theme Manager, Package Installer, AppVault) + XdConfig.smali for framework signature patch, all from @kashis_cringey_stuffs modules
+prebuilts/default_apps/              default system APKs (launcher HyperOS 3/4, Security Center, Theme Manager, Package Installer, AppVault), all from @kashis_cringey_stuffs modules
 prebuilts/zk_thermal/               ZK PerApp Thermal V2 services.jar smali (THERMAL_PER_APP=off|true, default off)
 prebuilts/lunaris_dolby/             Lunaris Dolby Atmos APK + privapp/hiddenapi allowlists (LUNARIS_DOLBY=off|true, default off)
 devices/marble/                      marble-specific files
@@ -577,7 +608,7 @@ devices/marble/                      marble-specific files
 - [sekaiacg/erofs-utils](https://github.com/sekaiacg/erofs-utils) for extract.erofs
 - xiaomi.eu for the marble base ROM
 - @kashis_cringey_stuffs and Mebey for the MIUISystemUIPlugin APKs (HyperOS 3 and HyperOS 4)
-- @kashis_cringey_stuffs for the HyperOS 3/4 Launcher, Security Center, Theme Manager, Package Installer, AppVault and DisableApkSignatureVerification (framework signature bypass) modules
+- @kashis_cringey_stuffs for the HyperOS 3/4 Launcher, Security Center, Theme Manager, Package Installer, AppVault modules and the v4.2ApkProtectionRemove (framework signature bypass) recipes
 - @zuri153 and ProjectZK for ZK PerApp Thermal V2 (optional `THERMAL_PER_APP`)
 - Lunaris for the Dolby Atmos app (`org.lunaris.dolby`), taken from the reference CraftyOS build
 - @Kamilek655 for the reference CraftyOS build (Lunaris Dolby, the vibrator AIDL bridge design and the per-app thermal comparison)
