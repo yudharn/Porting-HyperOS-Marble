@@ -6,7 +6,7 @@ the port build.prop (donor), without touching the donor identity/version build p
   prop_merge.py <base.prop> <port.prop> [--dry-run]
 
 Rules:
-- keys matching DENY are not touched (donor version/fingerprint/build, apex, dalvik, ...)
+- keys matching DENY are not touched (donor version/fingerprint/build, apex, dalvik, cpu/gpu levels, ...)
 - other keys from the base: overwritten if present in the port with a different value, added if missing
 - 'import' lines, comments and keys that only exist in the port are left alone
 Output: one line per change ("~ key: old -> new" / "+ key=value").
@@ -25,6 +25,8 @@ DENY = [
     r"ro\.product\.mod_device", r"ro\.product\.cert", r"ro\.build\.product",
     r"ro\.[a-z_]*\.api_level", r"ro\.product\.first_api_level", r"ro\.vndk\..*",
     r"ro\.zygote.*", r"ro\.surface_flinger\.supports_background_blur",
+  # donor-chosen CPU/GPU compute levels must never be replaced by marble's base values
+  r"persist\.sys\.computility\.cpulevel", r"persist\.sys\.computility\.gpulevel",
 ]
 DENY_RE = re.compile("^(" + "|".join(DENY) + ")$")
 LINE_RE = re.compile(r"^\s*([A-Za-z0-9_.\-]+)\s*=(.*)$")

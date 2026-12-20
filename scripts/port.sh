@@ -1186,6 +1186,15 @@ patch_props() {
 # hardware props (set by the marble vendor/odm) must not be overridden by the donor build.prop:
 # init loads system -> system_ext -> vendor -> odm -> product -> mi_ext, the later one wins.
 PROPS_HW_FIXED="ro.product.board ro.board.platform ro.vndk.version"
+# Donor-selected CPU/GPU compute levels always win; never drop them from donor partitions.
+PROPS_DONOR_PRESERVED="persist.sys.computility.cpulevel persist.sys.computility.gpulevel"
+is_donor_preserved_prop() {
+    local p
+    for p in $PROPS_DONOR_PRESERVED; do
+        [[ $p == "$1" ]] && return 0
+    done
+    return 1
+}
 props_effective() {
     local vkeys k f n=0 files=() lbl
     vkeys=$(cat "$B_FS/vendor/build.prop" "$B_FS"/odm/etc/*build.prop 2>/dev/null \
@@ -1215,6 +1224,7 @@ props_effective() {
         [[ -f $f ]] || continue
         for k in $(comm -23 <(printf '%s\n' "$allv") <(printf '%s\n' "$bk")); do
             [[ $k == ro.product.first_api_level ]] && continue
+            if is_donor_preserved_prop "$k"; then continue; fi
             if grep -q "^${k//./\\.}=" "$f"; then
                 sed -i "/^${k//./\\.}=/d" "$f"
                 log "props: $k dropped from ${f#"$P_FS"/} (marble stock uses the vendor/odm value)"
@@ -1225,6 +1235,7 @@ props_effective() {
     for f in "$P_FS/system/system/build.prop" "$P_FS/system_ext/etc/build.prop" "$P_FS/product/etc/build.prop" "$P_FS/mi_ext/etc/build.prop"; do
         [[ -f $f ]] || continue
         for k in $vkeys; do
+            if is_donor_preserved_prop "$k"; then continue; fi
             if grep -q "^${k//./\\.}=" "$f"; then
                 sed -i "/^${k//./\\.}=/d" "$f"
                 log "props: $k dropped from ${f#"$P_FS"/} (the marble vendor/odm value is used)"
@@ -1750,22 +1761,33 @@ vibrator_bridge_fix() {
 }
 
 # HWCodecFix v1.7 for Android 17 / HyperOS 4 donors: rank the hardware
-# decoders first and provide the exact codec/perf XML variant(s) the ported
-# ROM's effective ro.media.xml_variant.* properties request in /vendor/etc
-# (the stock marble vendor ships _ukee); see scripts/hw_codec_fix.py.
-# Runs on the extracted base vendor before repack, reading the donor props too.
+# decoders first and provide every codec/perf XML variant the ported ROM may
+# request in /vendor/etc (the stock marble vendor ships _ukee). Variant names
+# come from the effective ro.media.xml_variant.* properties, the donor's
+# original vendor/odm XML filenames and a _xxx_skuN string scan of the donor
+# binaries; see scripts/hw_codec_fix.py. Runs on the extracted base vendor
+# before repack, while the donor vendor/odm images are still available.
 hw_codec_fix() {
     if ! is_true "$HW_CODEC_FIX"; then
         log "hw-codec: skipped (HW_CODEC_FIX=$HW_CODEC_FIX)"
         return 0
     fi
-    local logf="$WORK/hw_codec.log" line
-    if ! python3 "$SCRIPT_DIR/hw_codec_fix.py" --sku "$TARGET_DEVICE" "$B_FS" "$P_FS" > "$logf" 2>&1; then
+    local logf="$WORK/hw_codec.log" line dump=""
+    for t in "${EXTRACT_EROFS:+$(dirname "$EXTRACT_EROFS")/dump.erofs}" "$BIN/dump.erofs" "$BIN/erofs/dump.erofs"; do
+        [[ -x $t ]] && { dump=$t; break; }
+    done
+    if ! python3 "$SCRIPT_DIR/hw_codec_fix.py" --sku "$TARGET_DEVICE" "$B_FS" "$P_FS" \
+            --donor-vendor "$P_IMG/vendor.img" \
+            --donor-odm "$P_IMG/odm.img" \
+            --dump-erofs "$dump" \
+            --extract-erofs "${EXTRACT_EROFS:-$BIN/extract.erofs}" \
+            --imgextractor "$PYBIN/imgextractor/imgextractor.py" \
+            --workdir "$WORK" > "$logf" 2>&1; then
         cat "$logf" >&2
         die "hw-codec: cannot patch the vendor codec XMLs (do not flash this build)"
     fi
     while IFS= read -r line; do log "$line"; done < "$logf"
-    ok "hw-codec: hardware decoders ranked first and requested codec XML variant(s) ready"
+    ok "hw-codec: hardware decoders ranked first and codec XML variant(s) ready"
 }
 
 # Label the marble IR AIDL bridge (devices/marble/vendor): the stock vendor
@@ -1841,10 +1863,8 @@ uniperf_perf2_fix() {
         return 0
     fi
     ok "uniperf-fix: donor AIDL perf2/uniperf/qnextgen services included"
-    # The donor vendor/odm images were only a source for this fix; the port
-    # keeps the base vendor/odm partitions, so drop the temporary donor images.
-    if ! in_list vendor "$PORT_PARTITIONS"; then rm -f "$P_IMG/vendor.img"; fi
-    if ! in_list odm "$PORT_PARTITIONS"; then rm -f "$P_IMG/odm.img"; fi
+    # The donor vendor/odm images are still needed by hw_codec_fix (original
+    # XML variant names, binary strings) and are removed after it runs.
 }
 
 # ------------------------------------------------------------------ patch: vendor
@@ -2543,6 +2563,10 @@ main() {
     qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
     uniperf_perf2_fix  # donor A17 AIDL perf2/uniperf + qnextgen SnapdragonServices HALs
     hw_codec_fix  # HWCodecFix v1.7: patch vendor codec XMLs + create the requested variant XML(s)
+    # The donor vendor/odm images were only a source for uniperf/hw_codec_fix; the
+    # port keeps the base vendor/odm partitions, so drop the temporary donor images.
+    if ! in_list vendor "$PORT_PARTITIONS"; then rm -f "$P_IMG/vendor.img"; fi
+    if ! in_list odm "$PORT_PARTITIONS"; then rm -f "$P_IMG/odm.img"; fi
     vendor_hal_note  # A17 donor + vendor HALs: report what is still missing (after devices/)
     apps_from_url      # default YouTube/YouTube Music + Gallery/Editor/Camera from URLs (APPS_FROM_URL), overrides debloat, devices/ and the base
     systemui_plugin_install  # default HyperOS 3/4 MIUISystemUIPlugin from prebuilts (no option), replaces the donor plugin

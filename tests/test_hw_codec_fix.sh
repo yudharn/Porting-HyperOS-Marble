@@ -360,6 +360,129 @@ check "failure message mentions the missing hardware decoders" \
     grep -q 'no hardware decoder entries' "$work/fail.out"
 
 # ---------------------------------------------------------------------------
+# 11. Donor original vendor/odm XML variants are a source of variant names,
+#     even when the effective runtime prop is still the base _ukee.
+root11="$work/b11"
+port11="$work/p11"
+make_base "$root11"
+mkdir -p "$port11/system/system" "$work/donor-vendor/etc" "$work/donor-odm/etc"
+printf 'ro.media.xml_variant.codecs=_ukee\nro.media.xml_variant.codecs_performance=_ukee\n' \
+    > "$port11/system/system/build.prop"
+printf '<MediaCodecs><Decoders><MediaCodec name="c2.qti.avc.decoder" type="video/avc" /></Decoders></MediaCodecs>\n' \
+    > "$work/donor-vendor/etc/media_codecs_canoe_sku3.xml"
+printf '<MediaCodecs><Decoders><MediaCodec name="c2.qti.avc.decoder" type="video/avc" /></Decoders></MediaCodecs>\n' \
+    > "$work/donor-vendor/etc/media_codecs_performance_canoe_sku3.xml"
+printf '<MediaCodecs><Decoders><MediaCodec name="c2.qti.avc.decoder" type="video/avc" /></Decoders></MediaCodecs>\n' \
+    > "$work/donor-odm/etc/media_codecs_aston_sku2.xml"
+check "donor vendor/odm XML suffix discovery succeeds" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble \
+        --donor-vendor '$work/donor-vendor' --donor-odm '$work/donor-odm' \
+        '$root11' '$port11' >'$work/donorimg.out' 2>&1"
+check "donor vendor suffix XML created despite _ukee prop" \
+    test -f "$root11/vendor/etc/media_codecs_canoe_sku3.xml"
+check "donor vendor suffix performance XML created" \
+    test -f "$root11/vendor/etc/media_codecs_performance_canoe_sku3.xml"
+check "donor odm suffix XML created too" \
+    test -f "$root11/vendor/etc/media_codecs_aston_sku2.xml"
+check "donor-discovered main XML is the patched stock XML" \
+    cmp -s "$root11/vendor/etc/media_codecs_canoe_sku3.xml" \
+           "$root11/vendor/etc/media_codecs_ukee.xml"
+check "donor-discovered main XML is ranked" \
+    grep -qF '<MediaCodec name="c2.qti.avc.decoder" rank="1" type="video/avc" />' \
+    "$root11/vendor/etc/media_codecs_canoe_sku3.xml"
+check "donor-discovered XML has fs_config entry" \
+    grep -qxF 'vendor/etc/media_codecs_canoe_sku3.xml 0 0 0644' "$root11/config/vendor_fs_config"
+check "donor-discovered XML has runtime context" \
+    grep -qF '/(vendor|system/vendor)/etc/media_codecs_canoe_sku3\.xml u:object_r:vendor_configs_file:s0' \
+    "$root11/vendor/etc/selinux/vendor_file_contexts"
+check "donor image suffix creation logged" grep -q '_canoe_sku3' "$work/donorimg.out"
+
+# ---------------------------------------------------------------------------
+# 12. Binary string fallback: a donor framework/native binary mentioning
+#     _xxx_skuN creates the variant even without a prop or donor image.
+root12="$work/b12"
+port12="$work/p12"
+make_base "$root12"
+mkdir -p "$port12/system/system/lib64"
+printf '\177ELF....Using enforced media codec XML variant: _canoe_sku3...' \
+    > "$port12/system/system/lib64/libstagefright.so"
+check "binary _xxx_skuN fallback succeeds" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble '$root12' '$port12' >'$work/binfb.out' 2>&1"
+check "binary fallback creates main variant XML" \
+    test -f "$root12/vendor/etc/media_codecs_canoe_sku3.xml"
+check "binary fallback creates performance variant XML" \
+    test -f "$root12/vendor/etc/media_codecs_performance_canoe_sku3.xml"
+check "binary fallback XML is ranked" \
+    grep -qF '<MediaCodec name="c2.qti.avc.decoder" rank="1" type="video/avc" />' \
+    "$root12/vendor/etc/media_codecs_canoe_sku3.xml"
+
+# ---------------------------------------------------------------------------
+# 13. Fail loud when no donor-specific/new variant was created on an
+#     Android 17 donor: propagating the base _ukee prop alone is not evidence
+#     the donor is fixed.
+root13="$work/b13"
+port13="$work/p13"
+make_base "$root13"
+mkdir -p "$port13/system/system"
+printf 'ro.build.version.sdk=37\nro.media.xml_variant.codecs=_ukee\nro.media.xml_variant.codecs_performance=_ukee\n' \
+    > "$port13/system/system/build.prop"
+check "no new variant created from stock prop fails loudly" \
+    bash -c "! python3 '$repo/scripts/hw_codec_fix.py' --sku marble '$root13' '$port13' >'$work/novariant.out' 2>&1"
+check "no-new-variant error is explicit" \
+    grep -qi 'no .*variant.*created\|no new .*variant' "$work/novariant.out"
+check "no-new-variant failure does not claim ready" \
+    bash -c "! grep -q 'ready' '$work/novariant.out'"
+
+# ---------------------------------------------------------------------------
+# 14. Same fail-loud rule when both variant props are absent and the generic
+#     media_codecs.xml already exists (nothing new to create).
+root14="$work/b14"
+make_base "$root14"
+sed -i '/ro.media.xml_variant.codecs=/d' "$root14/vendor/build.prop"
+printf 'ro.build.version.sdk=37\n' >> "$root14/vendor/build.prop"
+check "absent prop + existing generic XML without donor variant fails" \
+    bash -c "! python3 '$repo/scripts/hw_codec_fix.py' '$root14' >'$work/absentfail.out' 2>&1"
+check "absent-prop failure explains no new variant" \
+    grep -qi 'no .*variant.*created\|no new .*variant' "$work/absentfail.out"
+
+# ---------------------------------------------------------------------------
+# 15. An older donor (not Android 17) with only the stock _ukee variant keeps
+#     building: the enforced donor variant is an A17/HyperOS 4 behavior.
+root15="$work/b15"
+port15="$work/p15"
+make_base "$root15"
+mkdir -p "$port15/system/system"
+printf 'ro.build.version.sdk=36\nro.media.xml_variant.codecs=_ukee\n' \
+    > "$port15/system/system/build.prop"
+check "older donor with stock variant succeeds" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble '$root15' '$port15' >'$work/old.out' 2>&1"
+check "older donor keeps the stock variant" \
+    grep -q 'variant _ukee -> _ukee ready' "$work/old.out"
+
+# ---------------------------------------------------------------------------
+# 16. Binary fallback inside a donor image: an ext4 vendor image whose
+#     framework library mentions _xxx_skuN. The variant must be found without
+#     unpacking the whole image.
+if command -v mke2fs >/dev/null && command -v debugfs >/dev/null; then
+    root16="$work/b16"
+    make_base "$root16"
+    mkdir -p "$work/donor16/framework"
+    printf '\177ELF....Using enforced media codec XML variant: _canoe_sku3...' \
+        > "$work/donor16/framework/libstagefright.so"
+    truncate -s 8M "$work/donor16.img"
+    mke2fs -q -t ext4 -d "$work/donor16" "$work/donor16.img"
+    check "donor image binary fallback succeeds" \
+        bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble \
+            --donor-vendor '$work/donor16.img' '$root16' >'$work/imgbin.out' 2>&1"
+    check "donor image binary fallback creates variant" \
+        test -f "$root16/vendor/etc/media_codecs_canoe_sku3.xml"
+    check "donor image binary fallback is logged" \
+        grep -q 'donor vendor image binaries mention.*_canoe_sku3' "$work/imgbin.out"
+else
+    echo "skip: mke2fs/debugfs not available for the donor image binary test"
+fi
+
+# ---------------------------------------------------------------------------
 # wiring in port.sh
 check "port.sh defaults HW_CODEC_FIX to true" \
     grep -q '^HW_CODEC_FIX=\${HW_CODEC_FIX:-true}' "$repo/scripts/port.sh"
@@ -367,6 +490,14 @@ check "port.sh calls hw_codec_fix before repack" \
     grep -q '^    hw_codec_fix ' "$repo/scripts/port.sh"
 check "port.sh passes base and port trees plus sku to hw_codec_fix.py" \
     grep -q 'hw_codec_fix.py" --sku "$TARGET_DEVICE" "$B_FS" "$P_FS"' "$repo/scripts/port.sh"
+check "port.sh passes donor vendor/odm images to hw_codec_fix.py" \
+    grep -q -- '--donor-vendor "$P_IMG/vendor.img"' "$repo/scripts/port.sh"
+check "port.sh keeps donor images until hw_codec_fix has run" \
+    bash -c "grep -n 'uniperf_perf2_fix  #' '$repo/scripts/port.sh' | head -n1 | cut -d: -f1 | \
+             { read -r a; grep -n 'hw_codec_fix  #' '$repo/scripts/port.sh' | head -n1 | cut -d: -f1 | \
+               { read -r b; test \"\$a\" -lt \"\$b\"; }; }"
+check "donor images are cleaned up after hw_codec_fix" \
+    grep -q 'rm -f "$P_IMG/vendor.img"' "$repo/scripts/port.sh"
 check "validate workflow runs this test" \
     grep -q 'tests/test_hw_codec_fix.sh' "$repo/.github/workflows/validate.yml"
 

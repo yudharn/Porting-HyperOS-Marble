@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Apply the HWCodecFix v1.7 codec XML fix to the port's base vendor tree.
 
-The Android framework picks its media codec XML names from the runtime
-properties `ro.media.xml_variant.codecs` and
-`ro.media.xml_variant.codecs_performance`:
+The Android framework picks its media codec XML names from runtime
+properties or from an enforced donor variant (for example HyperOS 4 / Android
+17 logs `Using enforced media codec XML variant: _canoe_sku3` even when the
+visible `ro.media.xml_variant.codecs` still says `_ukee`):
 
     media_codecs<variant>.xml
     media_codecs_performance<performance_variant>.xml
 
-and searches for them in /product/etc, /odm/etc, /vendor/etc and
+It searches for them in /product/etc, /odm/etc, /vendor/etc and
 /system/etc. The donor ROM may use any variant suffix (stock marble vendor
 ships `_ukee`, an Android 17 HyperOS donor may ask for `_canoe_sku3`,
 `_anorak`, ...), and a cross-version port replaces the donor vendor with
@@ -16,35 +17,49 @@ marble's vendor. If the requested XMLs are missing the framework finds no
 hardware codec entries and video playback falls back to software codecs.
 
 This is the build-time equivalent of the HWCodecFix-v1.7.zip Magisk module:
-it patches the stock vendor XMLs and creates the exact variant XMLs the
-ported ROM's effective properties request, so no module/KernelSU is needed
-on the phone:
+it patches the stock vendor XMLs and creates the exact variant XMLs, so no
+module/KernelSU is needed on the phone:
 
   * `c2.qti.{avc,hevc,vp9}.decoder*` gets `rank="1"` (highest priority)
   * `c2.android.*.decoder` video entries get `rank="512"` (software last)
-  * `media_codecs<requested>.xml` is created from the stock variant XML
-    (patched in place when the stock file already has that name) and
-    `media_codecs_performance<requested_perf>.xml` from the stock
-    performance XML
+  * `media_codecs<variant>.xml` and
+    `media_codecs_performance<variant>.xml` are created from the stock
+    variant XMLs (patched in place when the stock file already has that name)
   * new files get the fs_config owner/mode and SELinux label of the stock
     file they were copied from
 
-The effective properties are resolved using Android init load order
-(system -> system_ext -> vendor -> odm -> product -> mi_ext), including
-`import` lines and the base vendor/odm + donor system/product/mi_ext split
-of the port. Existing rank attributes on the patched lines are removed
-first, so running the patch twice gives the same result. A malformed file
-(duplicate rank in one tag, or a changed MediaCodec count) aborts the build
-instead of packing a broken XML. The requested variant XML must exist at
-the end, otherwise the build fails loudly.
+Variant names are resolved from three sources:
+  1. the effective runtime properties using Android init load order
+     (system -> system_ext -> vendor -> odm -> product -> mi_ext),
+     including `import` lines and the base vendor/odm + donor
+     system/product/mi_ext split of the port;
+  2. the donor's original vendor/odm XML filenames (and donor partition
+     media_codecs*.xml names), because the donor framework may enforce the
+     suffix its own vendor shipped; the vendor/odm images are read directly
+     (EROFS/ext4) without unpacking the whole partition;
+  3. a fallback scan of donor binaries for `_xxx_skuN` and
+     `media_codecs*_xxx.xml` strings, for a framework that enforces a suffix
+     not present in any property or XML filename.
+
+Existing rank attributes on the patched lines are removed first, so running
+the patch twice gives the same result. A malformed file (duplicate rank in
+one tag, or a changed MediaCodec count) aborts the build instead of packing a
+broken XML. On an Android 17+ donor (HyperOS 4), if no donor-specific or new
+main variant XML is created at all (for example the donor only repeats the
+base `_ukee` variant and supplies no other evidence), the build fails loudly
+instead of silently packing a ROM that may fall back to software codecs;
+older donors keep the stock variant and still build.
 
 Usage: hw_codec_fix.py [--sku DEVICE] <base_fs_root> [port_fs_root]
 """
-
 import argparse
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from prop_effective import load as load_prop_file
@@ -65,6 +80,30 @@ SW_TARGET = re.compile(r'(<MediaCodec name="c2\.android\.[a-z0-9]+\.decoder" typ
 RANK = re.compile(r'\s+rank="[0-9]+"')
 DUP_RANK = re.compile(r'rank="[0-9]+"[^>]*rank="')
 
+# Donor binary string fallback: `_canoe_sku3` style suffixes and full
+# media_codecs/performance filenames embedded in framework/native binaries.
+BIN_SKU_RE = re.compile(rb"_[A-Za-z0-9]+_sku[0-9]+")
+BIN_XML_RE = re.compile(rb"media_codecs(?:_performance)?(_[A-Za-z0-9][A-Za-z0-9_.-]*)\.xml")
+
+# Candidate subdirectories inside a donor partition worth scanning for the
+# enforced variant string. Apps/media/data are deliberately not walked.
+BINARY_SUBDIRS = ("framework", "lib64", "lib", "bin", "apex")
+# Subdirectories extracted from a donor vendor/odm image for the binary scan.
+IMAGE_BINARY_SUBDIRS = ("framework", "bin")
+SKIP_BINARY_EXT = {
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico", ".svg",
+    ".ttf", ".otf", ".ttc", ".mp3", ".ogg", ".flac", ".wav", ".mp4",
+    ".webm", ".zip", ".gz", ".xz", ".bz2", ".zst", ".lz4", ".br",
+    ".prop", ".xml", ".json", ".txt", ".conf", ".rc", ".policy",
+    ".cil", ".contexts", ".yml", ".yaml", ".md", ".html", ".css", ".js",
+    # compiled app artifacts: not part of the media framework string table
+    ".odex", ".vdex", ".art", ".oat", ".prof", ".profm", ".fsv_meta",
+}
+ZIP_EXT = {".jar", ".apk", ".apex"}
+MAX_SCAN_FILE = 256 * 1024 * 1024
+MAX_SCAN_TOTAL = 1536 * 1024 * 1024
+SCAN_CHUNK = 4 * 1024 * 1024
+
 
 def read_text(path):
     with open(path, encoding="utf-8", errors="replace", newline="") as f:
@@ -83,6 +122,12 @@ def validate_variant(value, prop):
                          % (prop, value))
 
 
+def valid_suffix(suffix):
+    return (bool(suffix) and suffix.startswith("_") and SAFE_VARIANT.fullmatch(suffix)
+            and ".." not in suffix and not suffix.endswith("_vendor")
+            and not suffix.startswith(("_performance", "_shaping", "_google", "_c2")))
+
+
 def main_name(variant):
     return "media_codecs%s.xml" % variant
 
@@ -91,6 +136,495 @@ def perf_name(variant):
     return "media_codecs_performance%s.xml" % variant
 
 
+def ordered_unique(items):
+    out = []
+    for item in items:
+        if item not in out:
+            out.append(item)
+    return out
+
+
+# ------------------------------------------------------------------ donor access
+class DonorPartition:
+    """List/read directory names inside a donor partition image or directory.
+
+    Supports a plain directory (used by tests and already-extracted trees),
+    ext4 via debugfs/imgextractor, and EROFS via dump.erofs (or a targeted
+    extract.erofs fallback).
+    """
+
+    def __init__(self, path, dump_erofs="", extract_erofs="", imgextractor="", workdir=""):
+        self.path = path
+        self.dump_erofs = dump_erofs
+        self.extract_erofs = extract_erofs
+        self.imgextractor = imgextractor
+        self.workdir = workdir
+        self.kind = "missing"
+        self._temp_roots = {}
+        if not path:
+            return
+        if os.path.isdir(path):
+            self.kind = "dir"
+            return
+        if not os.path.isfile(path):
+            return
+        try:
+            with open(path, "rb") as f:
+                f.seek(1024)
+                if f.read(4) == b"\xe2\xe1\xf5\xe0":
+                    self.kind = "erofs"
+                    return
+                f.seek(1080)
+                if f.read(2) == b"\x53\xef":
+                    self.kind = "ext4"
+                    return
+        except OSError:
+            return
+        self.kind = "unknown"
+
+    def _resolve_dump_erofs(self):
+        if self.dump_erofs and os.path.exists(self.dump_erofs):
+            return self.dump_erofs
+        if self.extract_erofs:
+            cand = os.path.join(os.path.dirname(self.extract_erofs), "dump.erofs")
+            if os.path.exists(cand):
+                return cand
+        for cand in (shutil.which("dump.erofs"), "/usr/bin/dump.erofs"):
+            if cand and os.path.exists(cand):
+                return cand
+        return ""
+
+    def _make_temp_root(self, prefix):
+        if self.workdir and os.path.isdir(self.workdir):
+            return tempfile.mkdtemp(prefix=prefix, dir=self.workdir)
+        return tempfile.mkdtemp(prefix=prefix)
+
+    def _extract_ext4_root(self):
+        if "" in self._temp_roots:
+            return self._temp_roots[""]
+        if not self.imgextractor or not os.path.isfile(self.imgextractor):
+            return None
+        root = self._make_temp_root("donor_ext4_")
+        r = subprocess.run(["python3", self.imgextractor, self.path, root],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            shutil.rmtree(root, ignore_errors=True)
+            return None
+        self._temp_roots[""] = root
+        return root
+
+    def _extract_erofs_root(self, rel):
+        if rel in self._temp_roots:
+            return self._temp_roots[rel]
+        if not self.extract_erofs or not os.path.isfile(self.extract_erofs):
+            return None
+        root = self._make_temp_root("donor_erofs_")
+        ok = False
+        for target in (rel, "/" + rel):
+            for extra in ([], ["-r"]):
+                r = subprocess.run([self.extract_erofs, "-i", self.path, "-X", target]
+                                   + extra + ["-o", root],
+                                   capture_output=True)
+                if r.returncode != 0:
+                    continue
+                with os.scandir(root) as entries:
+                    found = any(entries)
+                if found:
+                    ok = True
+                    break
+            if ok:
+                break
+        if not ok:
+            shutil.rmtree(root, ignore_errors=True)
+            return None
+        self._temp_roots[rel] = root
+        return root
+
+    @staticmethod
+    def _parse_debugfs_ls(output):
+        names = []
+        for line in output.splitlines():
+            s = line.strip()
+            if not s.startswith("/"):
+                continue
+            # debugfs `ls -p`: /<inode>/<mode>/<uid>/<gid>/<name>/<size>/
+            parts = s.split("/")
+            if len(parts) >= 7:
+                name = parts[5]
+                if name and name not in (".", ".."):
+                    names.append(name)
+        return names
+
+    def _find_extracted_dir(self, root, rel):
+        rel = rel.strip("/")
+        bases = [root, os.path.join(root, os.path.basename(rel))]
+        for base in list(bases):
+            try:
+                bases.extend(os.path.join(base, d) for d in os.listdir(base)
+                             if os.path.isdir(os.path.join(base, d)))
+            except OSError:
+                pass
+        for base in bases:
+            p = os.path.join(base, rel)
+            if os.path.isdir(p):
+                return p
+        for cur, dirs, _files in os.walk(root):
+            if os.path.basename(cur) == os.path.basename(rel):
+                return cur
+        return None
+
+    def list_dir(self, rel):
+        rel = rel.strip("/")
+        if self.kind == "dir":
+            p = os.path.join(self.path, rel) if rel else self.path
+            try:
+                return sorted(os.listdir(p)) if os.path.isdir(p) else []
+            except OSError:
+                return []
+        if self.kind == "erofs":
+            tool = self._resolve_dump_erofs()
+            if tool:
+                for args in ([tool, "--ls", "--path=/" + rel, self.path],
+                             [tool, "--path=/" + rel, "--ls", self.path]):
+                    r = subprocess.run(args, capture_output=True)
+                    if r.returncode != 0:
+                        continue
+                    out = r.stdout.decode("utf-8", "replace")
+                    names = []
+                    for line in out.splitlines():
+                        s = line.strip()
+                        if not s or s.startswith("#"):
+                            continue
+                        parts = s.split(None, 2)
+                        if len(parts) < 3 or parts[0].upper() == "NID":
+                            continue
+                        name = parts[2].strip()
+                        if name and name not in (".", ".."):
+                            names.append(name)
+                    return sorted(set(names))
+            root = self._extract_erofs_root(rel)
+            if root:
+                d = self._find_extracted_dir(root, rel)
+                if d:
+                    try:
+                        return sorted(os.listdir(d))
+                    except OSError:
+                        pass
+            return []
+        if self.kind == "ext4":
+            debugfs = shutil.which("debugfs")
+            if debugfs:
+                r = subprocess.run([debugfs, "-R", "ls -p /" + rel, self.path],
+                                   capture_output=True, text=True)
+                if r.returncode == 0:
+                    return sorted(set(self._parse_debugfs_ls(r.stdout)))
+            root = self._extract_ext4_root()
+            if root:
+                d = self._find_extracted_dir(root, rel)
+                if d:
+                    try:
+                        return sorted(os.listdir(d))
+                    except OSError:
+                        pass
+            return []
+        return []
+
+    def materialize(self, rel):
+        """Return a local directory holding the contents of rel, or None.
+
+        Used to inspect donor binaries inside an image without unpacking the
+        whole partition: only the requested subdirectory is extracted.
+        """
+        rel = rel.strip("/")
+        if self.kind == "dir":
+            p = os.path.join(self.path, rel) if rel else self.path
+            return p if os.path.isdir(p) else None
+        if self.kind == "erofs":
+            root = self._extract_erofs_root(rel)
+            return self._find_extracted_dir(root, rel) if root else None
+        if self.kind == "ext4":
+            if rel in self._temp_roots:
+                return self._find_extracted_dir(self._temp_roots[rel], rel)
+            debugfs = shutil.which("debugfs")
+            if debugfs:
+                tmp = self._make_temp_root("donor_ext4_dir_")
+                r = subprocess.run([debugfs, "-R", "rdump /%s %s" % (rel, tmp), self.path],
+                                   capture_output=True, text=True)
+                d = self._find_extracted_dir(tmp, rel) if r.returncode == 0 else None
+                if d:
+                    self._temp_roots[rel] = tmp
+                    return d
+                shutil.rmtree(tmp, ignore_errors=True)
+            root = self._extract_ext4_root()
+            return self._find_extracted_dir(root, rel) if root else None
+        return None
+
+    def cleanup(self):
+        for root in list(self._temp_roots.values()):
+            if root and os.path.isdir(root):
+                shutil.rmtree(root, ignore_errors=True)
+        self._temp_roots = {}
+
+
+def variant_from_main_filename(name):
+    if not (name.startswith("media_codecs") and name.endswith(".xml")):
+        return None
+    if name == "media_codecs.xml":
+        return None
+    suffix = name[len("media_codecs"):-len(".xml")]
+    if not suffix.startswith("_") or suffix.endswith("_vendor"):
+        return None
+    if suffix.startswith(("_performance", "_shaping", "_google", "_c2")):
+        return None
+    if not valid_suffix(suffix):
+        return None
+    return suffix
+
+
+def variant_from_perf_filename(name):
+    m = re.fullmatch(r"media_codecs_performance(_[A-Za-z0-9_.-]+)\.xml", name)
+    if not m:
+        return None
+    suffix = m.group(1)
+    if not valid_suffix(suffix):
+        return None
+    return suffix
+
+
+def scan_xml_names(names):
+    main, perf = set(), set()
+    for name in names:
+        v = variant_from_main_filename(name)
+        if v:
+            main.add(v)
+        p = variant_from_perf_filename(name)
+        if p:
+            perf.add(p)
+    return main, perf
+
+
+def scan_main_variants(etc, exclude=()):
+    """Suffixed main media_codecs XML variants in vendor/etc (no includes/helpers)."""
+    out = []
+    for name in sorted(os.listdir(etc)):
+        if name in exclude:
+            continue
+        suffix = variant_from_main_filename(name)
+        if suffix is None:
+            continue
+        out.append((suffix, os.path.join(etc, name)))
+    return out
+
+
+def scan_perf_variants(etc, exclude=()):
+    out = []
+    for name in sorted(os.listdir(etc)):
+        if name in exclude:
+            continue
+        suffix = variant_from_perf_filename(name)
+        if suffix is None:
+            continue
+        out.append((suffix, os.path.join(etc, name)))
+    return out
+
+
+def variants_from_blob(blob, found):
+    for m in BIN_SKU_RE.finditer(blob):
+        suffix = m.group(0).decode("ascii", "ignore")
+        if valid_suffix(suffix):
+            found.add(suffix)
+    for m in BIN_XML_RE.finditer(blob):
+        suffix = m.group(1).decode("ascii", "ignore")
+        if suffix.endswith("_vendor"):
+            suffix = suffix[:-len("_vendor")]
+        if valid_suffix(suffix):
+            found.add(suffix)
+
+
+def scan_binary_file(path, scanner_state):
+    """Scan one donor binary for variant strings; returns set of suffixes."""
+    found = set()
+    try:
+        st = os.stat(path)
+    except OSError:
+        return found
+    if not os.path.isfile(path) or st.st_size == 0 or st.st_size > MAX_SCAN_FILE:
+        return found
+    ext = os.path.splitext(path)[1].lower()
+    if ext in SKIP_BINARY_EXT:
+        return found
+    if scanner_state["left"] <= 0:
+        return found
+
+    def scan_stream(fobj, limit):
+        prev = b""
+        while scanner_state["left"] > 0:
+            want = min(SCAN_CHUNK, scanner_state["left"], limit)
+            if want <= 0:
+                break
+            chunk = fobj.read(want)
+            if not chunk:
+                break
+            limit -= len(chunk)
+            scanner_state["left"] -= len(chunk)
+            data = prev + chunk
+            variants_from_blob(data, found)
+            prev = data[-128:]
+
+    try:
+        if ext in ZIP_EXT:
+            # A zip container: scan the members, the raw bytes are compressed.
+            with zipfile.ZipFile(path) as zf:
+                for info in zf.infolist():
+                    if info.is_dir() or scanner_state["left"] <= 0:
+                        continue
+                    if info.file_size <= 0 or info.file_size > MAX_SCAN_FILE:
+                        continue
+                    try:
+                        with zf.open(info) as member:
+                            scan_stream(member, min(info.file_size, 64 * 1024 * 1024))
+                    except (OSError, RuntimeError, zipfile.BadZipFile):
+                        continue
+        else:
+            with open(path, "rb") as f:
+                scan_stream(f, st.st_size)
+    except (OSError, RuntimeError, zipfile.BadZipFile):
+        return found
+    return found
+
+
+def scan_binary_roots(roots, label, scanner_state=None):
+    if scanner_state is None:
+        scanner_state = {"left": MAX_SCAN_TOTAL}
+    found = set()
+    for root in roots:
+        if os.path.isfile(root):
+            if not root.endswith(".xml") and not root.endswith(".prop"):
+                found |= scan_binary_file(root, scanner_state)
+            continue
+        if not os.path.isdir(root):
+            continue
+        for cur, dirs, files in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(cur, d)))
+            for name in sorted(files):
+                path = os.path.join(cur, name)
+                if os.path.islink(path):
+                    continue
+                found |= scan_binary_file(path, scanner_state)
+                if scanner_state["left"] <= 0:
+                    break
+            if scanner_state["left"] <= 0:
+                break
+    if found:
+        print("hw-codec: donor %s binaries mention codec variant(s): %s"
+              % (label, ", ".join(sorted(found))))
+    return found
+
+
+def donor_tree_roots(base_root, port_root):
+    """Content roots of the donor partitions present in the port tree."""
+    scan_root = port_root if port_root else base_root
+    parts = ["system", "system_ext", "product", "mi_ext"]
+    if port_root:
+        parts += ["vendor", "odm"]
+    out = []
+    for part in parts:
+        if not os.path.isdir(os.path.join(scan_root, part)):
+            continue
+        out.append((part, content_dir(scan_root, part)))
+    return out
+
+
+def scan_donor_tree_variants(base_root, port_root):
+    main, perf = set(), set()
+    for part, content in donor_tree_roots(base_root, port_root):
+        etc = os.path.join(content, "etc")
+        if not os.path.isdir(etc):
+            continue
+        m, p = scan_xml_names(os.listdir(etc))
+        if m or p:
+            print("hw-codec: donor %s XML variants: %s"
+                  % (part, ", ".join(sorted(m | p))))
+        main |= m
+        perf |= p
+    return main, perf
+
+
+def donor_binary_roots(base_root, port_root, donor_dir_parts=()):
+    scan_root = port_root if port_root else base_root
+    roots = []
+    for _part, content in donor_tree_roots(base_root, port_root):
+        for sub in BINARY_SUBDIRS:
+            d = os.path.join(content, sub)
+            if os.path.isdir(d):
+                roots.append(d)
+    for dp in donor_dir_parts:
+        for sub in BINARY_SUBDIRS:
+            d = os.path.join(dp, sub)
+            if os.path.isdir(d):
+                roots.append(d)
+    # Also accept binaries in a combined root's top-level content dirs.
+    if os.path.isdir(scan_root):
+        for sub in BINARY_SUBDIRS:
+            d = os.path.join(scan_root, sub)
+            if os.path.isdir(d) and d not in roots:
+                roots.append(d)
+    return ordered_unique(roots)
+
+
+def scan_donor_sources(args, base_root, port_root):
+    """Return (main_suffixes, perf_suffixes) from donor XMLs and binaries."""
+    main, perf = set(), set()
+    donor_dir_parts = []
+    scanner_state = {"left": MAX_SCAN_TOTAL}
+    for label, path in (("vendor", args.donor_vendor), ("odm", args.donor_odm)):
+        if not path:
+            continue
+        part = DonorPartition(path, args.dump_erofs, args.extract_erofs,
+                              args.imgextractor, args.workdir)
+        try:
+            if part.kind not in ("dir", "erofs", "ext4"):
+                if os.path.exists(path):
+                    print("hw-codec: warning: donor %s image %s is not a readable "
+                          "directory/EROFS/ext4 image, skipped" % (label, path))
+                continue
+            if part.kind == "dir":
+                donor_dir_parts.append(path)
+            names = part.list_dir("etc")
+            m, p = scan_xml_names(names)
+            if m or p:
+                print("hw-codec: donor original %s XML variants: %s"
+                      % (label, ", ".join(sorted(m | p))))
+            main |= m
+            perf |= p
+            # Search the donor framework/binaries inside the image for the
+            # enforced variant string, without unpacking the whole partition.
+            if part.kind != "dir":
+                bin_roots = []
+                for sub in IMAGE_BINARY_SUBDIRS:
+                    d = part.materialize(sub)
+                    if d:
+                        bin_roots.append(d)
+                if bin_roots:
+                    bs = scan_binary_roots(bin_roots, "donor %s image" % label,
+                                           scanner_state)
+                    main |= bs
+                    perf |= bs
+        finally:
+            part.cleanup()
+
+    tm, tp = scan_donor_tree_variants(base_root, port_root)
+    main |= tm
+    perf |= tp
+    binary_suffixes = scan_binary_roots(
+        donor_binary_roots(base_root, port_root, donor_dir_parts),
+        "donor partition", scanner_state)
+    main |= binary_suffixes
+    perf |= binary_suffixes | tm
+    return main, perf
+
+
+# ------------------------------------------------------------------ properties
 def content_dir(fs_root, part):
     if part == "system":
         nested = os.path.join(fs_root, "system", "system")
@@ -169,6 +703,7 @@ def base_props(base_root, sku):
     return load_props(files, prop_maps(roots), sku)
 
 
+# ------------------------------------------------------------------ XML patch
 def patch_lines(text, line_re, target_re, rank):
     out = []
     count = 0
@@ -289,37 +824,6 @@ def runtime_etc_pattern(filename):
     return "/(vendor|system/vendor)/etc/" + re.escape(filename)
 
 
-def scan_main_variants(etc, exclude=()):
-    """Suffixed main media_codecs XML variants in vendor/etc (no includes/helpers)."""
-    out = []
-    for name in sorted(os.listdir(etc)):
-        if name in exclude or not (name.startswith("media_codecs") and name.endswith(".xml")):
-            continue
-        if name == "media_codecs.xml":
-            continue
-        suffix = name[len("media_codecs"):-len(".xml")]
-        if not suffix.startswith("_"):
-            continue
-        if suffix.endswith("_vendor"):
-            continue
-        if suffix.startswith(("_performance", "_shaping", "_google", "_c2")):
-            continue
-        out.append((suffix, os.path.join(etc, name)))
-    return out
-
-
-def scan_perf_variants(etc, exclude=()):
-    out = []
-    for name in sorted(os.listdir(etc)):
-        if name in exclude:
-            continue
-        m = re.fullmatch(r"media_codecs_performance(_[A-Za-z0-9_.-]+)\.xml", name)
-        if not m or m.group(1).endswith("_vendor"):
-            continue
-        out.append((m.group(1), os.path.join(etc, name)))
-    return out
-
-
 def find_stock_main(etc, bprops, requested_variant):
     if CODECS_PROP in bprops:
         v = bprops[CODECS_PROP]
@@ -368,6 +872,12 @@ def find_stock_perf(etc, bprops, stock_codecs_variant, requested_variant):
 def main(argv):
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument("--sku", default="", help="device codename for ${ro.boot.product.hardware.sku} imports")
+    ap.add_argument("--donor-vendor", default="", help="donor vendor image (EROFS/ext4) or directory")
+    ap.add_argument("--donor-odm", default="", help="donor odm image (EROFS/ext4) or directory")
+    ap.add_argument("--dump-erofs", default="", help="dump.erofs binary for EROFS images")
+    ap.add_argument("--extract-erofs", default="", help="extract.erofs binary fallback")
+    ap.add_argument("--imgextractor", default="", help="imgextractor.py fallback for ext4")
+    ap.add_argument("--workdir", default="", help="work dir for temporary donor image extraction")
     ap.add_argument("base_fs_root")
     ap.add_argument("port_fs_root", nargs="?")
     try:
@@ -397,72 +907,91 @@ def main(argv):
     validate_variant(eff_codecs, CODECS_PROP)
     validate_variant(eff_perf, PERF_PROP)
 
+    donor_main, donor_perf = scan_donor_sources(args, root, port_root)
+
+    # Resolve the stock source before creating any new variant files (the
+    # directory contents change while targets are copied).
+    stock_variant, stock_main = find_stock_main(etc, bprops, eff_codecs)
+    stock_perf_variant, perf_src = find_stock_perf(
+        etc, bprops, stock_variant or "", eff_perf)
+
+    main_targets = ordered_unique([eff_codecs] + sorted(donor_main))
+    perf_targets = ordered_unique(
+        [eff_perf] + sorted(donor_perf | donor_main))
+
     created = []   # (dst rel, src rel)
+    created_main = []
     patterns = []
     patched = set()
 
-    # 1. The codecs XML requested at runtime.
-    requested_main = main_name(eff_codecs)
-    target_main = os.path.join(etc, requested_main)
-    stock_variant = bprops.get(CODECS_PROP)
-    if stock_variant is not None:
-        validate_variant(stock_variant, CODECS_PROP)
+    def patch_once(path, line_re, target_re, rank, label, fail_zero=True):
+        real = os.path.realpath(path)
+        if real in patched:
+            return None
+        n = patch_file(path, line_re, target_re, rank, label)
+        patched.add(real)
+        if n == 0:
+            if fail_zero:
+                print("hw-codec: %s has no hardware decoder entries to rank" % label,
+                      file=sys.stderr)
+                raise SystemExit(1)
+            return 0
+        return n
 
-    if os.path.isfile(target_main):
-        if stock_variant is None:
-            suffix = requested_main[len("media_codecs"):-len(".xml")]
-            stock_variant = suffix if suffix.startswith("_") else ""
-        n = patch_file(target_main, HW_LINE, HW_TARGET, 1, requested_main)
-        if n == 0:
-            print("hw-codec: %s has no hardware decoder entries to rank" % requested_main,
-                  file=sys.stderr)
-            return 1
-        patched.add(os.path.realpath(target_main))
-        print("hw-codec: %s: %d hardware decoder(s) ranked 1" % (requested_main, n))
-    else:
-        stock_variant, stock_main = find_stock_main(etc, bprops, eff_codecs)
-        stock_name = main_name(stock_variant)
-        n = patch_file(stock_main, HW_LINE, HW_TARGET, 1, stock_name)
-        if n == 0:
-            print("hw-codec: %s has no hardware decoder entries to rank" % stock_name,
-                  file=sys.stderr)
-            return 1
-        patched.add(os.path.realpath(stock_main))
+    # 1. Patch the stock variant XML first, then guarantee every target
+    #    variant XML exists (requested + donor original/binary suffixes).
+    stock_name = main_name(stock_variant)
+    n = patch_once(stock_main, HW_LINE, HW_TARGET, 1, stock_name)
+    if n:
         print("hw-codec: %s: %d hardware decoder(s) ranked 1" % (stock_name, n))
-        copy_file(stock_main, target_main, requested_main)
-        created.append(("etc/" + requested_main, "etc/" + stock_name))
-        patterns.append(runtime_etc_pattern(requested_main))
 
-    # 1b. If an earlier search path (product/odm) already ships the requested
-    # XML, the framework picks that file before /vendor/etc. Rank it too.
+    for variant in main_targets:
+        name = main_name(variant)
+        target = os.path.join(etc, name)
+        if os.path.isfile(target):
+            n = patch_once(target, HW_LINE, HW_TARGET, 1, name)
+            if n:
+                print("hw-codec: %s: %d hardware decoder(s) ranked 1" % (name, n))
+        else:
+            copy_file(stock_main, target, name)
+            created.append(("etc/" + name, "etc/" + os.path.basename(stock_main)))
+            created_main.append(name)
+            patterns.append(runtime_etc_pattern(name))
+            patched.add(os.path.realpath(target))
+
+    # 1b. If an earlier search path (product/odm) ships one of the target
+    #     XMLs it shadows /vendor/etc; rank it too.
     roots = layout_roots(root, port_root)
     for part in ("product", "odm"):
         earlier_etc = os.path.join(roots[part], "etc")
-        earlier = os.path.join(earlier_etc, requested_main)
-        if os.path.isfile(earlier) and os.path.realpath(earlier) not in patched:
-            n = patch_file(earlier, HW_LINE, HW_TARGET, 1,
-                           os.path.join(part, "etc", requested_main))
-            patched.add(os.path.realpath(earlier))
+        if not os.path.isdir(earlier_etc):
+            continue
+        for variant in main_targets:
+            name = main_name(variant)
+            earlier = os.path.join(earlier_etc, name)
+            if not os.path.isfile(earlier):
+                continue
+            label = os.path.join(part, "etc", name)
+            if os.path.realpath(earlier) in patched:
+                continue
+            n = patch_once(earlier, HW_LINE, HW_TARGET, 1, label, fail_zero=False)
             if n:
                 print("hw-codec: %s: %d hardware decoder(s) ranked 1 (earlier search path)"
-                      % (os.path.join(part, "etc", requested_main), n))
+                      % (label, n))
             else:
-                print("hw-codec: warning: %s shadows /vendor/etc/%s but has no c2.qti hardware "
-                      "decoder entries" % (os.path.join(part, "etc", requested_main), requested_main),
-                      file=sys.stderr)
-            if os.path.isdir(earlier_etc):
-                for name in sorted(os.listdir(earlier_etc)):
-                    path = os.path.join(earlier_etc, name)
-                    if (name.startswith("media_codecs_performance")
-                            or not (name.startswith("media_codecs") and name.endswith("_vendor.xml"))
-                            or os.path.realpath(path) in patched):
-                        continue
-                    m = patch_file(path, HW_LINE, HW_TARGET, 1,
-                                   os.path.join(part, "etc", name))
-                    patched.add(os.path.realpath(path))
-                    if m:
-                        print("hw-codec: %s: %d hardware decoder(s) ranked 1 (earlier search path)"
-                              % (os.path.join(part, "etc", name), m))
+                print("hw-codec: warning: %s shadows /vendor/etc/%s but has no c2.qti "
+                      "hardware decoder entries" % (label, name), file=sys.stderr)
+        for name in sorted(os.listdir(earlier_etc)):
+            if not (name.startswith("media_codecs") and name.endswith("_vendor.xml")):
+                continue
+            path = os.path.join(earlier_etc, name)
+            if os.path.realpath(path) in patched:
+                continue
+            label = os.path.join(part, "etc", name)
+            n = patch_once(path, HW_LINE, HW_TARGET, 1, label, fail_zero=False)
+            if n:
+                print("hw-codec: %s: %d hardware decoder(s) ranked 1 (earlier search path)"
+                      % (label, n))
 
     # 2. Patch variant vendor include XMLs and the generic fallback XML.
     for name in sorted(os.listdir(etc)):
@@ -473,59 +1002,77 @@ def main(argv):
             continue
         if os.path.realpath(path) in patched:
             continue
-        n = patch_file(path, HW_LINE, HW_TARGET, 1, name)
-        patched.add(os.path.realpath(path))
+        n = patch_once(path, HW_LINE, HW_TARGET, 1, name, fail_zero=False)
         if n:
             print("hw-codec: %s: %d hardware decoder(s) ranked 1" % (name, n))
 
     generic_path = os.path.join(etc, "media_codecs.xml")
     if os.path.isfile(generic_path) and os.path.realpath(generic_path) not in patched:
-        n = patch_file(generic_path, HW_LINE, HW_TARGET, 1, "media_codecs.xml")
-        patched.add(os.path.realpath(generic_path))
+        n = patch_once(generic_path, HW_LINE, HW_TARGET, 1, "media_codecs.xml", fail_zero=False)
         if n:
             print("hw-codec: media_codecs.xml: %d hardware decoder(s) ranked 1" % n)
 
-    # 3. Performance XML: create the requested variant from the stock one.
-    requested_perf = perf_name(eff_perf)
-    target_perf = os.path.join(etc, requested_perf)
-    perf_source_variant = None
-    if not os.path.isfile(target_perf):
-        perf_source_variant, perf_src = find_stock_perf(
-            etc, bprops, stock_variant or "", eff_perf)
-        if perf_src is None:
-            print("hw-codec: no stock performance XML found, %s copy skipped" % requested_perf)
-        else:
-            perf_src_name = os.path.basename(perf_src)
-            copy_file(perf_src, target_perf, requested_perf)
-            created.append(("etc/" + requested_perf, "etc/" + perf_src_name))
-            patterns.append(runtime_etc_pattern(requested_perf))
-            perf_source_variant = perf_source_variant or ""
-    else:
-        suffix = requested_perf[len("media_codecs_performance"):-len(".xml")]
-        perf_source_variant = suffix if suffix.startswith("_") else ""
+    # 3. Performance XMLs: create every target variant from the stock one.
+    if perf_src is not None:
+        perf_src_name = os.path.basename(perf_src)
+        for variant in perf_targets:
+            name = perf_name(variant)
+            target = os.path.join(etc, name)
+            if os.path.isfile(target):
+                continue
+            copy_file(perf_src, target, name)
+            created.append(("etc/" + name, "etc/" + perf_src_name))
+            patterns.append(runtime_etc_pattern(name))
+    elif perf_targets:
+        print("hw-codec: no stock performance XML found, %s copy skipped"
+              % ", ".join(perf_name(v) for v in perf_targets))
 
     # 4. Software decoders last in the google c2 video XML.
     sw_name = "media_codecs_google_c2_video.xml"
     sw_path = os.path.join(etc, sw_name)
     if os.path.isfile(sw_path) and os.path.realpath(sw_path) not in patched:
-        n = patch_file(sw_path, SW_LINE, SW_TARGET, 512, sw_name)
-        patched.add(os.path.realpath(sw_path))
+        n = patch_once(sw_path, SW_LINE, SW_TARGET, 512, sw_name, fail_zero=False)
         if n:
             print("hw-codec: %s: %d software decoder(s) ranked 512" % (sw_name, n))
 
-    if not os.path.isfile(target_main):
-        print("hw-codec: %s was not created -> aborting" % requested_main, file=sys.stderr)
+    missing = [main_name(v) for v in main_targets
+               if not os.path.isfile(os.path.join(etc, main_name(v)))]
+    if missing:
+        print("hw-codec: %s was not created -> aborting" % ", ".join(missing), file=sys.stderr)
+        return 1
+
+    # Fail loudly on an Android 17+ donor when neither a new main codec XML nor
+    # any non-stock main variant was ensured: repeating the stock _ukee prop
+    # alone does not prove the donor framework's enforced variant is covered.
+    # Older donors keep working with the stock variant (the enforced donor
+    # variants are an Android 17 / HyperOS 4 behavior).
+    sdk = props.get("ro.build.version.sdk", "")
+    try:
+        a17 = int(sdk) >= 37
+    except ValueError:
+        a17 = False
+    stock_variants = {stock_variant or "", ""}
+    main_donor_specific = set(main_targets) - stock_variants
+    if a17 and not created_main and not main_donor_specific:
+        print("hw-codec: no donor-specific or new codec XML variant was created "
+              "(only stock variant(s): %s) -> refusing to pack an Android 17 build "
+              "that may fall back to software codecs"
+              % ", ".join(sorted(v or "(generic)" for v in stock_variants)),
+              file=sys.stderr)
         return 1
 
     for dst_rel, src_rel in created:
         copy_config_entry(root, dst_rel, src_rel)
     add_runtime_contexts(root, patterns)
 
+    for variant in main_targets:
+        if variant != eff_codecs:
+            print("hw-codec: donor codec variant %s ready" % main_name(variant))
     print("hw-codec: variant %s -> %s ready (%d new file(s))"
           % (stock_variant or "", eff_codecs, len(created)))
-    if perf_source_variant is not None:
+    if stock_perf_variant is not None:
         print("hw-codec: performance variant %s -> %s ready"
-              % (perf_source_variant, eff_perf))
+              % (stock_perf_variant, eff_perf))
     return 0
 
 
