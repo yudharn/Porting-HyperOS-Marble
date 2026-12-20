@@ -1782,6 +1782,21 @@ ir_bridge_fix() {
     ok "ir-bridge: vendor AIDL IConsumerIr/default service included"
 }
 
+# Label the marble micharge AIDL bridge (devices/marble/vendor): exposes the
+# A17 AIDL vendor.xiaomi.hardware.micharge.IMiCharge/default HAL on top of the
+# stock charging sysfs (including the AIDL-only common-info methods) and lets
+# platform_app clients (PowerInsight) reach it. See scripts/micharge_bridge_fix.py.
+micharge_bridge_fix() {
+    local bridge="$DEVICE_FILES_DIR/vendor/bin/hw/micharge-bridge" logf="$WORK/micharge_bridge.log" line
+    [[ -f $bridge ]] || return 0
+    if ! python3 "$SCRIPT_DIR/micharge_bridge_fix.py" "$B_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "micharge-bridge: cannot label/patch the vendor tree (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "micharge-bridge: vendor AIDL IMiCharge/default service included"
+}
+
 # A17 donor: GMS runs in its own gmscore_app domain, which the base vendor
 # policy omits from vendor_hal_qspmhal_client (only dontaudit rules exist).
 # libadreno_app_profiles.so cannot find the stock HIDL QSPM HAL in that domain
@@ -2523,6 +2538,7 @@ main() {
     apply_device_files
     vibrator_bridge_fix  # label devices/marble/vendor vibrator bridge + add its vendor CIL rule (issue #4)
     ir_bridge_fix  # label devices/marble/vendor IR AIDL service (issue #1)
+    micharge_bridge_fix  # label devices/marble/vendor AIDL IMiCharge bridge
     qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
     uniperf_perf2_fix  # donor A17 AIDL perf2/uniperf + qnextgen SnapdragonServices HALs
     hw_codec_fix  # HWCodecFix v1.7: patch vendor codec XMLs + create _canoe_sku3 variant
