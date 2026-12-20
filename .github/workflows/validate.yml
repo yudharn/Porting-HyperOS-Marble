@@ -118,6 +118,23 @@ jobs:
         # installs its required apps; drop every android.autoinstalls.config.* package.
         run: bash tests/test_autoinstall.sh
 
+      - name: Provision PAI/VPA static overlay regression test
+        # SetupWizard loads its flow scripts from com.android.provision (res/raw), not from
+        # SetupWizard itself. A static RRO (com.magicporter.paifix) drops wizard:uri from
+        # finish_restore/final_hold so GoogleRestore/SetupWizard never call Play runFinalHold.
+        run: |
+          set -euo pipefail
+          if ! { command -v apksigner && command -v zipalign && command -v keytool && command -v java; } >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq apksigner zipalign default-jre-headless >/dev/null
+          fi
+          sha=523b0f6378e77e9e93ba6e15a064f45b26274eab
+          jar="${RUNNER_TEMP}/apktool.jar"
+          if [ ! -f "$jar" ]; then
+            curl -fsSL --retry 3 -o "$jar" "https://raw.githubusercontent.com/toraidl/hyperos_port/${sha}/bin/apktool/apktool.jar"
+          fi
+          APKTOOL_JAR="$jar" bash tests/test_provision_pai_overlay.sh
+
       - name: AI button entry regression test
         # Issue #6: the donor mi_ext cust feature enables the "AI button" Settings
         # row on marble, which has no AI key.

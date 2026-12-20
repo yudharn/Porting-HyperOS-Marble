@@ -14,6 +14,7 @@
 #    unlock_device_features     enable extra features in product/etc/device_features/*.xml
 #    material_props             HyperOS 4 material props (Advanced textures / Visual style), issue #5
 #    disable_setupwizard_pai    skip the Google SetupWizard "More apps" (Play VPA/PAI) step
+#    fix_provision_pai_overlay  static RRO on com.android.provision: no Play final hold / PAI-VPA installs
 #    crafty_props               optional CraftyOS RC1.0 reference props, issue #9 (CRAFTY_PROPS=off default)
 #    hide_ai_key                hide the donor "AI button" Settings entry, issue #6
 #    drop_rear_screen           drop the donor rear-screen payload, issue #7
@@ -67,7 +68,8 @@ apk_sign() {
             -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=port" >/dev/null 2>&1 \
             || { warn "sign: keytool failed to create the test key"; return 0; }
     fi
-    if apksigner sign --ks "$ks" --ks-pass pass:android --key-pass pass:android "$apk" >/dev/null 2>&1; then
+    if apksigner sign --ks "$ks" --ks-pass pass:android --key-pass pass:android \
+            --v2-signing-enabled true --v3-signing-enabled true "$apk" >/dev/null 2>&1; then
         rm -f "$apk.idsig"
         ok "sign: $(basename "$apk") signed (test key)"
     else
@@ -469,6 +471,7 @@ unlock_device_features() {
 # /data/property afterwards, so an update keeps the value it already had.
 MATERIAL_PROPS=${MATERIAL_PROPS:-auto}     # auto = Android 16+ donor with a blur-capable base | true | false
 SETUPWIZARD_PAI_FIX=${SETUPWIZARD_PAI_FIX:-true}  # true | false: hide the SetupWizard "More apps" (Play VPA/PAI) step
+PROVISION_PAI_FIX=${PROVISION_PAI_FIX:-true}      # true | false: static RRO on com.android.provision (no Play final hold / PAI-VPA installs)
 AI_KEY_FIX=${AI_KEY_FIX:-auto}             # auto = marble only: hide the donor "AI button" Settings entry
 CELLBROADCAST_FROM_BASE=${CELLBROADCAST_FROM_BASE:-auto}  # auto = donor without the cell broadcast receiver -> take the base one
 CRAFTY_PROPS=${CRAFTY_PROPS:-off}          # off (default) | true: append the optional CraftyOS RC1.0 props (issue #9)
@@ -536,6 +539,7 @@ sync_security_patch() {
 # SetupWizard skip the step, so the screen never appears and nothing is offered for
 # download. No ro./persist. prefix is needed: the property is loaded from build.prop
 # on every boot (like the other setupwizard.feature.* props in mi_ext/etc/build.prop).
+# Hiding the screen alone does NOT stop Play Store: see fix_provision_pai_overlay.
 disable_setupwizard_pai() {
     local mode=${SETUPWIZARD_PAI_FIX,,} key=setupwizard.feature.show_pai_screen_in_main_flow
     case $mode in
@@ -553,6 +557,80 @@ disable_setupwizard_pai() {
     fi
     set_port_prop "$key" 0
     ok "setupwizard PAI: hidden ($key=0: no \"More apps\" VPA/PAI screen during setup)"
+}
+
+# ------------------------------------------------------------------ Provision PAI/VPA overlay
+# The real SetupWizard flow scripts live in com.android.provision (Provision.apk,
+# res/raw/wizard_script_*.xml), NOT in com.google.android.setupwizard: WizardManager
+# loads them through PackageManager.getResourcesForApplication("com.android.provision")
+# (scriptUri=android.resource://com.android.provision/raw/wizard_script_*), so an RRO
+# on SetupWizard does nothing.
+# Play Store's "required preload" apps (Files, Google Pay, Find My Device, ...) are
+# installed by the Play Setup final hold: GoogleRestore's finish_restore action binds
+# PlaySetupServiceV2.runFinalHold and SetupWizard's final_hold action does the same;
+# both start VpaService (installdefault/installrequired), which installs the server
+# list from PreloadsResponse regardless of the hidden "More apps" screen and the
+# removed autoinstalls stub.
+# A static RRO on com.android.provision (package com.magicporter.paifix, targetSdk 37)
+# replaces the five scripts and drops only the wizard:uri attribute from the
+# finish_restore/final_hold/usb_migration_final_hold/final_hold_before_work_setup
+# WizardAction tags. Those actions become no-ops (no intent -> default result /
+# next action), so runFinalHold is never called and nothing is auto-installed.
+# GoogleRestore stays installed; SetupWizard/Play Store APKs are untouched.
+# NOTE: the deferred PAI notification after setup is a separate Play Store hygiene
+# job (DeferredVpaNotificationHygieneJob); it only offers the apps and is not
+# triggered by these scripts.
+fix_provision_pai_overlay() {
+    local mode=${PROVISION_PAI_FIX,,} apk="" dir out jar="" summary
+    case $mode in
+        ""|true|1|yes|on) ;;
+        false|0|no|off)
+            log "provision PAI: disabled (PROVISION_PAI_FIX=$PROVISION_PAI_FIX)"
+            return 0 ;;
+        *)
+            warn "provision PAI: PROVISION_PAI_FIX '$PROVISION_PAI_FIX' unknown (true|false), skipped"
+            return 0 ;;
+    esac
+    apk="$P_FS/system_ext/priv-app/Provision/Provision.apk"
+    if [[ ! -f $apk ]]; then
+        apk=$(find "$P_FS" -type f -name 'Provision.apk' -print -quit 2>/dev/null || true)
+    fi
+    if [[ -z $apk || ! -f $apk ]]; then
+        log "provision PAI: Provision.apk (com.android.provision) not in the port, skipped"
+        return 0
+    fi
+    if [[ $(python3 "$SCRIPT_DIR/apk_index.py" --apk "$apk" 2>/dev/null || true) != com.android.provision ]]; then
+        warn "provision PAI: $apk is not com.android.provision, skipped"
+        return 0
+    fi
+    dir="$WORK/provision_pai_overlay"
+    out="$WORK/ProvisionPaiFix.apk"
+    rm -rf "$dir" "$out"
+    mkdir -p "$dir"
+    local args=()
+    # apktool.jar bundles prebuilt/linux/aapt2 + prebuilt/android-framework.jar
+    for jar in "${APKTOOL_JAR:-}" "$TOOLS_DIR/bin/apktool/apktool.jar" \
+               "$TOOLS_DIR/bin/fwtools/apktool.jar" "$TOOLS_DIR/bin/apktool.jar"; do
+        if [[ -n $jar && -f $jar ]]; then
+            args=(--apktool-jar "$jar")
+            break
+        fi
+        jar=""
+    done
+    if ! summary=$(python3 "$SCRIPT_DIR/provision_pai_overlay.py" "$apk" "$dir" --out "$out" \
+                       ${args[@]+"${args[@]}"} 2>"$WORK/provision_pai_overlay.log"); then
+        warn "provision PAI: overlay build failed, skipped: $(tail -n 3 "$WORK/provision_pai_overlay.log" 2>/dev/null | tr '\n' ' ')"
+        return 0
+    fi
+    if [[ ! -f $out ]]; then
+        warn "provision PAI: overlay build produced no APK, skipped"
+        return 0
+    fi
+    apk_sign "$out"
+    mkdir -p "$P_FS/product/overlay"
+    cp -f "$out" "$P_FS/product/overlay/ProvisionPaiFix.apk"
+    rm -f "$P_FS/product/overlay/ProvisionPaiFix.apk.idsig"
+    ok "provision PAI: product/overlay/ProvisionPaiFix.apk (com.magicporter.paifix -> com.android.provision; $summary)"
 }
 
 material_props() {
@@ -746,7 +824,9 @@ drop_rear_screen() {
 # requiredPreload apps (Files, Google Pay, Find My Device, ...) even when
 # setupwizard.feature.show_pai_screen_in_main_flow=0 only hides the wizard screen.
 # Drop every android.autoinstalls.config.* package folder from the port, plus any
-# PlayAutoInstallStubApp folder whose APK manifest cannot be read.
+# PlayAutoInstallStubApp folder whose APK manifest cannot be read. The stub alone is
+# not enough: Play Store downloads the real config APK; fix_provision_pai_overlay
+# blocks the final hold that triggers the installs.
 drop_autoinstall_packages() {
     local idx="$WORK/apk_index.tsv" d n=0 pkgs=""
     python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" > "$idx" 2>/dev/null || true

@@ -2485,6 +2485,7 @@ main() {
     shared_lib_fix # A17 strict multiArch check: workers lose their shared libraries (issue #2)
     fix_aod_overlay
     fix_miui_idmap_policy  # A17: libmiui_runtime idmap policy + force re-sign MIUI overlays (WebView/GMS)
+    fix_provision_pai_overlay  # static RRO on com.android.provision: no Play final hold / PAI-VPA installs
     fix_rro_signatures  # Android 16+ rejects v1-only/unsigned static overlays (issue #5)
     millet_fix
     unlock_device_features
