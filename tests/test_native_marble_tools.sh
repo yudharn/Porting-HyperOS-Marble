@@ -16,18 +16,18 @@ mkdir -p "$work/scripts" "$work/work" "$work/base/vendor/lib" \
          "$work/port/system/system/apex" "$work/port/config" "$work/ndk" "$work/bin"
 cat > "$work/tools_setup" <<'EOF'
 EOF
-mkdir -p "$work/tools/baso4x/ac4_compat" \
-         "$work/tools/baso4x/bluetooth_audio_aidl_bridge/rom_integration"
-cat > "$work/tools/baso4x/ac4_compat/build.sh" <<'EOF'
+mkdir -p "$work/tools/ac4_compat" \
+         "$work/tools/bluetooth_audio_aidl_bridge/rom_integration"
+cat > "$work/tools/ac4_compat/build.sh" <<'EOF'
 #!/bin/sh
 printf 'AC4 %s\n' "$*" >> "$CALLS"
 EOF
-cat > "$work/tools/baso4x/bluetooth_audio_aidl_bridge/rom_integration/build_and_install.sh" <<'EOF'
+cat > "$work/tools/bluetooth_audio_aidl_bridge/rom_integration/build_and_install.sh" <<'EOF'
 #!/bin/sh
 printf 'BT %s\n' "$*" >> "$CALLS"
 EOF
-chmod +x "$work/tools/baso4x/ac4_compat/build.sh" \
-         "$work/tools/baso4x/bluetooth_audio_aidl_bridge/rom_integration/build_and_install.sh"
+chmod +x "$work/tools/ac4_compat/build.sh" \
+         "$work/tools/bluetooth_audio_aidl_bridge/rom_integration/build_and_install.sh"
 CALLS="$work/calls"; export CALLS; : > "$CALLS"
 NDK="$work/ndk"
 CARGO="$work/bin/cargo"; SEVEN_ZIP="$work/bin/7z"

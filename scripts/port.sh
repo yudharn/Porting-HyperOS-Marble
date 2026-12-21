@@ -1820,7 +1820,7 @@ hw_codec_fix() {
 }
 
 # ------------------------------------------------------------------ native marble tools
-# Optional tools copied from BaSO4X/marble_rom_build (tools/baso4x): they need
+# Optional tools copied from BaSO4X/marble_rom_build (tools/): they need
 # an Android NDK toolchain, plus Rust and 7z for the Bluetooth bridge.
 # auto = run when the toolchain is available, true = require it, false = skip.
 NATIVE_MARBLE_TOOLS=${NATIVE_MARBLE_TOOLS:-auto}
@@ -1835,7 +1835,7 @@ native_marble_tools_mode() { # -> 0 = enabled or auto, 1 = disabled; dies on an 
 
 # Bluetooth Audio AIDL bridge (A17 framework -> legacy HIDL backend), including
 # the LHDC v5 companion, the stale-port audio HAL and the audio policy patch.
-# Builds from tools/baso4x/bluetooth_audio_aidl_bridge/rom_integration.
+# Builds from tools/bluetooth_audio_aidl_bridge/rom_integration.
 bluetooth_audio_fix() {
     local logf="$WORK/bluetooth_audio.log" line cargo seven
     native_marble_tools_mode || { log "bt-audio: skipped (NATIVE_MARBLE_TOOLS=$NATIVE_MARBLE_TOOLS)"; return 0; }
@@ -1861,7 +1861,7 @@ bluetooth_audio_fix() {
         fi
         log "bt-audio: skipped (cargo/7z not available)"; return 0
     fi
-    if ! bash "$SCRIPT_DIR/../tools/baso4x/bluetooth_audio_aidl_bridge/rom_integration/build_and_install.sh" \
+    if ! bash "$SCRIPT_DIR/../tools/bluetooth_audio_aidl_bridge/rom_integration/build_and_install.sh" \
             "$ANDROID_NDK" "$cargo" "$seven" "$B_FS" "$P_FS/system/system" "$P_FS/config" \
             "$TARGET_DEVICE" > "$logf" 2>&1; then
         cat "$logf" >&2
@@ -1872,7 +1872,7 @@ bluetooth_audio_fix() {
 }
 
 # Dolby AC-4 OMX compatibility: keep the marble vendor decoder usable on the
-# newer framework. Builds from tools/baso4x/ac4_compat.
+# newer framework. Builds from tools/ac4_compat.
 ac4_compat_fix() {
     local logf="$WORK/ac4_compat.log" line sdk
     native_marble_tools_mode || { log "ac4: skipped (NATIVE_MARBLE_TOOLS=$NATIVE_MARBLE_TOOLS)"; return 0; }
@@ -1888,7 +1888,7 @@ ac4_compat_fix() {
         if is_true "$NATIVE_MARBLE_TOOLS"; then die "ac4: cannot read the donor SDK from system/system/build.prop"; fi
         log "ac4: skipped (donor SDK unknown)"; return 0
     fi
-    if ! bash "$SCRIPT_DIR/../tools/baso4x/ac4_compat/build.sh" \
+    if ! bash "$SCRIPT_DIR/../tools/ac4_compat/build.sh" \
             "$ANDROID_NDK" "$B_FS/vendor" "$sdk" "$TARGET_DEVICE" > "$logf" 2>&1; then
         cat "$logf" >&2
         die "ac4: AC-4 compatibility install failed (do not flash this build)"

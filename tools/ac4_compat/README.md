@@ -25,7 +25,7 @@ directly into the unpacked vendor image. Run the host-side protection tests
 with:
 
 ```bash
-python3 -m unittest tools.baso4x.ac4_compat.test_apply
+python3 -m unittest tools.ac4_compat.test_apply
 ```
 
 Adding a decoder hash is safe only after confirming the same factory ABI,
