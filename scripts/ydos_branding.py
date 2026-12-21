@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """ydos_branding.py - generate the static RRO overlay source for the About phone
-"Xiaomi YDOS" logo.
+"HyperYDOS" logo.
 
 The About phone title is not a string resource: MiuiVersionCard draws a vector
 logo (drawable/xiaomi_os_logo*.xml). This scans the ported Settings.apk for every
@@ -9,7 +9,7 @@ names pointing at scripts/ydos_logo.xml. The target vector's path colors are
 preserved so the light/night and blur/lite variants stay readable. The original
 Settings.apk is not modified, so its platform signature stays intact.
 
-The logo has three outlines: "Xiaomi", "YDOS" and the small centered
+The logo has three outlines: "Hyper", "YDOS" and the small centered
 "By Yudharn" subtitle. The first two take the target's two colors, the subtitle
 reuses the second (accent) color.
 
@@ -219,7 +219,7 @@ def main():
         # an XML vector replaces the resource regardless of the target's source format
         with open(os.path.join(d, resname + ".xml"), "w", encoding="utf-8") as f:
             f.write(colored)
-        print("REPLACE %s/%s -> Xiaomi YDOS (%s/%s)"
+        print("REPLACE %s/%s -> HyperYDOS (%s/%s)"
               % (resdir, resname, colors[0], colors[1]))
 
     with open(os.path.join(a.out, "AndroidManifest.xml"), "w", encoding="utf-8") as f:

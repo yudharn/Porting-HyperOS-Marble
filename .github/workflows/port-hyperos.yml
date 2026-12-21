@@ -122,6 +122,11 @@ on:
         required: false
         default: ""
         type: string
+      rom_version:
+        description: "Optional version suffix for the output zip/artifact name, e.g. v1 -> HyperYDOS_..._port_<date>-v1.zip. Empty = no suffix"
+        required: false
+        default: ""
+        type: string
       fit_fallback_erofs:
         description: "If super does not fit: true = rebuild the biggest EXT4 partitions as EROFS automatically | false = fail with a clear message"
         required: false
@@ -312,6 +317,7 @@ jobs:
           CAMERA_APK: ${{ inputs.camera_apk_url }}
           GALLERY_APK: ${{ inputs.gallery_apk_url }}
           MEDIAEDITOR_APK: ${{ env.MEDIAEDITOR_APK_URL }}
+          ROM_VERSION: ${{ inputs.rom_version }}
           LUNARIS_DOLBY: ${{ inputs.lunaris_dolby }}
           THERMAL_PER_APP: ${{ inputs.thermal_zk }}
           FIT_FALLBACK_EROFS: ${{ inputs.fit_fallback_erofs }}
@@ -376,7 +382,7 @@ jobs:
           fi
           tag="${NAME}-r${GITHUB_RUN_NUMBER}"
           {
-            echo "HyperOS ${PORT_VERSION} port for ${TARGET_DEVICE} (donor: ${DONOR})"
+            echo "HyperYDOS ${PORT_VERSION} port for ${TARGET_DEVICE} (donor: ${DONOR})"
             echo
             echo "Flash with OrangeFox/TWRP: Install zip -> Format Data (type yes) -> Reboot System."
             echo "The phone recovery is kept unless the build used recovery_img_url."

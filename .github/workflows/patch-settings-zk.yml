@@ -29,7 +29,7 @@ on:
         default: "Settings_ZK.apk"
         type: string
       ydos_logo:
-        description: "Also swap the About phone logo to Xiaomi YDOS"
+        description: "Also swap the About phone logo to HyperYDOS"
         required: false
         default: true
         type: boolean

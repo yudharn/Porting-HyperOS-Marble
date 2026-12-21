@@ -22,7 +22,7 @@
 #    cellbroadcast_from_base    donor without the cell broadcast receiver -> take the base one, issue #8
 #    files_from_base            bootanimation, VoiceTrigger (base A15), light props (HyperOS-Port-Python)
 #    rom_branding               "by xiaomi.eu" / "by %s" in About phone -> "by $ROM_AUTHOR" (RRO overlay)
-#    ydos_branding              always-on "Xiaomi YDOS" About phone logo (RRO)
+#    ydos_branding              always-on "HyperYDOS" About phone logo (RRO)
 #    framework_sigpatch_install  build-time APK signature bypass patch for framework.jar/services.jar/miui-services.jar
 # =============================================================================
 
@@ -1003,8 +1003,8 @@ rom_branding() {
     fi
 }
 
-# ------------------------------------------------------------------ Xiaomi YDOS About phone brand
-# Always on (no input/toggle): About phone shows the "Xiaomi YDOS" logo.
+# ------------------------------------------------------------------ HyperYDOS About phone brand
+# Always on (no input/toggle): About phone shows the "HyperYDOS" logo.
 #
 # MiuiVersionCard draws the title from drawable/xiaomi_os_logo* (vector XML, not a
 # string). The logo is replaced by a static RRO overlay (Settings.apk stays untouched,
@@ -1042,7 +1042,7 @@ ydos_branding() {
                     mkdir -p "$P_FS/product/overlay"
                     cp -f "$out" "$P_FS/product/overlay/YdosSettingsOverlay.apk"
                     chmod 0644 "$P_FS/product/overlay/YdosSettingsOverlay.apk"
-                    ok "YDOS branding: product/overlay/YdosSettingsOverlay.apk -> About phone logo 'Xiaomi YDOS' (Settings.apk untouched)"
+                    ok "YDOS branding: product/overlay/YdosSettingsOverlay.apk -> About phone logo 'HyperYDOS' (Settings.apk untouched)"
                     logo_ok=1
                 else
                     warn "YDOS branding: overlay was not signed/verified -> About phone logo NOT changed"
@@ -1054,7 +1054,7 @@ ydos_branding() {
     # drops it (fork removing the call/overlay/prop) fails here instead of
     # producing an unbranded ROM. See LICENSE.txt (branding condition).
     if [[ $logo_ok -ne 1 ]]; then
-        die "YDOS branding: not applied (logo=$logo_ok) - the 'Xiaomi YDOS' About phone brand is mandatory in this port, see LICENSE.txt"
+        die "YDOS branding: not applied (logo=$logo_ok) - the 'HyperYDOS' About phone brand is mandatory in this port, see LICENSE.txt"
     fi
     ok "YDOS branding: verified (product/overlay/YdosSettingsOverlay.apk)"
 }

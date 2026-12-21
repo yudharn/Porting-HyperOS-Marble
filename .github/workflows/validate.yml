@@ -176,6 +176,10 @@ jobs:
         # values: prop_merge must not overwrite or add them and props_effective
         # must not drop them from donor partitions.
         run: bash tests/test_cpulevel_preserve.sh
+      - name: Output ROM name / rom_version regression test
+        # The artifact is HyperYDOS_...; the optional rom_version input appends
+        # -<version> and unsafe values fail the build.
+        run: bash tests/test_rom_name.sh
       - name: CraftyOS prop tweaks regression test
         run: bash tests/test_crafty_props.sh
 
@@ -185,7 +189,7 @@ jobs:
         # extracted from the donor images during the port, only labels/policy
         # and the in-tree launcher are kept in the repository.
         run: bash tests/test_uniperf_perf2_fix.sh
-      - name: Xiaomi YDOS branding regression test
+      - name: HyperYDOS branding regression test
         # Always-on About phone logo RRO generated from the donor Settings
         # drawables; the OS version line is left untouched.
         run: bash tests/test_ydos_branding.sh

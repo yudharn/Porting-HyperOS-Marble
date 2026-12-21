@@ -143,6 +143,7 @@ A few things are done this way on purpose:
 | `boot_img` | `true` = use the Melt-Rebase boot.img from its release URL (kernel 5.10.276, rebuilt by Yudharn, `epoll_pwait2` backported). `false` (default) = stock marble kernel from the base ROM, the safest choice for a first flash. `BOOT_IMG` can still be set to another boot.img URL/path via the environment |
 | `camera_apk_url` | `MiuiCamera` APK to install. The default replaces the donor camera with a working one. Empty = keep the camera from the base/donor |
 | `gallery_apk_url` | `MiuiGallery` APK to install. Empty = HyperOS 4 donors use the project's default Gallery (`GALLERY_OS4_APK`), older donors keep the donor Gallery |
+| `rom_version` | optional suffix for the output zip/artifact name: empty = no suffix, `v1` = `HyperYDOS_..._port_<date>-v1.zip` |
 | `fit_fallback_erofs` | `false` = when super does not fit the build fails with a clear message. `true` = rebuild the biggest EXT4 partitions as EROFS automatically |
 | `debloat` | extra paths to remove, space separated. Can be left empty |
 | `unlock_features` | extra `device_features` entries as `name:type:value`, space separated. Empty = script defaults, `none` = turn off |
@@ -156,7 +157,7 @@ A few things are done this way on purpose:
 
 `super_size` is fixed to `9663676416` in the workflow `env:` (`SUPER_SIZE`, marble's super partition size) and `MEDIAEDITOR_APK_URL` is an `env:` setting (empty by default), so the dispatch form stays within GitHub's 25-input cap.
 
-Always installed with **no workflow input/option**: Morphe Gboard (system keyboard), Morphe YouTube, Morphe YouTube Music, the donor-matching MIUISystemUIPlugin APK (HyperOS 3 or HyperOS 4), the default system APKs (HyperOS 3/4 launcher, Security Center, Theme Manager, Package Installer, AppVault), the build-time framework signature bypass, and the Xiaomi YDOS About phone branding (below).
+Always installed with **no workflow input/option**: Morphe Gboard (system keyboard), Morphe YouTube, Morphe YouTube Music, the donor-matching MIUISystemUIPlugin APK (HyperOS 3 or HyperOS 4), the default system APKs (HyperOS 3/4 launcher, Security Center, Theme Manager, Package Installer, AppVault), the build-time framework signature bypass, and the HyperYDOS About phone branding (below).
 
 If the build fails, open the **Port ROM** step in the log. Every stage has a header (0/7 through 7/7), and the `[warn]` or `[fail]` lines usually point right at the problem.
 
@@ -404,11 +405,11 @@ Deliberately **not** included, because they are "not recommended" in #9 or remov
 
 The default build is unchanged (`off`). The build log lists what was applied and reminds that the excluded props were intentionally left out.
 
-### Xiaomi YDOS branding (always on)
+### HyperYDOS branding (always on)
 
-About phone shows a **Xiaomi YDOS** logo. This is always applied and has no workflow input, env switch or toggle.
+About phone shows a **HyperYDOS** logo. This is always applied and has no workflow input, env switch or toggle.
 
-- **Logo:** the About phone title is not a string resource. `MiuiVersionCard` draws it from `res/drawable*/xiaomi_os_logo*` (normal, `_new`, `_new_lite`, and the `drawable-night-*` variants). The port scans the donor `Settings.apk`, keeps each variant's fill colors (so the dark/light/lite versions stay readable), and builds a small static RRO (`YdosSettingsOverlay.apk`, package `com.ydos.settings.overlay`, target `com.android.settings`) that replaces those drawable names with the `Xiaomi YDOS` vector from `scripts/ydos_logo.xml` (plus a small centered `By Yudharn` subtitle outline in the accent color). The overlay is installed in `product/overlay` and signed with the build's test key; `Settings.apk` itself is not modified, so its platform signature stays intact.
+- **Logo:** the About phone title is not a string resource. `MiuiVersionCard` draws it from `res/drawable*/xiaomi_os_logo*` (normal, `_new`, `_new_lite`, and the `drawable-night-*` variants). The port scans the donor `Settings.apk`, keeps each variant's fill colors (so the dark/light/lite versions stay readable), and builds a small static RRO (`YdosSettingsOverlay.apk`, package `com.ydos.settings.overlay`, target `com.android.settings`) that replaces those drawable names with the `HyperYDOS` vector from `scripts/ydos_logo.xml` (plus a small centered `By Yudharn` subtitle outline in the accent color). The overlay is installed in `product/overlay` and signed with the build's test key; `Settings.apk` itself is not modified, so its platform signature stays intact.
 - **Version line:** not touched. HyperOS 4 shows `ro.miui.cust_incremental` as the OS version ("Versi OS"), so the old `By Yudharn` write there replaced the real version with `ByYudharn.D02`. The donor's value is left as-is so the correct OS version is displayed.
 - **Checks and limits:** the build logs every replaced drawable and **fails the build** (`die`) if the brand cannot be applied: no `Settings.apk` is found, no `xiaomi_os_logo*` drawable exists, or the overlay cannot be built/signed/verified. Removing the call or the overlay in a fork makes the build stop instead of producing an unbranded ROM. The branding is also a license condition (`LICENSE.txt`): forks and redistributed builds must keep it visible. HyperOS 4 donor Settings (`OS4.0.27.0.XFRCNXM`) was extracted and inspected to confirm the five drawable entries; HyperOS 3 uses the same Settings resource, but a HyperOS 3 `Settings.apk` has not been inspected locally. There has been no on-device flash test yet.
 
@@ -611,7 +612,7 @@ tests/test_ir_bridge.sh               regression test for the IR bridge files, l
 tests/test_uniperf_perf2_fix.sh       regression test for the donor perf2/uniperf/qnextgen extraction labels/policy
 tests/test_hw_codec_fix.sh            regression test for the HWCodecFix codec ranking, donor variant discovery, labels and fail-loud checks
 tests/test_cpulevel_preserve.sh       regression test for keeping the donor cpulevel/gpulevel props through prop_merge/props_effective
-tests/test_ydos_branding.sh           regression test for the always-on Xiaomi YDOS logo overlay
+tests/test_ydos_branding.sh           regression test for the always-on HyperYDOS logo overlay
 tests/test_default_apps.sh            regression test for default Gboard / YouTube / YouTube Music + default system APKs installs with no workflow option
 tests/test_framework_sigpatch.sh      regression test for the build-time framework signature bypass smali patcher
 tests/test_systemui_plugin.sh         regression test for HyperOS 3/4 MIUISystemUIPlugin selection and default install
@@ -626,8 +627,8 @@ scripts/apk_static_lib.py            reads static shared library info (Trichrome
 scripts/apk_shared_libs.py           finds 64-bit-only multiArch shared-library APKs (A17 fallback)
 scripts/apk_bundle.py                unpacks an .apkm/.apks/.xapk bundle (base + splits)
 scripts/rom_branding.py              finds "by xiaomi.eu" in app resources and builds the overlay that renames it
-scripts/ydos_branding.py             builds the Xiaomi YDOS About phone logo overlay source from the donor Settings drawables
-scripts/ydos_logo.xml                "Xiaomi YDOS" vector logo (with the small "By Yudharn" subtitle) used by the always-on branding
+scripts/ydos_branding.py             builds the HyperYDOS About phone logo overlay source from the donor Settings drawables
+scripts/ydos_logo.xml                "HyperYDOS" vector logo (with the small "By Yudharn" subtitle) used by the always-on branding
 scripts/apk_perms.py                 lists the permissions an APK asks for (builds the privapp allowlist)
 scripts/update-binary.in             fallback installer (when not using the base META-INF)
 debloat_packages.txt                 the debloat list

@@ -67,6 +67,7 @@ GBOARD_APK=${GBOARD_APK:-https://github.com/yudharn/YouTube-Patched/releases/dow
 GBOARD_DIR=${GBOARD_DIR:-product/app/LatinImeGoogle}
 GBOARD_PACKAGE=${GBOARD_PACKAGE:-com.google.android.inputmethod.latin}   # package expected from GBOARD_APK
 ZIP_LEVEL=${ZIP_LEVEL:-1}
+ROM_VERSION=${ROM_VERSION:-}               # optional suffix for the output zip/artifact name (e.g. v1 -> ...-v1.zip)
 KEEP_DOWNLOADS=${KEEP_DOWNLOADS:-false}
 DEBLOAT_PACKAGES_FILE=${DEBLOAT_PACKAGES_FILE:-}   # default: <repo>/debloat_packages.txt
 DEBLOAT_PRESET=${DEBLOAT_PRESET:-none}     # none | safe (= + remove every data-app)
@@ -2272,6 +2273,18 @@ installer_no_wipe() { # pkg
     fi
 }
 
+# rom_zip_name <port_version> <date stamp>: output zip / artifact name.
+# The optional ROM_VERSION (workflow input rom_version) is appended as -<version>.
+rom_zip_name() {
+    local ver=${ROM_VERSION:-}
+    if [[ -n $ver ]]; then
+        if [[ ! $ver =~ ^[A-Za-z0-9._-]+$ || $ver == *..* ]]; then
+            die "ROM_VERSION '$ver' is not filename-safe (use letters, digits, . _ - only)"
+        fi
+    fi
+    printf 'HyperYDOS_%s_%s_port_%s%s\n' "$1" "$TARGET_DEVICE" "$2" "${ver:+-$ver}"
+}
+
 # use the base ROM META-INF as-is, then check every file the installer references is in the package
 # installer_branding <pkg> <version>: "by $ROM_AUTHOR" banner at the start & end of the updater-script (edify ui_print)
 installer_branding() {
@@ -2283,10 +2296,10 @@ installer_branding() {
     tmp="$us.new"
     {
         printf 'ui_print(" ");\nui_print("==========================================");\n'
-        printf 'ui_print(" HyperOS %s port for %s");\nui_print(" by %s");\n' "$ver" "$TARGET_DEVICE" "$who"
+        printf 'ui_print(" HyperYDOS %s port for %s");\nui_print(" by %s");\n' "$ver" "$TARGET_DEVICE" "$who"
         printf 'ui_print("==========================================");\nui_print(" ");\n'
         cat "$us"
-        printf '\nui_print(" ");\nui_print("- Done. HyperOS port by %s");\n' "$who"
+        printf '\nui_print(" ");\nui_print("- Done. HyperYDOS port by %s");\n' "$who"
     } > "$tmp"
     mv -f "$tmp" "$us"
     ok "installer: banner 'by $who' added to the updater-script"
@@ -2597,7 +2610,7 @@ main() {
     remove_updater
     if donor_is_eu; then eu_fixes; fi
     rom_branding   # "by xiaomi.eu" in About phone -> "by $ROM_AUTHOR" (empty ROM_AUTHOR = disabled)
-    ydos_branding  # always on: About phone logo "Xiaomi YDOS"
+    ydos_branding  # always on: About phone logo "HyperYDOS"
     launcher_home_fix # base POCO brand vs donor launcher: Recents/overview (issue #2)
     rm -rf "${B_FS:?}/product" "$B_FS/config/product_"*
     rm -f "$B_IMG/product.img"
@@ -2703,7 +2716,7 @@ main() {
     installer_no_wipe "$pkg"
     local stamp name
     stamp=$(date +%Y%m%d)
-    name="HyperOS_${port_ver}_${TARGET_DEVICE}_port_${stamp}"
+    name=$(rom_zip_name "$port_ver" "$stamp")
     {
         echo "device=$TARGET_DEVICE"; echo "donor=$donor"; echo "port_version=$port_ver"
         echo "port_partitions=$PORT_PARTITIONS"; echo "ext4_partitions=$EXT4_PARTITIONS"

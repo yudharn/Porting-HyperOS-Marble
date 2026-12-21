@@ -2,7 +2,7 @@
 
 ## YDOS branding is a license condition - do not remove it
 
-This repository ships the "Xiaomi YDOS" About phone branding: the
+This repository ships the "HyperYDOS" About phone branding: the
 `YdosSettingsOverlay.apk` logo overlay, `scripts/ydos_branding.py`,
 `scripts/ydos_logo.xml`, `scripts/apk_logo_patch.py` and the YDOS artwork.
 It is not a cosmetic option: `LICENSE.txt` ("Additional branding condition
