@@ -30,6 +30,8 @@ com.google.ar.lens                            | AR Lens
 com.google.android.gms.supervision            | Family Link / parental controls
 com.google.android.safetycore                 | SafetyCore (sensitive image scanner)
 com.google.android.contactkeys               | Key Verifier
+com.google.android.videos                    | Google TV / Play Movies
+com.google.android.marvin.talkback            | TalkBack (accessibility; removed by request)
 com.android.email
 
 # Optional Google apps - some features are lost, remove the '#' if you want them:
@@ -60,6 +62,10 @@ com.miui.hybrid                               | Quick Apps
 com.miui.hybrid.accessory                     | Quick Apps service
 com.mi.global.bbs                             | Mi Community
 com.xiaomi.mipicks                            | GetApps (Xiaomi app store)
+com.xiaomi.smarthome                          | Mi Home
+com.miui.mishare.connectivity                 | Mi Share
+MiShare                                      | Mi Share
+com.xiaomi.joyose                             | Joyose
 com.miui.newhome                              | Mi Feed / recommendation content
 com.miui.virtualsim                           | Virtual SIM
 com.miui.systemAdSolution                     | System Ads
@@ -184,14 +190,10 @@ product/data-app/MiMediaEditor
 !product/priv-app/MIUIAICR                   | AI (text/image recognition)
 !product/priv-app/MIUIAccessibility          | accessibility
 !com.miui.accessibility                      | accessibility
-!com.google.android.marvin.talkback          | TalkBack (accessibility)
 !com.google.android.accessibility.switchaccess | Switch Access (accessibility)
 !SwitchAccess                                | Switch Access (accessibility)
 !com.miui.gallery                            | Gallery
 !HyperGalleryPluginCn                        | Gallery plugin
 !com.xiaomi.calendar                         | Global Calendar
 !MiuiCalendarGlobal                          | Global Calendar
-!com.miui.mishare.connectivity               | Mi Share
-!MiShare                                     | Mi Share
 !com.duokan.phone.remotecontroller           | IR Remote
-!com.xiaomi.joyose                           | Joyose (donor copy kept)
