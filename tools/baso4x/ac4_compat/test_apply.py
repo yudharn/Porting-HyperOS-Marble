@@ -10,8 +10,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tools.ac4_compat import apply as ac4_apply
-from tools.ac4_compat.apply import CompatError, apply_compat
+from tools.baso4x.ac4_compat import apply as ac4_apply
+from tools.baso4x.ac4_compat.apply import CompatError, apply_compat
 
 
 SOURCE_SONAME = b"libstagefright_soft_ac4dec.so"

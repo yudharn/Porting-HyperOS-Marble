@@ -195,6 +195,7 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `HW_CODEC_STOCK_VARIANT` | empty | stock codec XML suffix new variants are copied from (`--stock-variant`). Empty = auto; marble defaults to `_ukee`, the device's runtime variant. Set it when a base vendor ships several SoC variants and the auto choice would copy the wrong one. Environment only |
 | `DISPLAY_FRAME_UNLOCK` | `false` | `true` writes the SurfaceFlinger frame-limit props (idle/touch/display timers pinned, content detection off, 120 Hz display props) into `product/etc/build.prop`. Smoother, but keeps the GPU busy and uses more battery. Environment only |
 | `VNDK_FALLBACK_DIR` | `prebuilts/vndk` | where `vndk_compat` looks for a `com.android.vndk.vNN.apex` when the base ROM does not ship the version the vendor links against. The base ROM is always preferred |
+| `NATIVE_MARBLE_TOOLS` | `auto` | runs the native marble tools from `tools/baso4x` when the toolchain is available: the Bluetooth Audio AIDL bridge (needs NDK r27d, Rust with the `aarch64-linux-android` target, and 7z) and the Dolby AC-4 OMX compatibility layer (needs NDK r27d). The port workflow installs all of it. `true` fails when the toolchain is missing, `false` skips both. Environment only |
 | `IORAPD` | `auto` | `persist.sys.stability.PrereadEnable`: `auto` sets it to `false` for Android 17 (API 37) donors so `iorapd` does not crash-loop, `off` sets `false` for every donor, `keep` leaves the donor value. The workflow input `iorapd` sets this |
 | `MATERIAL_PROPS` | `auto` | writes the HyperOS 4 material props (`persist.sys.background_blur_*`, `persist.sys.advanced_visual_release`, `persist.sys.bionic_material_supported`) into `product/etc/build.prop`: `auto` only for Android 16+ donors with a blur-capable base, `true` always, `false` off. The workflow input `material_props` sets this |
 | `CRAFTY_PROPS` | `off` | optional CraftyOS RC1.0 props from issue #9: `off` leaves the build unchanged, `true` applies only the safe subset (scheduler/affinity/minfree, perf HAL/input boost, audio HIFI/offload, haptics) and never the not-recommended/risky props (privapp=log, debug.*, thermal limit, density 440, hibernate, display cwb/svi, safemedia bypass, SF timers, branding). The workflow input `crafty_props` sets this |
@@ -627,14 +628,14 @@ prebuilts/default_apps/              default system APKs (launcher HyperOS 3/4, 
 prebuilts/zk_thermal/               ZK PerApp Thermal V2 services.jar smali (THERMAL_PER_APP=off|true, default off)
 prebuilts/lunaris_dolby/             Lunaris Dolby Atmos APK + privapp/hiddenapi allowlists (LUNARIS_DOLBY=off|true, default off)
 prebuilts/vndk/                     com.android.vndk.v32 APEX fallback for VNDK_FALLBACK_DIR
-tools/baso4x/                       native marble tools from BaSO4X/marble_rom_build (AC-4 OMX, vibrator alias, Bluetooth Audio AIDL bridge)
+tools/baso4x/                       native marble tools from BaSO4X/marble_rom_build (AC-4 OMX, Bluetooth Audio AIDL bridge)
 devices/marble/                      marble-specific files
 ```
 
 ## Credits
 
 - [toraidl/hyperos_port](https://github.com/toraidl/hyperos_port) and [toraidl/HyperOS-Port-Python](https://github.com/toraidl/HyperOS-Port-Python), the porting toolkit and references used here
-- [BaSO4X/marble_rom_build](https://github.com/BaSO4X/marble_rom_build) for the native marble tools under `tools/baso4x/` (AC-4 OMX compatibility, vibrator alias, Bluetooth Audio AIDL bridge) and the GPU/VNDK/device-feature findings integrated here
+- [BaSO4X/marble_rom_build](https://github.com/BaSO4X/marble_rom_build) for the native marble tools under `tools/baso4x/` (AC-4 OMX compatibility, Bluetooth Audio AIDL bridge) and the GPU/VNDK/device-feature findings integrated here
 - [sekaiacg/erofs-utils](https://github.com/sekaiacg/erofs-utils) for extract.erofs
 - xiaomi.eu for the marble base ROM
 - @kashis_cringey_stuffs and Mebey for the MIUISystemUIPlugin APKs (HyperOS 3 and HyperOS 4)

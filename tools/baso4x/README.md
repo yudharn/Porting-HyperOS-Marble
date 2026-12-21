@@ -10,8 +10,7 @@ permission.
 | Directory | What it does | Build requirements |
 |---|---|---|
 | `bluetooth_audio_aidl_bridge/` | Exposes the Android Bluetooth Audio AIDL V3 service on top of the legacy HIDL 2.0 software / 2.1 offload backends (FMQ PCM translation, A2DP/hearing aid, LHDC v5 companion, stale-port audio HAL isolation, audio policy patch). | Android NDK r27d, AOSP VNDK 32 prebuilts, donor Bluetooth JNI from the port ROM, Rust for the LHDC companion. Read its `README.md` before building. |
-| `ac4_compat/` | Keeps the marble vendor Dolby AC-4 OMX decoder usable on Android 15+ by renaming the verified decoder and building a small OMX wrapper. `profiles.json` binds the decoder and wrapper hashes, so the wrapper must be built with NDK r27d on an x86_64 host. | Android NDK r27d, the extracted donor vendor tree, `python3`. Run `python3 -m unittest tools/ac4_compat/test_apply.py` for the host-side tests. |
-| `vibrator_alias/` | AIDL-to-AIDL proxy that registers `IVibrator/default` and forwards to `IVibrator/vibratorfeature`, with HyperOS effect mapping (`213` task-clean -> marble `90`) and fallbacks. | Android NDK r27d. Our port already ships its own `vibrator-bridge` (`scripts/vibrator_bridge.cpp`), so this is kept as an alternative implementation. |
+| `ac4_compat/` | Keeps the marble vendor Dolby AC-4 OMX decoder usable on Android 15+ by renaming the verified decoder and building a small OMX wrapper. `profiles.json` binds the decoder and wrapper hashes, so the wrapper must be built with NDK r27d on an x86_64 host. | Android NDK r27d, the extracted donor vendor tree, `python3`. Run `python3 -m unittest tools.baso4x.ac4_compat.test_apply` for the host-side tests. |
 
 ## What this port already uses
 
@@ -28,7 +27,9 @@ The shell-level findings from the same repository are integrated in the port:
   entries (display, game, eyecare); identity/branding and network-hiding
   entries from the upstream file are deliberately not copied.
 
-The native bridges above are not started by the port by default: they need an
-NDK build (the Bluetooth one also AOSP VNDK 32 prebuilts and the donor
-Bluetooth JNI). The port already provides IR, vibrator and MiCharge bridges of
-its own.
+`bluetooth_audio_fix` and `ac4_compat_fix` run automatically when the
+toolchain is available (`NATIVE_MARBLE_TOOLS=auto`): the port workflow installs
+NDK r27d, the Rust Android target and 7z, then `port.sh` builds and installs
+both. `NATIVE_MARBLE_TOOLS=true` requires the toolchain, `false` skips them.
+The vibrator alias proxy is intentionally not included: the port already ships
+its own `vibrator-bridge` and the two would fight over `IVibrator/default`.

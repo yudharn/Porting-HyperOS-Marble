@@ -184,6 +184,11 @@ jobs:
         # The base is the preferred VNDK source; a prebuilt in
         # VNDK_FALLBACK_DIR is used when the base lacks the needed version.
         run: bash tests/test_vndk_fallback.sh
+      - name: Native marble tools wiring regression test
+        # Bluetooth Audio AIDL bridge / AC-4 OMX run automatically when the
+        # NDK toolchain is present, and are skipped (or fail loudly in true
+        # mode) otherwise.
+        run: bash tests/test_native_marble_tools.sh
       - name: Output ROM name / rom_version regression test
         # The artifact is HyperYDOS_...; the optional rom_version input appends
         # -<version> and unsafe values fail the build.

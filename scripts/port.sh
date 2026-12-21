@@ -1819,6 +1819,84 @@ hw_codec_fix() {
     ok "hw-codec: hardware decoders ranked first and codec XML variant(s) ready"
 }
 
+# ------------------------------------------------------------------ native marble tools
+# Optional tools copied from BaSO4X/marble_rom_build (tools/baso4x): they need
+# an Android NDK toolchain, plus Rust and 7z for the Bluetooth bridge.
+# auto = run when the toolchain is available, true = require it, false = skip.
+NATIVE_MARBLE_TOOLS=${NATIVE_MARBLE_TOOLS:-auto}
+
+native_marble_tools_mode() { # -> 0 = enabled or auto, 1 = disabled; dies on an invalid value
+    case ${NATIVE_MARBLE_TOOLS,,} in
+        false|0|no|off) return 1 ;;
+        auto|true|1|yes) return 0 ;;
+        *) die "NATIVE_MARBLE_TOOLS=${NATIVE_MARBLE_TOOLS} is invalid (auto, true or false)" ;;
+    esac
+}
+
+# Bluetooth Audio AIDL bridge (A17 framework -> legacy HIDL backend), including
+# the LHDC v5 companion, the stale-port audio HAL and the audio policy patch.
+# Builds from tools/baso4x/bluetooth_audio_aidl_bridge/rom_integration.
+bluetooth_audio_fix() {
+    local logf="$WORK/bluetooth_audio.log" line cargo seven
+    native_marble_tools_mode || { log "bt-audio: skipped (NATIVE_MARBLE_TOOLS=$NATIVE_MARBLE_TOOLS)"; return 0; }
+    if [[ ! -f $P_FS/system/system/apex/com.android.bt.apex ]]; then
+        log "bt-audio: the donor has no system/apex/com.android.bt.apex, skipped"; return 0
+    fi
+    if [[ ! -f $B_FS/vendor/etc/audio/sku_ukee_qssi/audio_policy_configuration.xml ]]; then
+        log "bt-audio: the marble vendor has no sku_ukee_qssi audio policy, skipped"; return 0
+    fi
+    if [[ -z ${ANDROID_NDK:-} || ! -d ${ANDROID_NDK:-} ]]; then
+        if is_true "$NATIVE_MARBLE_TOOLS"; then die "bt-audio: ANDROID_NDK is required (NATIVE_MARBLE_TOOLS=true)"; fi
+        log "bt-audio: skipped (ANDROID_NDK not set)"; return 0
+    fi
+    cargo=$(command -v "${CARGO:-cargo}" 2>/dev/null || true)
+    if [[ -n ${SEVEN_ZIP:-} ]]; then
+        seven=$(command -v "$SEVEN_ZIP" 2>/dev/null || true)
+    else
+        seven=$(command -v 7zz 2>/dev/null || command -v 7z 2>/dev/null || true)
+    fi
+    if [[ -z $cargo || -z $seven ]]; then
+        if is_true "$NATIVE_MARBLE_TOOLS"; then
+            die "bt-audio: cargo and 7z are required (cargo=${cargo:-missing} 7z=${seven:-missing})"
+        fi
+        log "bt-audio: skipped (cargo/7z not available)"; return 0
+    fi
+    if ! bash "$SCRIPT_DIR/../tools/baso4x/bluetooth_audio_aidl_bridge/rom_integration/build_and_install.sh" \
+            "$ANDROID_NDK" "$cargo" "$seven" "$B_FS" "$P_FS/system/system" "$P_FS/config" \
+            "$TARGET_DEVICE" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "bt-audio: Bluetooth Audio AIDL bridge install failed (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "bt-audio: $line"; done < "$logf"
+    ok "bt-audio: Bluetooth Audio AIDL bridge installed"
+}
+
+# Dolby AC-4 OMX compatibility: keep the marble vendor decoder usable on the
+# newer framework. Builds from tools/baso4x/ac4_compat.
+ac4_compat_fix() {
+    local logf="$WORK/ac4_compat.log" line sdk
+    native_marble_tools_mode || { log "ac4: skipped (NATIVE_MARBLE_TOOLS=$NATIVE_MARBLE_TOOLS)"; return 0; }
+    if [[ ! -f $B_FS/vendor/lib/libstagefright_soft_ac4dec.so ]]; then
+        log "ac4: the marble vendor has no AC-4 decoder, skipped"; return 0
+    fi
+    if [[ -z ${ANDROID_NDK:-} || ! -d ${ANDROID_NDK:-} ]]; then
+        if is_true "$NATIVE_MARBLE_TOOLS"; then die "ac4: ANDROID_NDK is required (NATIVE_MARBLE_TOOLS=true)"; fi
+        log "ac4: skipped (ANDROID_NDK not set)"; return 0
+    fi
+    sdk=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
+    if [[ ! $sdk =~ ^[0-9]+$ ]]; then
+        if is_true "$NATIVE_MARBLE_TOOLS"; then die "ac4: cannot read the donor SDK from system/system/build.prop"; fi
+        log "ac4: skipped (donor SDK unknown)"; return 0
+    fi
+    if ! bash "$SCRIPT_DIR/../tools/baso4x/ac4_compat/build.sh" \
+            "$ANDROID_NDK" "$B_FS/vendor" "$sdk" "$TARGET_DEVICE" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "ac4: AC-4 compatibility install failed (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "ac4: $line"; done < "$logf"
+    ok "ac4: Dolby AC-4 decoder kept with the compatibility wrapper"
+}
+
 # Label the marble IR AIDL bridge (devices/marble/vendor): the stock vendor
 # policy already allows hal_ir_default to register hal_ir_service and use
 # /dev/ir_spi, so only the vendor fs_config/file_contexts entries are needed;
@@ -2583,6 +2661,8 @@ main() {
     qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
     gpu_stability_fix  # KGSL preemption off + Vulkan property rule (optional 120 Hz frame-limit props)
     hw_codec_fix  # HWCodecFix v1.7: patch vendor codec XMLs + create the requested variant XML(s)
+    bluetooth_audio_fix  # BT Audio AIDL bridge + LHDC v5 (needs NDK, Rust, 7z)
+    ac4_compat_fix  # Dolby AC-4 OMX compatibility (needs NDK)
     # The donor vendor/odm images were only a source for hw_codec_fix; the port
     # keeps the base vendor/odm partitions, so drop the temporary donor images.
     if ! in_list vendor "$PORT_PARTITIONS"; then rm -f "$P_IMG/vendor.img"; fi
