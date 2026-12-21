@@ -83,6 +83,27 @@ check "base GmsCore not copied" test ! -e "$port/product/priv-app/GmsCoreGoogle"
 check "donor sidecar kept" test -f "$port/product/priv-app/GmsCore/AndroidPlatformServices.apk"
 check "donor APEX kept" test -f "$port/product/apex/com.google.android.gmssystem.prodvic.apex"
 
+# --- report_google() must count the APEX GMS too (it only listed APK folders
+#     before, so a perfectly healthy APEX donor got a false "gms missing" warning)
+report_port="$work/report_port"; cp -a "$port" "$report_port"
+mkdir -p "$work/report_work"
+(
+    set -u
+    SCRIPT_DIR="$tools"
+    P_FS="$report_port"; WORK="$work/report_work"
+    log() { echo "$*"; }
+    warn() { echo "warn: $*"; }
+    # shellcheck disable=SC2048,SC2086  # intentional word split
+    in_list() { local x=$1 i; shift; for i in $*; do [[ $i == "$x" ]] && return 0; done; return 1; }
+    source "$repo/scripts/port_gms.sh"
+    eval "$(sed -n '/^report_google()/,/^}/p' "$repo/scripts/port.sh")"
+    report_google
+) > "$work/report.out" 2>&1 || true
+check "report_google does not claim APEX GMS is missing" \
+    bash -c "! grep -q 'com.google.android.gms missing' '$work/report.out'"
+check "report_google lists the APEX GMS" \
+    grep -q 'com.google.android.gms.*product/apex/com.google.android.gmssystem.prodvic.apex' "$work/report.out"
+
 # --- donor without APEX and without GMS -> base GMS still copied (existing behaviour)
 port2="$work/port_noapex"; make_donor "$port2" 0
 run_gms "$port2" "$base" "$work/w_noapex" "$work/noapex.out"

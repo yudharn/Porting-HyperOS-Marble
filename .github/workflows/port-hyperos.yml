@@ -118,7 +118,7 @@ on:
         default: "https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/Camera_6.7.000070.0.apk"
         type: string
       gallery_apk_url:
-        description: "MiuiGallery APK URL. Empty = keep the donor Gallery"
+        description: "MiuiGallery APK URL. Empty = HyperOS 4 donors use the project's default Gallery, older donors keep the donor Gallery"
         required: false
         default: ""
         type: string

@@ -44,6 +44,7 @@ check "empty Gallery/MediaEditor URLs not checked" \
 
 # Orchestration: all three defaults installed without options
 WORK="$work/apps_work"
+P_FS="$work/port_fs"; mkdir -p "$P_FS"
 apps_install() { printf 'INSTALL %s|%s|%s|%s\n' "$1" "$2" "$3" "$4"; }
 apps_from_url > "$work/apps.out"
 check "YouTube installed by default" \
@@ -56,6 +57,43 @@ check "gallery/mediaeditor skipped when empty" \
 APPS_FROM_URL=false apps_from_url > "$work/apps-off.out"
 check "APPS_FROM_URL=false disables URL installs" \
     bash -c "! grep -q '^INSTALL ' '$work/apps-off.out'"
+
+# ------------------------------------------------------------------ Gallery default for HyperOS 4
+# HyperOS 4 donors always get the project's modded global Gallery; HyperOS 3
+# donors keep theirs, and an explicit GALLERY_APK still wins.
+eval "$(sed -n '/^get_prop()/,/^}/p' "$repo/scripts/port.sh")"
+GALLERY_OS4_APK="https://example.invalid/Gallery-os4.apk"
+mkdir -p "$P_FS/system/system"
+printf 'ro.mi.os.version.name=OS4.0.100.1.XPICNXM\n' > "$P_FS/system/system/build.prop"
+apps_from_url > "$work/gallery-os4.out" 2>&1
+check "HyperOS 4 donor installs the default Gallery" \
+    grep -qxF "INSTALL gallery|com.miui.gallery|$GALLERY_OS4_APK|product/priv-app/MiuiGallery" "$work/gallery-os4.out"
+check "HyperOS 4 default Gallery URL checked" \
+    grep -qF "CHECK GALLERY_OS4_APK $GALLERY_OS4_APK" "$work/gallery-os4.out"
+check "HyperOS 4 default Gallery logged" \
+    grep -q 'HyperOS 4 donor -> default Gallery' "$work/gallery-os4.out"
+
+GALLERY_APK="https://example.invalid/Gallery-custom.apk" apps_from_url > "$work/gallery-custom.out" 2>&1
+check "explicit GALLERY_APK overrides the HyperOS 4 default" \
+    grep -qxF "INSTALL gallery|com.miui.gallery|https://example.invalid/Gallery-custom.apk|product/priv-app/MiuiGallery" "$work/gallery-custom.out"
+check "explicit GALLERY_APK is used once" \
+    test "$(grep -c '^INSTALL gallery|' "$work/gallery-custom.out")" -eq 1
+# shellcheck disable=SC2034  # read by the sourced gallery_source/apps_from_url
+GALLERY_APK=""
+printf 'ro.mi.os.version.name=OS3.0.30.0.XEQCNXM\n' > "$P_FS/system/system/build.prop"
+apps_from_url > "$work/gallery-os3.out" 2>&1
+check "HyperOS 3 donor keeps the donor Gallery" \
+    bash -c "! grep -q '^INSTALL gallery|' '$work/gallery-os3.out'"
+
+printf 'ro.mi.os.version.name=OS4.0.100.1.XPICNXM\n' > "$P_FS/system/system/build.prop"
+if ( # shellcheck disable=SC2034  # read by the sourced apps_from_url
+     apps_install() { APPS_INSTALL_SKIPPED=1; }; apps_from_url > "$work/gallery-fail.out" 2>&1 ); then
+    echo "FAIL: unusable HyperOS 4 default Gallery fails loudly"; fail=1
+else
+    echo "ok: unusable HyperOS 4 default Gallery fails loudly"
+fi
+check "Gallery failure names the default Gallery" \
+    grep -q 'Gallery: the HyperOS 4 default Gallery could not be installed' "$work/gallery-fail.out"
 
 # add_gboard(): installs the APK, extracts native libs, removes duplicate package copies
 python3 - "$work/fake_gboard.apk" <<'PY'

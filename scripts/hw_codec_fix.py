@@ -37,9 +37,9 @@ Variant names are resolved from three sources:
      media_codecs*.xml names), because the donor framework may enforce the
      suffix its own vendor shipped; the vendor/odm images are read directly
      (EROFS/ext4) without unpacking the whole partition;
-  3. a fallback scan of donor binaries for `_xxx_skuN` and
-     `media_codecs*_xxx.xml` strings, for a framework that enforces a suffix
-     not present in any property or XML filename.
+  3. a fallback scan of donor binaries for `_xxx_skuN` strings, for a
+     framework that enforces a suffix not present in any property or XML
+     filename.
 
 Existing rank attributes on the patched lines are removed first, so running
 the patch twice gives the same result. A malformed file (duplicate rank in
@@ -80,10 +80,9 @@ SW_TARGET = re.compile(r'(<MediaCodec name="c2\.android\.[a-z0-9]+\.decoder" typ
 RANK = re.compile(r'\s+rank="[0-9]+"')
 DUP_RANK = re.compile(r'rank="[0-9]+"[^>]*rank="')
 
-# Donor binary string fallback: `_canoe_sku3` style suffixes and full
-# media_codecs/performance filenames embedded in framework/native binaries.
+# Donor binary string fallback: `_canoe_sku3` style suffixes embedded in
+# framework/native binaries.
 BIN_SKU_RE = re.compile(rb"_[A-Za-z0-9]+_sku[0-9]+")
-BIN_XML_RE = re.compile(rb"media_codecs(?:_performance)?(_[A-Za-z0-9][A-Za-z0-9_.-]*)\.xml")
 
 # Candidate subdirectories inside a donor partition worth scanning for the
 # enforced variant string. Apps/media/data are deliberately not walked.
@@ -433,12 +432,6 @@ def variants_from_blob(blob, found):
         suffix = m.group(0).decode("ascii", "ignore")
         if valid_suffix(suffix):
             found.add(suffix)
-    for m in BIN_XML_RE.finditer(blob):
-        suffix = m.group(1).decode("ascii", "ignore")
-        if suffix.endswith("_vendor"):
-            suffix = suffix[:-len("_vendor")]
-        if valid_suffix(suffix):
-            found.add(suffix)
 
 
 def scan_binary_file(path, scanner_state):
@@ -516,7 +509,7 @@ def scan_binary_roots(roots, label, scanner_state=None):
             if scanner_state["left"] <= 0:
                 break
     if found:
-        print("hw-codec: donor %s binaries mention codec variant(s): %s"
+        print("hw-codec: %s binaries mention codec variant(s): %s"
               % (label, ", ".join(sorted(found))))
     return found
 
@@ -824,6 +817,19 @@ def runtime_etc_pattern(filename):
     return "/(vendor|system/vendor)/etc/" + re.escape(filename)
 
 
+def included_main_variants(etc):
+    """Variant names included by media_codecs.xml, in include order."""
+    path = os.path.join(etc, "media_codecs.xml")
+    if not os.path.isfile(path):
+        return []
+    out = []
+    for m in re.finditer(r'<Include[^>]*\bhref="([^"]+)"', read_text(path)):
+        variant = variant_from_main_filename(os.path.basename(m.group(1)))
+        if variant:
+            out.append(variant)
+    return out
+
+
 def find_stock_main(etc, bprops, requested_variant):
     if CODECS_PROP in bprops:
         v = bprops[CODECS_PROP]
@@ -833,19 +839,45 @@ def find_stock_main(etc, bprops, requested_variant):
             return v, p
     target_name = main_name(requested_variant)
     cands = scan_main_variants(etc, exclude={target_name})
-    if len(cands) == 1:
+    generic = os.path.join(etc, "media_codecs.xml")
+    if os.path.isfile(generic):
+        cands.append(("", generic))
+    # Only XMLs with real hardware decoder entries can be the source: the
+    # stock vendor ships many platform/audio variants and some are includes.
+    usable = []
+    for suffix, path in cands:
+        try:
+            hw = len(HW_LINE.findall(read_text(path)))
+        except OSError:
+            continue
+        if hw:
+            usable.append((suffix, path, hw))
+    if not usable:
+        raise SystemExit("hw-codec: no hardware decoder entries found in any stock vendor "
+                         "codec XML (candidates: %s; set %s or check the base ROM vendor files)"
+                         % (", ".join(s or "(generic)" for s, _ in cands) or "-", CODECS_PROP))
+    includes = included_main_variants(etc)
+    platform = bprops.get("ro.board.platform", "")
+
+    def score(item):
+        suffix, _path, hw = item
+        return (
+            1 if suffix in includes else 0,
+            1 if platform and suffix == "_" + platform else 0,
+            1 if "dolby" not in suffix and "audio" not in suffix else 0,
+            hw,
+            suffix,
+        )
+
+    best = max(usable, key=score)
+    if len(usable) > 1:
+        print("hw-codec: multiple stock vendor codec XML variants with hardware decoders "
+              "(%s), using %s" % (", ".join(s or "(generic)" for s, _, _ in usable),
+                                  best[0] or "(generic)"))
+    else:
         print("hw-codec: %s missing or unset, using the stock variant %s"
-              % (target_name, cands[0][0]))
-        return cands[0]
-    if len(cands) == 0:
-        generic = os.path.join(etc, "media_codecs.xml")
-        if os.path.isfile(generic):
-            return "", generic
-        raise SystemExit("hw-codec: cannot find the stock vendor codec XML "
-                         "(expected %s or media_codecs.xml; set %s or check the base ROM vendor files)"
-                         % (target_name, CODECS_PROP))
-    raise SystemExit("hw-codec: ambiguous stock vendor codec XML variants (%s); cannot choose source"
-                     % ", ".join(suffix for suffix, _ in cands))
+              % (target_name, best[0] or "(generic)"))
+    return best[0], best[1]
 
 
 def find_stock_perf(etc, bprops, stock_codecs_variant, requested_variant):
@@ -864,8 +896,11 @@ def find_stock_perf(etc, bprops, stock_codecs_variant, requested_variant):
     if len(cands) == 1:
         return cands[0]
     if len(cands) > 1:
-        raise SystemExit("hw-codec: ambiguous stock vendor performance XML variants (%s); "
-                         "cannot choose source" % ", ".join(v for v, _ in cands))
+        platform = bprops.get("ro.board.platform", "")
+        pref = [c for c in cands if c[0] == "_" + platform] or cands
+        print("hw-codec: multiple stock performance XML variants (%s), using %s"
+              % (", ".join(v for v, _ in cands), pref[0][0]))
+        return pref[0]
     return None, None
 
 
@@ -918,6 +953,9 @@ def main(argv):
     main_targets = ordered_unique([eff_codecs] + sorted(donor_main))
     perf_targets = ordered_unique(
         [eff_perf] + sorted(donor_perf | donor_main))
+    # Variant XMLs the base vendor already ships: a target among these is not
+    # donor evidence (the fail-loud check below must not count it).
+    base_variant_names = {v for v, _ in scan_main_variants(etc)} | {""}
 
     created = []   # (dst rel, src rel)
     created_main = []
@@ -993,14 +1031,21 @@ def main(argv):
                 print("hw-codec: %s: %d hardware decoder(s) ranked 1 (earlier search path)"
                       % (label, n))
 
-    # 2. Patch variant vendor include XMLs and the generic fallback XML.
+    # 2. Patch every main codec XML (platform variants, vendor includes, ...)
+    #    so whichever one the stock framework picks is ranked too.
     for name in sorted(os.listdir(etc)):
         if name.startswith("media_codecs_performance"):
             continue
-        path = os.path.join(etc, name)
-        if not (name.startswith("media_codecs") and name.endswith("_vendor.xml")):
+        is_vendor_helper = name.startswith("media_codecs") and name.endswith("_vendor.xml")
+        if variant_from_main_filename(name) is None and not is_vendor_helper:
             continue
+        path = os.path.join(etc, name)
         if os.path.realpath(path) in patched:
+            continue
+        try:
+            if not HW_LINE.search(read_text(path)):
+                continue
+        except OSError:
             continue
         n = patch_once(path, HW_LINE, HW_TARGET, 1, name, fail_zero=False)
         if n:
@@ -1052,7 +1097,7 @@ def main(argv):
     except ValueError:
         a17 = False
     stock_variants = {stock_variant or "", ""}
-    main_donor_specific = set(main_targets) - stock_variants
+    main_donor_specific = set(main_targets) - base_variant_names
     if a17 and not created_main and not main_donor_specific:
         print("hw-codec: no donor-specific or new codec XML variant was created "
               "(only stock variant(s): %s) -> refusing to pack an Android 17 build "

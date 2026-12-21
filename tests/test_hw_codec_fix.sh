@@ -483,6 +483,68 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 17. Multiple stock vendor XML variants (no ro.media.xml_variant.codecs):
+#     choose deterministically instead of failing the build. The platform
+#     variant wins over other hardware-bearing ones.
+root17="$work/b17"
+port17="$work/p17"
+make_base "$root17"
+sed -i '/ro.media.xml_variant.codecs=/d' "$root17/vendor/build.prop"
+printf 'ro.board.platform=taro\n' >> "$root17/vendor/build.prop"
+cat > "$root17/vendor/etc/media_codecs_taro.xml" <<'EOF'
+<MediaCodecs>
+    <Decoders>
+        <MediaCodec name="c2.qti.avc.decoder" type="video/avc" />
+    </Decoders>
+</MediaCodecs>
+EOF
+printf 'vendor/etc/media_codecs_taro.xml 0 0 0644\n' >> "$root17/config/vendor_fs_config"
+printf '/vendor/etc/media_codecs_taro\\.xml u:object_r:vendor_configs_file:s0\n' \
+    >> "$root17/config/vendor_file_contexts"
+mkdir -p "$port17/system/system"
+printf 'ro.media.xml_variant.codecs=_canoe_sku3\n' > "$port17/system/system/build.prop"
+check "ambiguous stock variants are resolved" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble '$root17' '$port17' >'$work/ambiguous.out' 2>&1"
+check "platform variant chosen from multiple stock variants" \
+    grep -q 'using _taro' "$work/ambiguous.out"
+check "ambiguous case no longer aborts" \
+    bash -c "! grep -q 'ambiguous stock' '$work/ambiguous.out'"
+check "ambiguous case creates the donor variant" \
+    test -f "$root17/vendor/etc/media_codecs_canoe_sku3.xml"
+
+# ---------------------------------------------------------------------------
+# 18. media_codecs.xml includes a variant: that included XML is the stock
+#     source even when another platform variant exists.
+root18="$work/b18"
+port18="$work/p18"
+make_base "$root18"
+sed -i '/ro.media.xml_variant.codecs=/d' "$root18/vendor/build.prop"
+printf 'ro.board.platform=taro\n' >> "$root18/vendor/build.prop"
+cat > "$root18/vendor/etc/media_codecs.xml" <<'EOF'
+<MediaCodecs>
+    <Include href="media_codecs_included.xml" />
+</MediaCodecs>
+EOF
+cat > "$root18/vendor/etc/media_codecs_included.xml" <<'EOF'
+<MediaCodecs>
+    <Decoders>
+        <MediaCodec name="c2.qti.avc.decoder" type="video/avc" />
+    </Decoders>
+</MediaCodecs>
+EOF
+cp "$root17/vendor/etc/media_codecs_taro.xml" "$root18/vendor/etc/"
+printf 'vendor/etc/media_codecs_included.xml 0 0 0644\nvendor/etc/media_codecs_taro.xml 0 0 0644\n' \
+    >> "$root18/config/vendor_fs_config"
+printf '/vendor/etc/media_codecs_included\\.xml u:object_r:vendor_configs_file:s0\n/vendor/etc/media_codecs_taro\\.xml u:object_r:vendor_configs_file:s0\n' \
+    >> "$root18/config/vendor_file_contexts"
+mkdir -p "$port18/system/system"
+printf 'ro.media.xml_variant.codecs=_canoe_sku3\n' > "$port18/system/system/build.prop"
+check "included stock variant case succeeds" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble '$root18' '$port18' >'$work/included.out' 2>&1"
+check "XML included by media_codecs.xml is preferred" \
+    grep -q 'using _included' "$work/included.out"
+
+# ---------------------------------------------------------------------------
 # wiring in port.sh
 check "port.sh defaults HW_CODEC_FIX to true" \
     grep -q '^HW_CODEC_FIX=\${HW_CODEC_FIX:-true}' "$repo/scripts/port.sh"

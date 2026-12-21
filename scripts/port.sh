@@ -1602,8 +1602,11 @@ PY
 
 # info: Google apps present in the ported ROM (CN donor ROMs usually lack a full Play Store/GMS)
 report_google() {
-    local list core p have=""
-    list=$(python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" | awk -F'\t' '$1 ~ /^com\.google\.|^com\.android\.vending$/ {print $1"\t"$2}' | sort -u || true)
+    local idx="$WORK/google_index.tsv" list core p have=""
+    # APEX-aware index: Android 17 global donors ship GMS Core inside the
+    # com.google.android.gmssystem APEX, which a plain APK folder listing misses.
+    gms_apk_index "$P_FS" "$idx"
+    list=$(awk -F'\t' '$1 ~ /^com\.google\.|^com\.android\.vending$/ {print $1"\t"$2}' "$idx" | sort -u || true)
     for core in com.google.android.gms com.google.android.gsf com.android.vending; do
         if grep -q "^$core"$'\t' <<< "$list"; then have+=" $core"; fi
     done
@@ -2440,7 +2443,7 @@ main() {
     if [[ -n $BOOT_IMG ]]; then check_url BOOT_IMG "$BOOT_IMG"; fi
     if [[ -n $GBOARD_APK ]]; then check_url GBOARD_APK "$GBOARD_APK"; fi
     if [[ -n ${CHROME_APK:-} ]]; then check_url CHROME_APK "$CHROME_APK"; fi
-    apps_check_urls   # default YouTube/YouTube Music + GALLERY_APK / MEDIAEDITOR_APK / CAMERA_APK
+    apps_check_urls   # default YouTube/YouTube Music + GALLERY_APK / MEDIAEDITOR_APK / CAMERA_APK (GALLERY_OS4_APK is resolved later)
     group_end
 
     group_start "1/7 Base ROM ($TARGET_DEVICE)"
