@@ -118,6 +118,15 @@ check "props_effective keeps donor cpulevel=7" \
 check "props_effective keeps donor gpulevel=8" \
     grep -qx 'persist.sys.computility.gpulevel=8' "$P_FS/mi_ext/etc/build.prop"
 
+# The build log must show the final values, otherwise "no line" is indistinguishable
+# from "not applied".
+check "prop_effective log shows donor cpulevel=7" \
+    grep -qE '^KEY +persist\.sys\.computility\.cpulevel +7 ' "$WORK/prop_effective.log"
+check "prop_effective log shows donor gpulevel=8" \
+    grep -qE '^KEY +persist\.sys\.computility\.gpulevel +8 ' "$WORK/prop_effective.log"
+check "build log prints the cpulevel/gpulevel lines" \
+    bash -c "grep -q 'persist.sys.computility.cpulevel' '$work/effective2.out' && grep -q 'persist.sys.computility.gpulevel' '$work/effective2.out'"
+
 # --- no other port.sh processing step writes these keys over the donor
 check "port.sh does not set cpulevel/gpulevel anywhere" \
     bash -c "! grep -nE 'set_prop.*(cpulevel|gpulevel)|sed.*(cpulevel|gpulevel)' '$repo/scripts/port.sh' '$repo/scripts/port_extras.sh'"
