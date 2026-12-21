@@ -12,6 +12,9 @@ permission.
 | `bluetooth_audio_aidl_bridge/` | Exposes the Android Bluetooth Audio AIDL V3 service on top of the legacy HIDL 2.0 software / 2.1 offload backends (FMQ PCM translation, A2DP/hearing aid, LHDC v5 companion, stale-port audio HAL isolation, audio policy patch). | Android NDK r27d, AOSP VNDK 32 prebuilts, donor Bluetooth JNI from the port ROM, Rust for the LHDC companion. Read its `README.md` before building. |
 | `ac4_compat/` | Keeps the marble vendor Dolby AC-4 OMX decoder usable on Android 15+ by renaming the verified decoder and building a small OMX wrapper. `profiles.json` binds the decoder and wrapper hashes, so the wrapper must be built with NDK r27d on an x86_64 host. | Android NDK r27d, the extracted donor vendor tree, `python3`. Run `python3 -m unittest tools.ac4_compat.test_apply` for the host-side tests. |
 
+`vendor_sepolicy.py` is the shared CIL helper used by the Bluetooth
+bridge installation.
+
 ## What this port already uses
 
 The shell-level findings from the same repository are integrated in the port:
