@@ -101,6 +101,14 @@ com.facebook.appmanager                       | Facebook App Manager
 com.facebook.services                         | Facebook Services
 com.facebook.system                           | Facebook App Installer
 
+# ---- Added from the plain list
+com.google.android.marvin.talkback            | TalkBack
+com.miui.mishare.connectivity                 | Mi Share
+MiShare                                       | Mi Share / Quick Share
+com.xiaomi.joyose                             | Joyose (game performance/thermal profiles)
+com.google.android.videos                      | Google TV
+com.xiaomi.smarthome                          | Xiaomi Home
+
 # ============================================================================
 # APK folder names (no dots) - looked up in app/, priv-app/, data-app/
 # on every ported partition (system, system_ext, product, mi_ext).
@@ -184,14 +192,16 @@ product/data-app/MiMediaEditor
 !product/priv-app/MIUIAICR                   | AI (text/image recognition)
 !product/priv-app/MIUIAccessibility          | accessibility
 !com.miui.accessibility                      | accessibility
-!com.google.android.marvin.talkback          | TalkBack (accessibility)
 !com.google.android.accessibility.switchaccess | Switch Access (accessibility)
 !SwitchAccess                                | Switch Access (accessibility)
 !com.miui.gallery                            | Gallery
 !HyperGalleryPluginCn                        | Gallery plugin
 !com.xiaomi.calendar                         | Global Calendar
 !MiuiCalendarGlobal                          | Global Calendar
-!com.miui.mishare.connectivity               | Mi Share
-!MiShare                                     | Mi Share
 !com.duokan.phone.remotecontroller           | IR Remote
-!com.xiaomi.joyose                           | Joyose (donor copy kept)
+!com.google.android.apps.bard                 | Gemini
+!com.google.android.apps.maps                 | Google Maps
+!com.google.android.apps.photos               | Google Photos
+!com.google.android.gm                        | Gmail
+!com.google.android.youtube                   | YouTube
+!com.google.android.apps.youtube.music        | YouTube Music
