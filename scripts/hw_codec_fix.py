@@ -987,9 +987,19 @@ def main(argv):
         name = main_name(variant)
         target = os.path.join(etc, name)
         if os.path.isfile(target):
-            n = patch_once(target, HW_LINE, HW_TARGET, 1, name)
+            requested = variant == eff_codecs
+            try:
+                text = read_text(target)
+            except OSError:
+                text = ""
+            has_include = "<Include" in text
+            n = patch_once(target, HW_LINE, HW_TARGET, 1, name,
+                           fail_zero=requested and not has_include)
             if n:
                 print("hw-codec: %s: %d hardware decoder(s) ranked 1" % (name, n))
+            elif has_include:
+                print("hw-codec: %s is an include file; its included XMLs are ranked separately"
+                      % name)
         else:
             copy_file(stock_main, target, name)
             created.append(("etc/" + name, "etc/" + os.path.basename(stock_main)))

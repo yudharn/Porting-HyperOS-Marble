@@ -545,6 +545,45 @@ check "XML included by media_codecs.xml is preferred" \
     grep -q 'using _included' "$work/included.out"
 
 # ---------------------------------------------------------------------------
+# 19. A donor-discovered variant that already exists in the base without video
+#     hardware entries (an audio XML) must not abort the build.
+root19="$work/b19"
+port19="$work/p19"
+make_base "$root19"
+printf '<MediaCodecs><Decoders><MediaCodec name="c2.android.audio.decoder" type="audio/raw" /></Decoders></MediaCodecs>\n' \
+    > "$root19/vendor/etc/media_codecs_donor_audio.xml"
+printf 'vendor/etc/media_codecs_donor_audio.xml 0 0 0644\n' >> "$root19/config/vendor_fs_config"
+printf '/vendor/etc/media_codecs_donor_audio\\.xml u:object_r:vendor_configs_file:s0\n' \
+    >> "$root19/config/vendor_file_contexts"
+mkdir -p "$work/donor19/etc" "$port19/product/etc"
+printf '<MediaCodecs><Decoders><MediaCodec name="c2.qti.avc.decoder" type="video/avc" /></Decoders></MediaCodecs>\n' \
+    > "$work/donor19/etc/media_codecs_donor_audio.xml"
+printf 'ro.media.xml_variant.codecs=_canoe_sku3\n' > "$port19/product/etc/build.prop"
+check "existing non-video donor variant does not abort" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble --donor-vendor '$work/donor19' '$root19' '$port19' >'$work/nonvideo.out' 2>&1"
+check "requested variant still created" test -f "$root19/vendor/etc/media_codecs_canoe_sku3.xml"
+check "existing audio XML left unchanged" \
+    grep -q 'c2.android.audio.decoder' "$root19/vendor/etc/media_codecs_donor_audio.xml"
+
+# ---------------------------------------------------------------------------
+# 20. The requested variant already exists as an include-only XML: allowed
+#     (the included variant is ranked separately), never overwritten.
+root20="$work/b20"
+port20="$work/p20"
+make_base "$root20"
+printf '<MediaCodecs>\n    <Include href="media_codecs_ukee.xml" />\n</MediaCodecs>\n' \
+    > "$root20/vendor/etc/media_codecs_canoe_sku3.xml"
+printf 'vendor/etc/media_codecs_canoe_sku3.xml 0 0 0644\n' >> "$root20/config/vendor_fs_config"
+printf '/vendor/etc/media_codecs_canoe_sku3\\.xml u:object_r:vendor_configs_file:s0\n' \
+    >> "$root20/config/vendor_file_contexts"
+mkdir -p "$port20/product/etc"
+printf 'ro.media.xml_variant.codecs=_canoe_sku3\n' > "$port20/product/etc/build.prop"
+check "include-only requested variant succeeds" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble '$root20' '$port20' >'$work/includeonly.out' 2>&1"
+check "include-only variant is not overwritten" \
+    grep -q '<Include href="media_codecs_ukee.xml"' "$root20/vendor/etc/media_codecs_canoe_sku3.xml"
+
+# ---------------------------------------------------------------------------
 # wiring in port.sh
 check "port.sh defaults HW_CODEC_FIX to true" \
     grep -q '^HW_CODEC_FIX=\${HW_CODEC_FIX:-true}' "$repo/scripts/port.sh"
