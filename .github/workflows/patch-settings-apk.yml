@@ -182,7 +182,7 @@ jobs:
           echo "**Signing:** $SIGN_LABEL"
           echo ""
           echo "Artifacts:"
-          echo "- \`patched-settings-apk\`: Settings APK with the About phone logo swapped to Xiaomi YDOS"
+          echo "- \`patched-settings-apk\`: Settings APK with the About phone logo swapped to HyperYDOS"
           echo "- \`ydos-settings-overlay\`: YdosSettingsOverlay.apk (RRO overlay, same logo, no Settings change)"
           echo ""
           echo "Use the overlay (\`product/overlay/\`) unless the Settings APK is signed"

@@ -1,0 +1,5 @@
+service ir-bridge /vendor/bin/hw/ir-bridge
+    interface aidl android.hardware.ir.IConsumerIr/default
+    class hal
+    user system
+    group system

@@ -1,0 +1,5 @@
+service micharge-bridge /vendor/bin/hw/micharge-bridge
+    interface aidl vendor.xiaomi.hardware.micharge.IMiCharge/default
+    class hal
+    user system
+    group system

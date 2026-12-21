@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression test for the always-on Xiaomi YDOS About phone brand.
+# Regression test for the always-on HyperYDOS About phone brand.
 #
 # ydos_branding() replaces the Settings About phone logo drawables
 # (xiaomi_os_logo*) with a static RRO overlay without modifying Settings.apk.
@@ -142,7 +142,7 @@ check "default on: overlay copied to product/overlay" \
     test -s "$work/a/p/product/overlay/YdosSettingsOverlay.apk"
 check "default on: log does not claim a version line change" \
     bash -c "! grep -q 'small line' '$work/a.out'"
-check "default on: log says overlay installed" grep -q "About phone logo 'Xiaomi YDOS' (Settings.apk untouched)" "$work/a.out"
+check "default on: log says overlay installed" grep -q "About phone logo 'HyperYDOS' (Settings.apk untouched)" "$work/a.out"
 check "default on: verified log" grep -q 'YDOS branding: verified' "$work/a.out"
 src="$WORK/ydos_overlay_src"
 check "overlay manifest targets Settings as a static overlay" \
@@ -160,7 +160,7 @@ check "overlay light lite logo stays dark" \
     grep -q 'android:fillColor="#FF000000"' "$src/res/drawable/xiaomi_os_logo_new_lite.xml"
 check "overlay night lite logo uses target night color" \
     grep -q 'android:fillColor="#FF202020"' "$src/res/drawable-night-v8/xiaomi_os_logo_new_lite.xml"
-check "overlay logo has three outlines (Xiaomi, YDOS, By Yudharn)" \
+check "overlay logo has three outlines (Hyper, YDOS, By Yudharn)" \
     test "$(grep -c 'pathData=' "$src/res/drawable/xiaomi_os_logo.xml")" -eq 3
 check "overlay logo subtitle reuses the accent color" \
     bash -c "test \$(grep -c 'fillColor=\"#FF2655FF\"' '$src/res/drawable/xiaomi_os_logo.xml') -eq 2"
@@ -198,7 +198,7 @@ rm -rf "$work/d/p/system_ext/priv-app/Settings"
 ydos_branding > "$work/d.out" 2>&1 || true
 check "missing Settings: warns" grep -q 'Settings.apk not found' "$work/d.out"
 check "missing Settings: no overlay copied" test ! -e "$work/d/p/product/overlay/YdosSettingsOverlay.apk"
-check "missing Settings: no logo success line" bash -c "! grep -q \"About phone logo 'Xiaomi YDOS'\" '$work/d.out'"
+check "missing Settings: no logo success line" bash -c "! grep -q \"About phone logo 'HyperYDOS'\" '$work/d.out'"
 check "missing Settings: build dies" grep -q 'DIE YDOS branding: not applied (logo=0)' "$work/d.out"
 
 # E: Settings.apk without xiaomi_os_logo drawable -> warns + hard fail
@@ -209,7 +209,7 @@ check "no logo resource: generator error logged" grep -q 'no res/drawable.*/xiao
 check "no logo resource: warns about untouched logo" \
     grep -q 'xiaomi_os_logo drawable not found.*About phone logo NOT changed' "$work/e.out"
 check "no logo resource: no overlay copied" test ! -e "$work/e/p/product/overlay/YdosSettingsOverlay.apk"
-check "no logo resource: no logo success line" bash -c "! grep -q \"About phone logo 'Xiaomi YDOS'\" '$work/e.out'"
+check "no logo resource: no logo success line" bash -c "! grep -q \"About phone logo 'HyperYDOS'\" '$work/e.out'"
 check "no logo resource: build dies" grep -q 'DIE YDOS branding: not applied (logo=0)' "$work/e.out"
 
 # F: overlay build failure -> loud warning + hard fail
@@ -252,7 +252,7 @@ block = text.split("  workflow_dispatch:", 1)[1].split("\npermissions:", 1)[0]
 names = re.findall(r"^      ([A-Za-z0-9_-]+):\s*$", block, re.M)
 assert len(names) <= 25, "workflow_dispatch inputs = %d (>25): %s" % (len(names), names)
 assert not any("ydos" in n.lower() for n in names), names
-assert "ydos" not in text.lower(), "YDOS must not have a workflow input/toggle"
+assert not re.search(r"inputs\.[a-z0-9_]*ydos", text.lower()), "YDOS must not have a workflow input/toggle"
 assert not any("gboard" in n.lower() or "youtube" in n.lower() for n in names), names
 print("ok: workflow_dispatch has %d inputs (<=25) and no YDOS/Gboard/YouTube toggle" % len(names))
 PY

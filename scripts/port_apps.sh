@@ -7,7 +7,7 @@
 #    MIUISystemUIPlugin -> miui.systemui.plugin (HyperOS 3 or HyperOS 4 bundled APK, always installed)
 #    YOUTUBE_APK        -> com.google.android.youtube            (Morphe YouTube, always installed)
 #    YOUTUBE_MUSIC_APK  -> app.morphe.android.apps.youtube.music (Morphe YouTube Music, always installed)
-#    GALLERY_APK        -> com.miui.gallery     (empty = use the donor/base gallery)
+#    GALLERY_APK        -> com.miui.gallery     (empty = HyperOS 4 donors get GALLERY_OS4_APK, others keep the donor/base gallery)
 #    MEDIAEDITOR_APK   -> com.miui.mediaeditor (empty = not installed; debloat removes it)
 #    CAMERA_APK        -> com.android.camera   (default Camera 6.7.000070.0)
 #
@@ -28,6 +28,9 @@
 YOUTUBE_APK=${YOUTUBE_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/YouTube-21.49.128-Morphe-2.7.0-dev.4-ROOT.apk}
 YOUTUBE_MUSIC_APK=${YOUTUBE_MUSIC_APK:-https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/YouTube-Music-9.50.51-Morphe-2.7.0-dev.4-ROOT.apk}
 GALLERY_APK=${GALLERY_APK-}
+# HyperOS 4 default Gallery (the project's modded global Gallery). GALLERY_APK
+# (workflow input gallery_apk_url) still overrides it; other donors keep theirs.
+GALLERY_OS4_APK=${GALLERY_OS4_APK:-https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/Gallery-5.4.2.10-0907-global-TECHMUKUL.apk}
 MEDIAEDITOR_APK=${MEDIAEDITOR_APK-}
 CAMERA_APK=${CAMERA_APK-https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/Camera_6.7.000070.0.apk}
 APPS_FROM_URL=${APPS_FROM_URL:-true}
@@ -38,9 +41,24 @@ apps_check_urls() {
     check_url YOUTUBE_APK "$YOUTUBE_APK"
     check_url YOUTUBE_MUSIC_APK "$YOUTUBE_MUSIC_APK"
     if [[ -n $GALLERY_APK ]]; then check_url GALLERY_APK "$GALLERY_APK"; fi
+    # GALLERY_OS4_APK is only used for HyperOS 4 donors and the donor tree is not
+    # extracted yet at this point; it is checked when apps_from_url resolves it.
     if [[ -n $MEDIAEDITOR_APK ]]; then check_url MEDIAEDITOR_APK "$MEDIAEDITOR_APK"; fi
     if [[ -n $CAMERA_APK ]]; then check_url CAMERA_APK "$CAMERA_APK"; fi
     return 0
+}
+
+# gallery_source -> "<kind>|<apk URL/path>" (kind user|os4), empty = keep the donor Gallery.
+# An explicit GALLERY_APK always wins; a HyperOS 4 donor gets GALLERY_OS4_APK.
+gallery_source() {
+    local pick major
+    if [[ -n ${GALLERY_APK:-} ]]; then printf 'user|%s\n' "$GALLERY_APK"; return 0; fi
+    if pick=$(donor_hyperos_major); then
+        major=${pick%%|*}
+        if [[ $major == 4 && -n ${GALLERY_OS4_APK:-} ]]; then
+            printf 'os4|%s\n' "$GALLERY_OS4_APK"
+        fi
+    fi
 }
 
 # apps_extract_libs <apk> <dir> : native libs -> <dir>/lib/arm64 (+ arm); prints the file count
@@ -96,6 +114,8 @@ apps_install() {
     local label=$1 want=$2 url=$3 def=$4
     local src tmp kind apk pkg idx="$WORK/apps/port_index.tsv" dir name old=0 new nlib d
     local -a dirs=()
+    # Read by callers that must not silently keep the old app (HyperOS 4 Gallery).
+    APPS_INSTALL_SKIPPED=0
 
     src=$(fetch "$url" "$WORK/dl" "app_$label")
     tmp="$WORK/apps/$label"; rm -rf "$tmp"; mkdir -p "$tmp"
@@ -103,16 +123,16 @@ apps_install() {
     case ${kind%% *} in
         apk)    ;;
         bundle) log "Apps: $label is a bundle: base + ${kind#* } splits installed too" ;;
-        *)      warn "Apps: $label is not a valid APK/bundle ($url), skipped"; rm -rf "$tmp"; return 0 ;;
+        *)      APPS_INSTALL_SKIPPED=1; warn "Apps: $label is not a valid APK/bundle ($url), skipped"; rm -rf "$tmp"; return 0 ;;
     esac
     apk="$tmp/base.apk"
     pkg=$(python3 "$SCRIPT_DIR/apk_index.py" --apk "$apk")
-    if [[ -z $pkg ]]; then warn "Apps: package $label cannot be read from AndroidManifest, skipped"; rm -rf "$tmp"; return 0; fi
+    if [[ -z $pkg ]]; then APPS_INSTALL_SKIPPED=1; warn "Apps: package $label cannot be read from AndroidManifest, skipped"; rm -rf "$tmp"; return 0; fi
     if [[ $pkg != "$want" ]]; then
         if is_true "${APPS_FORCE:-false}"; then
             warn "Apps: $label has package '$pkg', not $want (APPS_FORCE=true, installing anyway)"
         else
-            warn "Apps: $label has package '$pkg', not $want -> probably the wrong URL, donor app left alone. APPS_FORCE=true to force it"
+            APPS_INSTALL_SKIPPED=1; warn "Apps: $label has package '$pkg', not $want -> probably the wrong URL, donor app left alone. APPS_FORCE=true to force it"
             rm -rf "$tmp"; return 0
         fi
     fi
@@ -129,7 +149,7 @@ apps_install() {
         dir=$def
     fi
     if [[ ! -d $P_FS/${dir%%/*} ]]; then
-        warn "Apps: partition ${dir%%/*} does not exist in the ported ROM, $label skipped"; rm -rf "$tmp"; return 0
+        APPS_INSTALL_SKIPPED=1; warn "Apps: partition ${dir%%/*} does not exist in the ported ROM, $label skipped"; rm -rf "$tmp"; return 0
     fi
     # same package in another folder = duplicate -> dropped, so they do not clash
     for d in "${dirs[@]}"; do
@@ -369,7 +389,18 @@ apps_from_url() {
     mkdir -p "$WORK/apps"
     apps_install youtube com.google.android.youtube "$YOUTUBE_APK" product/app/YouTube
     apps_install youtube_music app.morphe.android.apps.youtube.music "$YOUTUBE_MUSIC_APK" product/app/YouTubeMusic
-    if [[ -n $GALLERY_APK ]]; then apps_install gallery com.miui.gallery "$GALLERY_APK" product/priv-app/MiuiGallery
+    local gpick gallery
+    gpick=$(gallery_source); gallery=${gpick#*|}
+    if [[ -n $gpick && -n $gallery ]]; then
+        if [[ ${gpick%%|*} == os4 ]]; then check_url GALLERY_OS4_APK "$gallery"; fi
+        APPS_INSTALL_SKIPPED=0
+        apps_install gallery com.miui.gallery "$gallery" product/priv-app/MiuiGallery
+        if [[ ${gpick%%|*} == os4 ]]; then
+            if [[ ${APPS_INSTALL_SKIPPED:-0} == 1 ]]; then
+                die "Gallery: the HyperOS 4 default Gallery could not be installed ($gallery); fix GALLERY_OS4_APK or set GALLERY_APK"
+            fi
+            log "Apps: HyperOS 4 donor -> default Gallery installed"
+        fi
     else log "Apps: GALLERY_APK empty, using the donor Gallery"; fi
     if [[ -n $MEDIAEDITOR_APK ]]; then apps_install mediaeditor com.miui.mediaeditor "$MEDIAEDITOR_APK" product/app/MiMediaEditor
     else log "Apps: MEDIAEDITOR_APK empty, MiMediaEditor not installed"; fi

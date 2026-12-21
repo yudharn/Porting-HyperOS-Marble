@@ -67,6 +67,7 @@ GBOARD_APK=${GBOARD_APK:-https://github.com/yudharn/YouTube-Patched/releases/dow
 GBOARD_DIR=${GBOARD_DIR:-product/app/LatinImeGoogle}
 GBOARD_PACKAGE=${GBOARD_PACKAGE:-com.google.android.inputmethod.latin}   # package expected from GBOARD_APK
 ZIP_LEVEL=${ZIP_LEVEL:-1}
+ROM_VERSION=${ROM_VERSION:-}               # optional suffix for the output zip/artifact name (e.g. v1 -> ...-v1.zip)
 KEEP_DOWNLOADS=${KEEP_DOWNLOADS:-false}
 DEBLOAT_PACKAGES_FILE=${DEBLOAT_PACKAGES_FILE:-}   # default: <repo>/debloat_packages.txt
 DEBLOAT_PRESET=${DEBLOAT_PRESET:-none}     # none | safe (= + remove every data-app)
@@ -74,6 +75,8 @@ DEBLOAT_SAFE_KEEP=${DEBLOAT_SAFE_KEEP:-"MIUIGallery"}  # data-app folders not re
 FIT_FALLBACK_EROFS=${FIT_FALLBACK_EROFS:-false}  # true: super does not fit -> vendor/odm become EROFS automatically. false: build fails with a clear message
 IORAPD=${IORAPD:-auto}                      # persist.sys.stability.PrereadEnable: auto = false for A17 donors (no /dev/iorap_dev) | off = always false | keep = donor value
 SHARED_LIB_FIX=${SHARED_LIB_FIX:-auto}      # A17 strict multiArch check: auto = legacy <library> mapping for 64-bit-only shared-library APKs | true | false
+HW_CODEC_STOCK_VARIANT=${HW_CODEC_STOCK_VARIANT-}   # stock codec XML suffix to copy new variants from; empty = auto (marble: _ukee, the device's runtime variant)
+HW_CODEC_FIX=${HW_CODEC_FIX:-true}         # HWCodecFix v1.7: rank hardware codecs + create the vendor codec XML variant(s) the donor properties request
 EXTRACT_EROFS=${EXTRACT_EROFS:-}           # optional: a newer extract.erofs (tried first)
 WORK=${WORK:-$PWD/work}
 OUT=${OUT:-$PWD/out}
@@ -127,7 +130,7 @@ set_prop() { # file key value (replace or append)
 
 need() { local t; for t in "$@"; do command -v "$t" >/dev/null || die "tool missing: $t"; done; }
 
-# extras: AOD overlay, Millet, unlock device_features, patch signature services.jar (functions only)
+# extras: AOD overlay, static RRO signatures, Millet, unlock device_features, patch signature services.jar (functions only)
 # shellcheck source=port_extras.sh
 source "$SCRIPT_DIR/port_extras.sh"
 # shellcheck source=port_arch64.sh
@@ -777,14 +780,16 @@ drop_broken_google_overlays() {
     local pkgs apexes installed
     pkgs=$(python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null | cut -f1 | sort -u)
     # The Google ExtServices package can also live inside an APEX
-    # (com.google.android.extservices.apex); apk_index only reads APKs, so add
-    # the package when its APEX is present instead of dropping a working overlay.
-    apexes=$(find "$P_FS" -type f -name '*.apex' -printf '%f\n' 2>/dev/null | sort -u)
+    # (com.google.android.extservices.apex or a suffixed variant such as
+    # com.google.android.extservices_tplus_compressed.apex); apk_index only reads
+    # APKs, so add the package when its APEX is present instead of dropping a
+    # working overlay.
+    apexes=$(find "$P_FS" -type f \( -name '*.apex' -o -name '*.capex' \) -printf '%f\n' 2>/dev/null | sort -u)
     installed=$pkgs
-    if grep -qE '^com\.google\.android\.extservices(@[^/]*)?\.apex$' <<< "$apexes"; then
+    if grep -qE '^com\.google\.android\.extservices([@_][^/]*)?\.(apex|capex)$' <<< "$apexes"; then
         installed+=$'\ncom.google.android.ext.services'
     fi
-    if grep -qE '^com\.google\.android\.modulemetadata(@[^/]*)?\.apex$' <<< "$apexes"; then
+    if grep -qE '^com\.google\.android\.modulemetadata([@_][^/]*)?\.(apex|capex)$' <<< "$apexes"; then
         installed+=$'\ncom.google.android.modulemetadata'
     fi
     while IFS= read -r -d '' f; do
@@ -1069,9 +1074,10 @@ vendor_hal_note() {
     elif grep -qxF 'android.hardware.vibrator.IVibrator/vibratorfeature' <<< "$hal_out"; then
         warn "HAL: the vendor only declares android.hardware.vibrator.IVibrator/vibratorfeature, the Android $sdk framework waits for IVibrator/default -> vibration stays dead (issue #4). Needs the vendor AIDL bridge (devices/<device>/vendor) or a framework patch"
     fi
-    if grep -qxF 'android.hardware.ir@1.0::IConsumerIr/default' <<< "$hal_out" &&
-       ! grep -qxF 'android.hardware.ir.IConsumerIr/default' <<< "$hal_out"; then
-        warn "HAL: the vendor only provides the HIDL android.hardware.ir@1.0 HAL, the Android $sdk framework waits for the AIDL android.hardware.ir.IConsumerIr/default -> ConsumerIrManager.hasIrEmitter() stays false (issue #3)"
+    if grep -qxF 'android.hardware.ir.IConsumerIr/default' <<< "$hal_out"; then
+        log "HAL: the vendor declares IConsumerIr/default"
+    elif grep -qxF 'android.hardware.ir@1.0::IConsumerIr/default' <<< "$hal_out"; then
+        warn "HAL: the base vendor only provides the HIDL android.hardware.ir@1.0 HAL, the Android $sdk framework waits for the AIDL android.hardware.ir.IConsumerIr/default -> ConsumerIrManager.hasIrEmitter() stays false (issue #1)"
     fi
 }
 
@@ -1182,6 +1188,15 @@ patch_props() {
 # hardware props (set by the marble vendor/odm) must not be overridden by the donor build.prop:
 # init loads system -> system_ext -> vendor -> odm -> product -> mi_ext, the later one wins.
 PROPS_HW_FIXED="ro.product.board ro.board.platform ro.vndk.version"
+# Donor-selected CPU/GPU compute levels always win; never drop them from donor partitions.
+PROPS_DONOR_PRESERVED="persist.sys.computility.cpulevel persist.sys.computility.gpulevel"
+is_donor_preserved_prop() {
+    local p
+    for p in $PROPS_DONOR_PRESERVED; do
+        [[ $p == "$1" ]] && return 0
+    done
+    return 1
+}
 props_effective() {
     local vkeys k f n=0 files=() lbl
     vkeys=$(cat "$B_FS/vendor/build.prop" "$B_FS"/odm/etc/*build.prop 2>/dev/null \
@@ -1211,6 +1226,7 @@ props_effective() {
         [[ -f $f ]] || continue
         for k in $(comm -23 <(printf '%s\n' "$allv") <(printf '%s\n' "$bk")); do
             [[ $k == ro.product.first_api_level ]] && continue
+            if is_donor_preserved_prop "$k"; then continue; fi
             if grep -q "^${k//./\\.}=" "$f"; then
                 sed -i "/^${k//./\\.}=/d" "$f"
                 log "props: $k dropped from ${f#"$P_FS"/} (marble stock uses the vendor/odm value)"
@@ -1221,6 +1237,7 @@ props_effective() {
     for f in "$P_FS/system/system/build.prop" "$P_FS/system_ext/etc/build.prop" "$P_FS/product/etc/build.prop" "$P_FS/mi_ext/etc/build.prop"; do
         [[ -f $f ]] || continue
         for k in $vkeys; do
+            if is_donor_preserved_prop "$k"; then continue; fi
             if grep -q "^${k//./\\.}=" "$f"; then
                 sed -i "/^${k//./\\.}=/d" "$f"
                 log "props: $k dropped from ${f#"$P_FS"/} (the marble vendor/odm value is used)"
@@ -1335,9 +1352,23 @@ PY
 # other-device config overlays (toraidl/hyperos_port): framework/Settings/biometric resources
 # specific to the hardware (brightness, camera cutout, screen corners, fingerprint sensor). Replaced with the base version if
 # both exist. Telephony: copied from the base, or dropped if the base has none.
-OVERLAYS_FROM_BASE="AospFrameworkResOverlay MiuiFrameworkResOverlay MiuiCarrierConfigOverlay SettingsRroDeviceSystemUiOverlay SettingsRroDeviceHideStatusBarOverlay MiuiBiometricResOverlay"
+OVERLAYS_FROM_BASE="AospFrameworkResOverlay MiuiCarrierConfigOverlay SettingsRroDeviceSystemUiOverlay SettingsRroDeviceHideStatusBarOverlay MiuiBiometricResOverlay"
 overlays_from_base() {
     local f b p
+    # MiuiFrameworkResOverlay: keep the donor A17 APK as the shell (manifest/resource
+    # scaffolding compatible with the donor framework-ext-res), but merge every value
+    # from the marble base overlay into it (issue #5: base A16 APK breaks A17 idmaps).
+    b=$(find "$B_FS/product" -type f -name "MiuiFrameworkResOverlay.apk" 2>/dev/null | head -n1)
+    p=$(find "$P_FS/product" -type f -name "MiuiFrameworkResOverlay.apk" 2>/dev/null | head -n1)
+    if [[ -n $b && -n $p ]]; then
+        merge_overlay_values_from_base "$p" "$b" MiuiFrameworkResOverlay
+    elif [[ -n $p ]]; then
+        log "overlay: MiuiFrameworkResOverlay.apk not in the base, donor copy kept"
+    elif [[ -n $b ]]; then
+        mkdir -p "$P_FS/product/overlay"
+        cp -f "$b" "$P_FS/product/overlay/MiuiFrameworkResOverlay.apk"
+        ok "overlay from base: MiuiFrameworkResOverlay.apk"
+    fi
     for f in $OVERLAYS_FROM_BASE; do
         b=$(find "$B_FS/product" -type f -name "$f.apk" 2>/dev/null | head -n1)
         p=$(find "$P_FS/product" -type f -name "$f.apk" 2>/dev/null | head -n1)
@@ -1573,8 +1604,11 @@ PY
 
 # info: Google apps present in the ported ROM (CN donor ROMs usually lack a full Play Store/GMS)
 report_google() {
-    local list core p have=""
-    list=$(python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" | awk -F'\t' '$1 ~ /^com\.google\.|^com\.android\.vending$/ {print $1"\t"$2}' | sort -u || true)
+    local idx="$WORK/google_index.tsv" list core p have=""
+    # APEX-aware index: Android 17 global donors ship GMS Core inside the
+    # com.google.android.gmssystem APEX, which a plain APK folder listing misses.
+    gms_apk_index "$P_FS" "$idx"
+    list=$(awk -F'\t' '$1 ~ /^com\.google\.|^com\.android\.vending$/ {print $1"\t"$2}' "$idx" | sort -u || true)
     for core in com.google.android.gms com.google.android.gsf com.android.vending; do
         if grep -q "^$core"$'\t' <<< "$list"; then have+=" $core"; fi
     done
@@ -1729,6 +1763,83 @@ vibrator_bridge_fix() {
     fi
     while IFS= read -r line; do log "$line"; done < "$logf"
     ok "vibrator-bridge: vendor AIDL bridge included (IVibrator/default -> vibratorfeature)"
+}
+
+# HWCodecFix v1.7 for Android 17 / HyperOS 4 donors: rank the hardware
+# decoders first and provide every codec/perf XML variant the ported ROM may
+# request in /vendor/etc (the stock marble vendor ships _ukee). Variant names
+# come from the effective ro.media.xml_variant.* properties, the donor's
+# original vendor/odm XML filenames and a _xxx_skuN string scan of the donor
+# binaries; see scripts/hw_codec_fix.py. Runs on the extracted base vendor
+# before repack, while the donor vendor/odm images are still available.
+hw_codec_fix() {
+    if ! is_true "$HW_CODEC_FIX"; then
+        log "hw-codec: skipped (HW_CODEC_FIX=$HW_CODEC_FIX)"
+        return 0
+    fi
+    local logf="$WORK/hw_codec.log" line dump=""
+    local stock_variant=$HW_CODEC_STOCK_VARIANT
+    [[ -z $stock_variant && $TARGET_DEVICE == marble ]] && stock_variant=_ukee
+    for t in "${EXTRACT_EROFS:+$(dirname "$EXTRACT_EROFS")/dump.erofs}" "$BIN/dump.erofs" "$BIN/erofs/dump.erofs"; do
+        [[ -x $t ]] && { dump=$t; break; }
+    done
+    if ! python3 "$SCRIPT_DIR/hw_codec_fix.py" --sku "$TARGET_DEVICE" "$B_FS" "$P_FS" \
+            --stock-variant "$stock_variant" \
+            --donor-vendor "$P_IMG/vendor.img" \
+            --donor-odm "$P_IMG/odm.img" \
+            --dump-erofs "$dump" \
+            --extract-erofs "${EXTRACT_EROFS:-$BIN/extract.erofs}" \
+            --imgextractor "$PYBIN/imgextractor/imgextractor.py" \
+            --workdir "$WORK" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "hw-codec: cannot patch the vendor codec XMLs (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "hw-codec: hardware decoders ranked first and codec XML variant(s) ready"
+}
+
+# Label the marble IR AIDL bridge (devices/marble/vendor): the stock vendor
+# policy already allows hal_ir_default to register hal_ir_service and use
+# /dev/ir_spi, so only the vendor fs_config/file_contexts entries are needed;
+# see scripts/ir_bridge_fix.py (issue #1).
+ir_bridge_fix() {
+    local bridge="$DEVICE_FILES_DIR/vendor/bin/hw/ir-bridge" logf="$WORK/ir_bridge.log" line
+    [[ -f $bridge ]] || return 0
+    if ! python3 "$SCRIPT_DIR/ir_bridge_fix.py" "$B_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "ir-bridge: cannot label the vendor tree (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "ir-bridge: vendor AIDL IConsumerIr/default service included"
+}
+
+# Label the marble micharge AIDL bridge (devices/marble/vendor): exposes the
+# A17 AIDL vendor.xiaomi.hardware.micharge.IMiCharge/default HAL on top of the
+# stock charging sysfs (including the AIDL-only common-info methods) and lets
+# platform_app clients (PowerInsight) reach it. See scripts/micharge_bridge_fix.py.
+micharge_bridge_fix() {
+    local bridge="$DEVICE_FILES_DIR/vendor/bin/hw/micharge-bridge" logf="$WORK/micharge_bridge.log" line
+    [[ -f $bridge ]] || return 0
+    if ! python3 "$SCRIPT_DIR/micharge_bridge_fix.py" "$B_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "micharge-bridge: cannot label/patch the vendor tree (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "micharge-bridge: vendor AIDL IMiCharge/default service included"
+}
+
+# A17 donor: GMS runs in its own gmscore_app domain, which the base vendor
+# policy omits from vendor_hal_qspmhal_client (only dontaudit rules exist).
+# libadreno_app_profiles.so cannot find the stock HIDL QSPM HAL in that domain
+# and skips Adreno app profiles; see scripts/qspm_fix.py.
+qspm_fix() {
+    local logf="$WORK/qspm_fix.log" line
+    if ! python3 "$SCRIPT_DIR/qspm_fix.py" "$B_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "qspm-fix: cannot patch vendor sepolicy (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "qspm-fix: gmscore_app allowed to use HIDL vendor_hal_qspmhal"
 }
 
 # ------------------------------------------------------------------ patch: vendor
@@ -2133,6 +2244,18 @@ installer_no_wipe() { # pkg
     fi
 }
 
+# rom_zip_name <port_version> <date stamp>: output zip / artifact name.
+# The optional ROM_VERSION (workflow input rom_version) is appended as -<version>.
+rom_zip_name() {
+    local ver=${ROM_VERSION:-}
+    if [[ -n $ver ]]; then
+        if [[ ! $ver =~ ^[A-Za-z0-9._-]+$ || $ver == *..* ]]; then
+            die "ROM_VERSION '$ver' is not filename-safe (use letters, digits, . _ - only)"
+        fi
+    fi
+    printf 'HyperYDOS%s_%s_%s_port_%s\n' "${ver:+-$ver}" "$1" "$TARGET_DEVICE" "$2"
+}
+
 # use the base ROM META-INF as-is, then check every file the installer references is in the package
 # installer_branding <pkg> <version>: "by $ROM_AUTHOR" banner at the start & end of the updater-script (edify ui_print)
 installer_branding() {
@@ -2144,10 +2267,10 @@ installer_branding() {
     tmp="$us.new"
     {
         printf 'ui_print(" ");\nui_print("==========================================");\n'
-        printf 'ui_print(" HyperOS %s port for %s");\nui_print(" by %s");\n' "$ver" "$TARGET_DEVICE" "$who"
+        printf 'ui_print(" HyperYDOS %s port for %s");\nui_print(" by %s");\n' "$ver" "$TARGET_DEVICE" "$who"
         printf 'ui_print("==========================================");\nui_print(" ");\n'
         cat "$us"
-        printf '\nui_print(" ");\nui_print("- Done. HyperOS port by %s");\n' "$who"
+        printf '\nui_print(" ");\nui_print("- Done. HyperYDOS port by %s");\n' "$who"
     } > "$tmp"
     mv -f "$tmp" "$us"
     ok "installer: banner 'by $who' added to the updater-script"
@@ -2304,7 +2427,7 @@ main() {
     if [[ -n $BOOT_IMG ]]; then check_url BOOT_IMG "$BOOT_IMG"; fi
     if [[ -n $GBOARD_APK ]]; then check_url GBOARD_APK "$GBOARD_APK"; fi
     if [[ -n ${CHROME_APK:-} ]]; then check_url CHROME_APK "$CHROME_APK"; fi
-    apps_check_urls   # default YouTube/YouTube Music + GALLERY_APK / MEDIAEDITOR_APK / CAMERA_APK
+    apps_check_urls   # default YouTube/YouTube Music + GALLERY_APK / MEDIAEDITOR_APK / CAMERA_APK (GALLERY_OS4_APK is resolved later)
     group_end
 
     group_start "1/7 Base ROM ($TARGET_DEVICE)"
@@ -2419,6 +2542,14 @@ main() {
     patch_port_resources
     apply_device_files
     vibrator_bridge_fix  # label devices/marble/vendor vibrator bridge + add its vendor CIL rule (issue #4)
+    ir_bridge_fix  # label devices/marble/vendor IR AIDL service (issue #1)
+    micharge_bridge_fix  # label devices/marble/vendor AIDL IMiCharge bridge
+    qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
+    hw_codec_fix  # HWCodecFix v1.7: patch vendor codec XMLs + create the requested variant XML(s)
+    # The donor vendor/odm images were only a source for hw_codec_fix; the port
+    # keeps the base vendor/odm partitions, so drop the temporary donor images.
+    if ! in_list vendor "$PORT_PARTITIONS"; then rm -f "$P_IMG/vendor.img"; fi
+    if ! in_list odm "$PORT_PARTITIONS"; then rm -f "$P_IMG/odm.img"; fi
     vendor_hal_note  # A17 donor + vendor HALs: report what is still missing (after devices/)
     apps_from_url      # default YouTube/YouTube Music + Gallery/Editor/Camera from URLs (APPS_FROM_URL), overrides debloat, devices/ and the base
     systemui_plugin_install  # default HyperOS 3/4 MIUISystemUIPlugin from prebuilts (no option), replaces the donor plugin
@@ -2428,11 +2559,16 @@ main() {
     thermal_per_app_install  # optional (THERMAL_PER_APP=off|true, default off): ZK per-app thermal profiles in services.jar
     browser_fallback   # after debloat: ROM without a browser -> install Chrome (BROWSER_FALLBACK=auto|true|false)
     drop_broken_google_overlays   # GMS static overlays whose package the donor does not ship (issue #2)
+    drop_autoinstall_packages     # remove Play Auto Install (PAI/VPA) stubs/configs: no post-setup app installs
     shared_lib_fix # A17 strict multiArch check: workers lose their shared libraries (issue #2)
     fix_aod_overlay
+    fix_miui_idmap_policy  # A17: libmiui_runtime idmap policy + force re-sign MIUI overlays (WebView/GMS)
+    fix_provision_pai_overlay  # static RRO on com.android.provision: no Play final hold / PAI-VPA installs
+    fix_rro_signatures  # Android 16+ rejects v1-only/unsigned static overlays (issue #5)
     millet_fix
     unlock_device_features
     material_props     # HyperOS 4 "Advanced textures" / "Visual style" (issue #5)
+    disable_setupwizard_pai  # hide Play "More apps" (VPA/PAI) screen during Google SetupWizard
     crafty_props       # optional CraftyOS RC1.0 prop tweaks (issue #9, CRAFTY_PROPS=off|true, default off)
     hide_ai_key        # marble has no AI key: hide the donor Settings entry (issue #6)
     drop_rear_screen   # marble has no second display: drop the donor rear-screen app (issue #7)
@@ -2441,7 +2577,7 @@ main() {
     remove_updater
     if donor_is_eu; then eu_fixes; fi
     rom_branding   # "by xiaomi.eu" in About phone -> "by $ROM_AUTHOR" (empty ROM_AUTHOR = disabled)
-    ydos_branding  # always on: About phone logo "Xiaomi YDOS"
+    ydos_branding  # always on: About phone logo "HyperYDOS"
     launcher_home_fix # base POCO brand vs donor launcher: Recents/overview (issue #2)
     rm -rf "${B_FS:?}/product" "$B_FS/config/product_"*
     rm -f "$B_IMG/product.img"
@@ -2547,7 +2683,7 @@ main() {
     installer_no_wipe "$pkg"
     local stamp name
     stamp=$(date +%Y%m%d)
-    name="HyperOS_${port_ver}_${TARGET_DEVICE}_port_${stamp}"
+    name=$(rom_zip_name "$port_ver" "$stamp")
     {
         echo "device=$TARGET_DEVICE"; echo "donor=$donor"; echo "port_version=$port_ver"
         echo "port_partitions=$PORT_PARTITIONS"; echo "ext4_partitions=$EXT4_PARTITIONS"

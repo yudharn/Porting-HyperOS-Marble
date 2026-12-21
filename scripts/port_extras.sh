@@ -8,16 +8,21 @@
 #
 #  Fungsi:
 #    fix_aod_overlay            DevicesAndroidOverlay -> SystemUI DozeService (when the donor has no com.miui.aod)
+#    fix_rro_signatures         re-sign v1-only/unsigned static overlays (Android 16+ requires v2/v3), issue #5
+#    fix_miui_idmap_policy      patch libmiui_runtime idmap policy + force re-sign the MIUI framework overlays
 #    millet_fix                 set ro.millet.netlink to the marble value
 #    unlock_device_features     enable extra features in product/etc/device_features/*.xml
 #    material_props             HyperOS 4 material props (Advanced textures / Visual style), issue #5
+#    disable_setupwizard_pai    skip the Google SetupWizard "More apps" (Play VPA/PAI) step
+#    fix_provision_pai_overlay  static RRO on com.android.provision: no Play final hold / PAI-VPA installs
 #    crafty_props               optional CraftyOS RC1.0 reference props, issue #9 (CRAFTY_PROPS=off default)
 #    hide_ai_key                hide the donor "AI button" Settings entry, issue #6
 #    drop_rear_screen           drop the donor rear-screen payload, issue #7
+#    drop_autoinstall_packages  drop Play Auto Install (PAI/VPA) stubs and configs (android.autoinstalls.config.*)
 #    cellbroadcast_from_base    donor without the cell broadcast receiver -> take the base one, issue #8
 #    files_from_base            bootanimation, VoiceTrigger (base A15), light props (HyperOS-Port-Python)
 #    rom_branding               "by xiaomi.eu" / "by %s" in About phone -> "by $ROM_AUTHOR" (RRO overlay)
-#    ydos_branding              always-on "Xiaomi YDOS" About phone logo (RRO)
+#    ydos_branding              always-on "HyperYDOS" About phone logo (RRO)
 #    framework_sigpatch_install  build-time APK signature bypass patch for framework.jar/services.jar/miui-services.jar
 # =============================================================================
 
@@ -42,8 +47,13 @@ apk_tool() {
     fi
 }
 
-# apk_sign <apk>: zipalign + sign with a test key (in place). An overlay in /product does not
-# need the same signature as the target, but an unsigned APK can be rejected by PackageManager.
+# apk_sign <apk>: zipalign + sign with a test key (in place). A preinstalled
+# overlay on system/product does not need the same signature as the target
+# (that check applies only to non-preloaded overlays), but Android 16+ rejects
+# an overlay that has no v2/v3 signature ("No APK Signature Scheme v2 signature").
+# apksigner also writes a v4 sidecar <apk>.idsig; it must NOT be shipped next to a
+# system overlay: PackageManager then tries APK Signature Scheme v4, fs-verity fails
+# on the image (EACCES) and the whole overlay scan fails.
 apk_sign() {
     local apk=$1 ks="$WORK/port_test.jks"
     if ! command -v apksigner >/dev/null; then
@@ -58,10 +68,288 @@ apk_sign() {
             -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=port" >/dev/null 2>&1 \
             || { warn "sign: keytool failed to create the test key"; return 0; }
     fi
-    if apksigner sign --ks "$ks" --ks-pass pass:android --key-pass pass:android "$apk" >/dev/null 2>&1; then
+    if apksigner sign --ks "$ks" --ks-pass pass:android --key-pass pass:android \
+            --v2-signing-enabled true --v3-signing-enabled true "$apk" >/dev/null 2>&1; then
+        rm -f "$apk.idsig"
         ok "sign: $(basename "$apk") signed (test key)"
     else
+        rm -f "$apk.idsig"
         warn "sign: apksigner failed for $(basename "$apk")"
+    fi
+}
+
+# apk_has_sig_block <apk>: 0 when the APK has an APK Signing Block (v2/v3/v3.1).
+# Fast check without starting Java: read the EOCD, then the 16 bytes right before
+# the central directory (the magic sits at the end of the APK Signing Block).
+apk_has_sig_block() {
+    python3 - "$1" <<'PY'
+import struct, sys
+try:
+    with open(sys.argv[1], "rb") as fh:
+        fh.seek(0, 2)
+        size = fh.tell()
+        tail_len = min(size, 65557)
+        fh.seek(size - tail_len)
+        tail = fh.read(tail_len)
+        i = tail.rfind(b"PK\x05\x06")
+        if i < 0 or i + 22 > len(tail):
+            sys.exit(1)
+        cd_off = struct.unpack_from("<I", tail, i + 16)[0]
+        if cd_off == 0xFFFFFFFF:
+            # zip64: the Zip64 EOCD locator sits right before the EOCD
+            j = tail.rfind(b"PK\x06\x07", 0, i)
+            if j < 0 or j + 20 > len(tail):
+                sys.exit(1)
+            z_off = struct.unpack_from("<Q", tail, j + 8)[0]
+            if z_off + 56 > size:
+                sys.exit(1)
+            fh.seek(z_off)
+            z = fh.read(56)
+            if len(z) < 56 or z[:4] != b"PK\x06\x06":
+                sys.exit(1)
+            cd_off = struct.unpack_from("<Q", z, 48)[0]
+        if cd_off < 16 or cd_off > size:
+            sys.exit(1)
+        fh.seek(cd_off - 16)
+        sys.exit(0 if fh.read(16) == b"APK Sig Block 42" else 1)
+except OSError:
+    sys.exit(1)
+PY
+}
+
+# ------------------------------------------------------------------ RRO value merge
+# merge_overlay_values_from_base <donor_apk> <base_apk> <label>
+# Keep the donor APK as the shell (its manifest and resources.arsc structure match the
+# A17 framework target), but replace every resource value present in the base overlay
+# with the base value, and append base-only resources. Donor-only resources are kept.
+# This preserves all base values (including ones unknown in A17) without shipping the
+# base A16 resource table as the active RRO.
+merge_overlay_values_from_base() {
+    local donor=$1 base=$2 label=${3:-overlay}
+    local dir="$WORK/overlay_merge_$label" summary
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    if ! apk_tool d "$donor" "$dir/donor"; then
+        warn "overlay merge: $label donor decode failed, donor copy kept"; return 0
+    fi
+    if ! apk_tool d "$base" "$dir/base"; then
+        warn "overlay merge: $label base decode failed, donor copy kept"; return 0
+    fi
+    if ! summary=$(python3 - "$dir/base" "$dir/donor" <<'PY'
+import copy
+import glob
+import os
+import sys
+import xml.etree.ElementTree as ET
+
+base_dir, donor_dir = sys.argv[1], sys.argv[2]
+SKIP = {'public', 'public-group', 'java-symbol', 'add-resource', 'skip', 'eat-comment'}
+
+def values_files(root):
+    out = []
+    res = os.path.join(root, 'res')
+    if not os.path.isdir(res):
+        return out
+    for d in sorted(glob.glob(os.path.join(res, 'values*'))):
+        if os.path.isdir(d):
+            for fn in sorted(glob.glob(os.path.join(d, '*.xml'))):
+                out.append(fn)
+    return out
+
+def key_of(el):
+    name = el.get('name')
+    if not name or el.tag in SKIP:
+        return None
+    if el.tag == 'item':
+        typ = el.get('type')
+        if typ:
+            return (typ, name)
+    return (el.tag, name)
+
+base_values = {}
+for fn in values_files(base_dir):
+    try:
+        tree = ET.parse(fn)
+    except Exception:
+        continue
+    root = tree.getroot()
+    if root.tag != 'resources':
+        continue
+    for el in list(root):
+        key = key_of(el)
+        if key is not None:
+            base_values[key] = el
+
+found = set()
+replaced = 0
+for fn in values_files(donor_dir):
+    if os.path.basename(fn) == 'public.xml':
+        continue
+    try:
+        tree = ET.parse(fn)
+    except Exception:
+        continue
+    root = tree.getroot()
+    if root.tag != 'resources':
+        continue
+    changed = False
+    for idx, el in enumerate(list(root)):
+        key = key_of(el)
+        if key is None:
+            continue
+        found.add(key)
+        src = base_values.get(key)
+        if src is None:
+            continue
+        new_el = copy.deepcopy(src)
+        new_el.tail = el.tail
+        root[idx] = new_el
+        replaced += 1
+        changed = True
+    if changed:
+        tree.write(fn, encoding='utf-8', xml_declaration=True)
+
+added_keys = [k for k in base_values if k not in found]
+if added_keys:
+    out = os.path.join(donor_dir, 'res', 'values', 'zz_base_overlay_values.xml')
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    if os.path.exists(out):
+        tree = ET.parse(out)
+        root = tree.getroot()
+    else:
+        root = ET.Element('resources')
+        tree = ET.ElementTree(root)
+    for key in added_keys:
+        root.append(copy.deepcopy(base_values[key]))
+    tree.write(out, encoding='utf-8', xml_declaration=True)
+
+donor_only = len(found - set(base_values))
+print(f"replaced={replaced} added={len(added_keys)} donor_only={donor_only}")
+PY
+); then
+        warn "overlay merge: $label value merge failed, donor copy kept"; return 0
+    fi
+    rm -rf "$dir/donor/original"
+    if ! apk_tool b "$dir/donor" "$dir/merged.apk"; then
+        warn "overlay merge: $label rebuild failed, donor copy kept"; return 0
+    fi
+    cp -f "$dir/merged.apk" "$donor"
+    ok "overlay merge: $label donor shell + base values ($summary)"
+}
+
+# ------------------------------------------------------------------ static RRO signatures
+# Android 16/17 PackageManager rejects static overlays that are unsigned or carry
+# only a v1 signature: "No APK Signature Scheme v2 signature" (issue #5). The base
+# A15 marble overlays copied by overlays_from_base are v1-only, and some donor
+# overlays are shipped unsigned (e.g. mi_ext/product/overlay/AICoreConfigOverlay-
+# release-unsigned.apk). Preinstalled system/product overlays may use a foreign key
+# (only non-preloaded overlays are checked against the target certificate), so any
+# overlay lacking an APK Signing Block is re-signed with the port test key.
+fix_rro_signatures() {
+    local f d n=0 signed=0
+    for d in "$P_FS/product/overlay" "$P_FS/mi_ext/product/overlay" "$P_FS/mi_ext/overlay" \
+             "$P_FS/system_ext/overlay" "$P_FS/system/overlay" "$P_FS/system/system/overlay"; do
+        [[ -d $d ]] || continue
+        # a shipped .idsig sidecar makes SystemServer try v4/fs-verity, fail and drop the overlay
+        while IFS= read -r -d '' f; do
+            rm -f "$f"
+            log "overlay sign: removed sidecar ${f#"$P_FS"/}"
+        done < <(find "$d" -maxdepth 1 -type f -name '*.idsig' -print0 2>/dev/null)
+        while IFS= read -r -d '' f; do
+            n=$((n + 1))
+            if apk_has_sig_block "$f"; then continue; fi
+            log "overlay sign: ${f#"$P_FS"/} has no v2/v3 signature -> signing with the test key"
+            apk_sign "$f"
+            signed=$((signed + 1))
+        done < <(find "$d" -maxdepth 1 -type f -name '*.apk' -print0 2>/dev/null)
+    done
+    if [[ $signed -eq 0 ]]; then
+        log "overlay sign: all $n static overlay(s) already have v2/v3 signatures"
+    else
+        ok "overlay sign: $signed/$n static overlay(s) re-signed (Android 16+ requires v2/v3)"
+    fi
+}
+
+# ------------------------------------------------------------------ MIUI idmap policy (Android 17 WebView/GMS)
+# libmiui_runtime.so makes zygote build static idmaps for a hardcoded list of MIUI
+# overlays with idmap2 policies public+product+signature (0x19). OverlayManagerService
+# calculates the fulfilled policy itself: public+product+signature only when the overlay
+# signer matches the target framework-ext-res.apk, otherwise public+product (0x09).
+# The base framework overlays are re-signed with the port test key (different from the
+# Xiaomi framework key), so for them OMS expects 0x09 while zygote created 0x19. OMS
+# then rewrites the idmap later in boot; AssetManager.isUpToDate() turns false,
+# ResourcesManager logs "Skip appending shared library asset paths..." and WebView/GMS
+# die with "Package not found: com.google.android.webview".
+#
+# Two halves keep zygote and OMS in agreement:
+#  1. patch the "signature" idmap2 policy argument in libmiui_runtime.so to "public"
+#     (same length, idempotent), so the zygote idmap carries policy 0x09;
+#  2. force re-sign the overlays named in libmiui_runtime's hardcoded list with the port
+#     test key, so OMS also expects 0x09 even when the shipped copy already had a valid
+#     platform v2/v3 signature (e.g. the base MiuiFrameworkTelephonyResOverlay.apk).
+# framework-ext-res.apk itself is NOT touched: it is the target and needs its signature
+# permissions.
+fix_miui_idmap_policy() {
+    local f out n=0 resigned=0
+    for f in "$P_FS/system_ext/lib64/libmiui_runtime.so" "$P_FS/system_ext/lib/libmiui_runtime.so"; do
+        [[ -f $f ]] || continue
+        if ! out=$(python3 - "$f" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, "rb") as fh:
+    data = fh.read()
+old = b"\x00signature\x00"
+new = b"\x00public\x00\x00\x00\x00"
+olds = data.count(old)
+news = data.count(new)
+if olds == 1:
+    data = data.replace(old, new, 1)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    print("patched")
+elif olds == 0 and news >= 1:
+    print("already")
+else:
+    print(f"unexpected signature={olds} public={news}")
+    raise SystemExit(1)
+PY
+); then
+            warn "idmap: ${f#"$P_FS"/} not patched ($out)"
+            continue
+        fi
+        if [[ $out == patched ]]; then
+            ok "idmap: ${f#"$P_FS"/} policy signature -> public (matches OMS for test-signed overlays)"
+        else
+            log "idmap: ${f#"$P_FS"/} already patched"
+        fi
+        n=$((n + 1))
+    done
+    [[ $n -gt 0 ]] || log "idmap: libmiui_runtime.so not in the port, skipped"
+
+    local d base
+    while IFS= read -r -d '' f; do
+        base=$(basename "$f")
+        case $base in
+            MiuiFrameworkResOverlay.apk|MiuiFrameworkTelephonyResOverlay.apk|\
+            MiuiDefaultConfigOverlay.apk|CcmMiuiFrameworkResOverlay.apk|\
+            FrameworkExtResCustomizedRegionOverlay.apk|MiuiProcessResOverlay.apk) ;;
+            *) continue ;;
+        esac
+        log "idmap: forcing port test-key re-sign of ${f#"$P_FS"/} (in libmiui_runtime idmap list)"
+        apk_sign "$f"
+        resigned=$((resigned + 1))
+    done < <(
+        for d in "$P_FS/product/overlay" "$P_FS/mi_ext/product/overlay" "$P_FS/mi_ext/overlay" \
+                 "$P_FS/system_ext/overlay" "$P_FS/system/overlay" "$P_FS/system/system/overlay"; do
+            [[ -d $d ]] || continue
+            find "$d" -maxdepth 1 -type f -name '*.apk' -print0 2>/dev/null
+        done
+    )
+    if [[ $resigned -gt 0 ]]; then
+        ok "idmap: $resigned MIUI framework overlay(s) re-signed with the port test key"
+    else
+        log "idmap: no MIUI framework overlay from the libmiui_runtime list in the port"
     fi
 }
 
@@ -182,6 +470,8 @@ unlock_device_features() {
 # persist.* props: the build.prop value applies on a clean /data and is stored in
 # /data/property afterwards, so an update keeps the value it already had.
 MATERIAL_PROPS=${MATERIAL_PROPS:-auto}     # auto = Android 16+ donor with a blur-capable base | true | false
+SETUPWIZARD_PAI_FIX=${SETUPWIZARD_PAI_FIX:-true}  # true | false: hide the SetupWizard "More apps" (Play VPA/PAI) step
+PROVISION_PAI_FIX=${PROVISION_PAI_FIX:-true}      # true | false: static RRO on com.android.provision (no Play final hold / PAI-VPA installs)
 AI_KEY_FIX=${AI_KEY_FIX:-auto}             # auto = marble only: hide the donor "AI button" Settings entry
 CELLBROADCAST_FROM_BASE=${CELLBROADCAST_FROM_BASE:-auto}  # auto = donor without the cell broadcast receiver -> take the base one
 CRAFTY_PROPS=${CRAFTY_PROPS:-off}          # off (default) | true: append the optional CraftyOS RC1.0 props (issue #9)
@@ -232,6 +522,115 @@ sync_security_patch() {
     [[ -f $target ]] || target="$B_FS/vendor/build.prop"
     set_port_prop ro.vendor.build.security_patch "$val" "$target"
     ok "security patch: vendor date -> $val (same as ro.build.version.security_patch)"
+}
+
+# ------------------------------------------------------------------ SetupWizard "More apps" (PAI/VPA)
+# During the first setup Google SetupWizard (com.google.android.setupwizard) runs its
+# PaiWrapper step: it binds Play Store's Play Setup service and launches
+# com.android.vending/com.google.android.finsky.setupui.VpaSelectionOptionalStepActivity
+# ("More apps" / "Apps will be downloaded over Wi-Fi", strings come from Phonesky).
+# The app list is not stored in the ROM: it is a Google Play virtual-preload (VPA)
+# response for the device fingerprint (POCO/marble_id/marble), cached by Play Store in
+# /data/data/com.android.vending/files/finsky/shared/pai_response_valuestore.pb.
+# PaiWrapper checks the flag show_pai_screen_in_main_flow (default true). It reads the
+# SetupWizard "phenotype" prefs string first and, when absent (the normal clean /data
+# case), falls back to SystemProperties setupwizard.feature.<flag>; the
+# SuggestedActionsActivity check uses the same flag. Setting the property to 0 makes
+# SetupWizard skip the step, so the screen never appears and nothing is offered for
+# download. No ro./persist. prefix is needed: the property is loaded from build.prop
+# on every boot (like the other setupwizard.feature.* props in mi_ext/etc/build.prop).
+# Hiding the screen alone does NOT stop Play Store: see fix_provision_pai_overlay.
+disable_setupwizard_pai() {
+    local mode=${SETUPWIZARD_PAI_FIX,,} key=setupwizard.feature.show_pai_screen_in_main_flow
+    case $mode in
+        ""|true|1|yes|on) ;;
+        false|0|no|off)
+            log "setupwizard PAI: disabled (SETUPWIZARD_PAI_FIX=$SETUPWIZARD_PAI_FIX)"
+            return 0 ;;
+        *)
+            warn "setupwizard PAI: SETUPWIZARD_PAI_FIX '$SETUPWIZARD_PAI_FIX' unknown (true|false), skipped"
+            return 0 ;;
+    esac
+    if [[ ! -f $P_FS/product/etc/build.prop ]]; then
+        warn "setupwizard PAI: $P_FS/product/etc/build.prop does not exist, skipped"
+        return 0
+    fi
+    set_port_prop "$key" 0
+    ok "setupwizard PAI: hidden ($key=0: no \"More apps\" VPA/PAI screen during setup)"
+}
+
+# ------------------------------------------------------------------ Provision PAI/VPA overlay
+# The real SetupWizard flow scripts live in com.android.provision (Provision.apk,
+# res/raw/wizard_script_*.xml), NOT in com.google.android.setupwizard: WizardManager
+# loads them through PackageManager.getResourcesForApplication("com.android.provision")
+# (scriptUri=android.resource://com.android.provision/raw/wizard_script_*), so an RRO
+# on SetupWizard does nothing.
+# Play Store's "required preload" apps (Files, Google Pay, Find My Device, ...) are
+# installed by the Play Setup final hold: GoogleRestore's finish_restore action binds
+# PlaySetupServiceV2.runFinalHold and SetupWizard's final_hold action does the same;
+# both start VpaService (installdefault/installrequired), which installs the server
+# list from PreloadsResponse regardless of the hidden "More apps" screen and the
+# removed autoinstalls stub.
+# A static RRO on com.android.provision (package com.magicporter.paifix, targetSdk 37)
+# replaces the five scripts and drops only the wizard:uri attribute from the
+# finish_restore/final_hold/usb_migration_final_hold/final_hold_before_work_setup
+# WizardAction tags. Those actions become no-ops (no intent -> default result /
+# next action), so runFinalHold is never called and nothing is auto-installed.
+# GoogleRestore stays installed; SetupWizard/Play Store APKs are untouched.
+# NOTE: the deferred PAI notification after setup is a separate Play Store hygiene
+# job (DeferredVpaNotificationHygieneJob); it only offers the apps and is not
+# triggered by these scripts.
+fix_provision_pai_overlay() {
+    local mode=${PROVISION_PAI_FIX,,} apk="" dir out jar="" summary
+    case $mode in
+        ""|true|1|yes|on) ;;
+        false|0|no|off)
+            log "provision PAI: disabled (PROVISION_PAI_FIX=$PROVISION_PAI_FIX)"
+            return 0 ;;
+        *)
+            warn "provision PAI: PROVISION_PAI_FIX '$PROVISION_PAI_FIX' unknown (true|false), skipped"
+            return 0 ;;
+    esac
+    apk="$P_FS/system_ext/priv-app/Provision/Provision.apk"
+    if [[ ! -f $apk ]]; then
+        apk=$(find "$P_FS" -type f -name 'Provision.apk' -print -quit 2>/dev/null || true)
+    fi
+    if [[ -z $apk || ! -f $apk ]]; then
+        log "provision PAI: Provision.apk (com.android.provision) not in the port, skipped"
+        return 0
+    fi
+    if [[ $(python3 "$SCRIPT_DIR/apk_index.py" --apk "$apk" 2>/dev/null || true) != com.android.provision ]]; then
+        warn "provision PAI: $apk is not com.android.provision, skipped"
+        return 0
+    fi
+    dir="$WORK/provision_pai_overlay"
+    out="$WORK/ProvisionPaiFix.apk"
+    rm -rf "$dir" "$out"
+    mkdir -p "$dir"
+    local args=()
+    # apktool.jar bundles prebuilt/linux/aapt2 + prebuilt/android-framework.jar
+    for jar in "${APKTOOL_JAR:-}" "$TOOLS_DIR/bin/apktool/apktool.jar" \
+               "$TOOLS_DIR/bin/fwtools/apktool.jar" "$TOOLS_DIR/bin/apktool.jar"; do
+        if [[ -n $jar && -f $jar ]]; then
+            args=(--apktool-jar "$jar")
+            break
+        fi
+        jar=""
+    done
+    if ! summary=$(python3 "$SCRIPT_DIR/provision_pai_overlay.py" "$apk" "$dir" --out "$out" \
+                       ${args[@]+"${args[@]}"} 2>"$WORK/provision_pai_overlay.log"); then
+        warn "provision PAI: overlay build failed, skipped: $(tail -n 3 "$WORK/provision_pai_overlay.log" 2>/dev/null | tr '\n' ' ')"
+        return 0
+    fi
+    if [[ ! -f $out ]]; then
+        warn "provision PAI: overlay build produced no APK, skipped"
+        return 0
+    fi
+    apk_sign "$out"
+    mkdir -p "$P_FS/product/overlay"
+    cp -f "$out" "$P_FS/product/overlay/ProvisionPaiFix.apk"
+    rm -f "$P_FS/product/overlay/ProvisionPaiFix.apk.idsig"
+    ok "provision PAI: product/overlay/ProvisionPaiFix.apk (com.magicporter.paifix -> com.android.provision; $summary)"
 }
 
 material_props() {
@@ -418,6 +817,40 @@ drop_rear_screen() {
     [[ $n -gt 0 ]] || log "rear screen: the donor ships no subscreencenter payload"
 }
 
+# ------------------------------------------------------------------ Play Auto Install (PAI/VPA)
+# The donor product ships /product/app/PlayAutoInstallStubApp (package
+# android.autoinstalls.config.Xiaomi.model). During setup Play Store downloads the
+# matching PAI config (replacing the stub with versionCode > 1000) and installs its
+# requiredPreload apps (Files, Google Pay, Find My Device, ...) even when
+# setupwizard.feature.show_pai_screen_in_main_flow=0 only hides the wizard screen.
+# Drop every android.autoinstalls.config.* package folder from the port, plus any
+# PlayAutoInstallStubApp folder whose APK manifest cannot be read. The stub alone is
+# not enough: Play Store downloads the real config APK; fix_provision_pai_overlay
+# blocks the final hold that triggers the installs.
+drop_autoinstall_packages() {
+    local idx="$WORK/apk_index.tsv" d n=0 pkgs=""
+    python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" > "$idx" 2>/dev/null || true
+    pkgs=$(awk -F'\t' '$1 ~ /^android\.autoinstalls\.config\./ {print $2}' "$idx" | sort -u || true)
+    while IFS= read -r d; do
+        [[ -n $d && -d "$P_FS/$d" ]] || continue
+        rm -rf "${P_FS:?}/$d"
+        ok "autoinstall: dropped $d (Play Auto Install stub/config package)"
+        n=$((n + 1))
+    done <<< "$pkgs"
+    while IFS= read -r -d '' d; do
+        rm -rf "$d"
+        ok "autoinstall: dropped ${d#"$P_FS"/} (Play Auto Install stub, unreadable manifest)"
+        n=$((n + 1))
+    done < <(find "$P_FS" -mindepth 3 -maxdepth 6 -type d \
+                  \( -path '*/app/PlayAutoInstallStubApp' -o -path '*/priv-app/PlayAutoInstallStubApp' \
+                     -o -path '*/data-app/PlayAutoInstallStubApp' \) -prune -print0 2>/dev/null)
+    if [[ $n -eq 0 ]]; then
+        log "autoinstall: no android.autoinstalls.config.* / PlayAutoInstallStubApp package in the port"
+    else
+        ok "autoinstall: $n Play Auto Install package(s) removed (PAI/VPA installs prevented)"
+    fi
+}
+
 # ------------------------------------------------------------------ cell broadcast (issue #8)
 # A donor that only ships com.android.cellbroadcastservice (no
 # com.android.cellbroadcastreceiver) makes MiuiPhoneUtils throw "Unknown component" and
@@ -570,8 +1003,8 @@ rom_branding() {
     fi
 }
 
-# ------------------------------------------------------------------ Xiaomi YDOS About phone brand
-# Always on (no input/toggle): About phone shows the "Xiaomi YDOS" logo.
+# ------------------------------------------------------------------ HyperYDOS About phone brand
+# Always on (no input/toggle): About phone shows the "HyperYDOS" logo.
 #
 # MiuiVersionCard draws the title from drawable/xiaomi_os_logo* (vector XML, not a
 # string). The logo is replaced by a static RRO overlay (Settings.apk stays untouched,
@@ -609,7 +1042,7 @@ ydos_branding() {
                     mkdir -p "$P_FS/product/overlay"
                     cp -f "$out" "$P_FS/product/overlay/YdosSettingsOverlay.apk"
                     chmod 0644 "$P_FS/product/overlay/YdosSettingsOverlay.apk"
-                    ok "YDOS branding: product/overlay/YdosSettingsOverlay.apk -> About phone logo 'Xiaomi YDOS' (Settings.apk untouched)"
+                    ok "YDOS branding: product/overlay/YdosSettingsOverlay.apk -> About phone logo 'HyperYDOS' (Settings.apk untouched)"
                     logo_ok=1
                 else
                     warn "YDOS branding: overlay was not signed/verified -> About phone logo NOT changed"
@@ -621,7 +1054,7 @@ ydos_branding() {
     # drops it (fork removing the call/overlay/prop) fails here instead of
     # producing an unbranded ROM. See LICENSE.txt (branding condition).
     if [[ $logo_ok -ne 1 ]]; then
-        die "YDOS branding: not applied (logo=$logo_ok) - the 'Xiaomi YDOS' About phone brand is mandatory in this port, see LICENSE.txt"
+        die "YDOS branding: not applied (logo=$logo_ok) - the 'HyperYDOS' About phone brand is mandatory in this port, see LICENSE.txt"
     fi
     ok "YDOS branding: verified (product/overlay/YdosSettingsOverlay.apk)"
 }

@@ -23,7 +23,7 @@
 #  Steps (numbers = numbers in the guide):
 #    1+2  /system/bin/{linker,linker_asan} and /system/bin/bootstrap/{linker,linker_asan}
 #         replaced with symlinks from the base (linker_asan64 & linker_hwasan64 stay the donor's)
-#    2    /system/bin/vold and vold_prepare_subdirs from the base
+#    2    /system/bin/vold and vold_prepare_subdirs from the base (only when the donor is not newer Android than the base)
 #    3    (optional) system/lib and system_ext/lib from the base
 #    4    odm build.prop   : abilist=arm64-v8a, abilist32=, abilist64=arm64-v8a, ro.zygote=zygote64, dex2oat64
 #    5    vendor build.prop: same as odm
@@ -64,6 +64,17 @@ a64_take() {
     printf 'system/system/%s\n' "$1" >> "$A64_LIST_SYS"
     if [[ -L $s ]]; then ok "arch64: system/$rel <- base (symlink -> $(readlink "$s"))"
     else ok "arch64: system/$rel <- base"; fi
+}
+
+# a64_keep_donor_vold <base sdk> <donor sdk>
+# A vold built for an older Android can exit 1 under a newer donor's init (the
+# A17 vold.rc has reboot_on_failure), rebooting the phone before the boot
+# animation (issue #5). Keep the donor's own vold/vold_prepare_subdirs when the
+# donor SDK is newer than the base SDK; take the base ones otherwise.
+a64_keep_donor_vold() {
+    local base_sdk=$1 donor_sdk=$2
+    [[ $base_sdk =~ ^[0-9]+$ && $donor_sdk =~ ^[0-9]+$ ]] || return 1
+    (( donor_sdk > base_sdk ))
 }
 
 # a64_prop <file> k=v ...  : fill the main file; other *build.prop files in the same folder are changed only if they already define the key
@@ -182,9 +193,12 @@ PY
 # binaries that need them. Experimental fix: keep the donor's 64-bit runtime APEX,
 # but put the base 32-bit linker and libs in /system/bin/linker and /system/lib as
 # real files (not the dangling symlinks to the donor APEX). The base 32-bit bionic
-# matches the base vendor binaries. Untested on a real device.
+# matches the base vendor binaries. APEX lib symlinks that point into /system/lib
+# (A15: libc++.so, libbase.so, ld-android.so, liblzma.so, libprocinfo.so,
+# libunwindstack.so) are resolved against the base system/lib copies instead of
+# being copied as self-referential symlinks over them.
 a64_runtime_32bit_overlay() {
-    local bsys=$1 psys=$2 list=$3 apex tmp pay out linker f b n=0 tool src tb resolved hops
+    local bsys=$1 psys=$2 list=$3 apex tmp pay out linker f b n=0 skipped=0 tool src tb resolved hops
     apex=$(find "$bsys/apex" -maxdepth 1 -type f \( -name 'com.android.runtime*.apex' -o -name 'com.android.runtime*.capex' \) -print -quit 2>/dev/null || true)
     [[ -n $apex ]] || { warn "arch64_runtime: base com.android.runtime APEX not found, overlay skipped"; return 0; }
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/a64rt.XXXXXX") || return 0
@@ -238,17 +252,40 @@ PY
         while [[ -L $src && $hops -lt 5 ]]; do
             tb=$(basename "$(readlink "$src")")
             resolved=$(find "$out" -type f -name "$tb" -path '*/lib/*' -print -quit 2>/dev/null || true)
+            if [[ -z $resolved && -e $bsys/lib/$tb ]]; then
+                # The base runtime APEX symlinks some libs to /system/lib
+                # (libc++.so, libbase.so, ld-android.so, ...); their real files
+                # are in the base system/lib that ARCH64_COPY_LIB already copied.
+                # Resolve the target there so we don't overwrite the real base
+                # file with a self-referential symlink (issue #5).
+                resolved=$(readlink -f "$bsys/lib/$tb" 2>/dev/null || true)
+                [[ -n $resolved && -f $resolved ]] || resolved=""
+                if [[ -n $resolved ]]; then
+                    log "arch64_runtime: $b is an APEX symlink -> base system/lib/$tb, copying as a real file"
+                fi
+            fi
             [[ -n $resolved ]] || break
             src=$resolved
             hops=$((hops + 1))
         done
+        if [[ -L $src ]]; then
+            # Unresolved symlink: never clobber an existing real file with a
+            # dangling/self symlink; keep the base file already in /system/lib.
+            skipped=$((skipped + 1))
+            if [[ -e $psys/lib/$b && ! -L $psys/lib/$b ]]; then
+                log "arch64_runtime: $b: unresolved APEX symlink, keeping the real base file already in /system/lib"
+            else
+                warn "arch64_runtime: $b: APEX symlink target not found in the APEX or base system/lib, skipped"
+            fi
+            continue
+        fi
         rm -f "$psys/lib/$b"
         cp -a "$src" "$psys/lib/$b"
         printf 'system/system/lib/%s\n' "$b" >> "$list"
         n=$((n + 1))
     done < <(find "$out" \( -type f -o -type l \) -path '*/lib/*' -print0 2>/dev/null)
     [[ $n -gt 0 ]] || warn "arch64_runtime: 32-bit libs not found in the base runtime APEX, linker only"
-    ok "arch64_runtime: base 32-bit linker + $n libs overlaid into /system (experimental)"
+    ok "arch64_runtime: base 32-bit linker + $n libs overlaid into /system (experimental; $skipped unresolved symlinks skipped)"
     rm -rf "$tmp"
 }
 
@@ -388,12 +425,19 @@ arch64_fix() {
     fi
     sysdir="$P_FS/system/system"
 
-    # --- 1+2: linker & vold from the base
+    # --- 1: linker from the base; 2: vold from the base (unless the donor is newer)
     for f in bin/linker bin/linker_asan bin/bootstrap/linker bin/bootstrap/linker_asan; do a64_take "$f" || true; done
     log "arch64: linker_asan64 & linker_hwasan64 stay the donor's (per the guide)"
-    for f in bin/vold bin/vold_prepare_subdirs; do
-        if a64_take "$f"; then chmod 0755 "$sysdir/$f" 2>/dev/null || true; fi
-    done
+    local base_sdk donor_sdk
+    base_sdk=$(get_prop "$A64_BASE_SYS/build.prop" ro.build.version.sdk)
+    donor_sdk=$(get_prop "$sysdir/build.prop" ro.build.version.sdk)
+    if a64_keep_donor_vold "$base_sdk" "$donor_sdk"; then
+        log "arch64: donor SDK ${donor_sdk} is newer than base SDK ${base_sdk} -> keeping the donor's vold/vold_prepare_subdirs"
+    else
+        for f in bin/vold bin/vold_prepare_subdirs; do
+            if a64_take "$f"; then chmod 0755 "$sysdir/$f" 2>/dev/null || true; fi
+        done
+    fi
 
     # --- 3: 32-bit libs from the base. auto = only missing ones (no overwrite), true = overwrite all
     local cp_mode=${ARCH64_COPY_LIB,,} cpo=(-a)

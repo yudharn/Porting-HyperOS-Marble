@@ -51,7 +51,7 @@ P_FS="$work/a/p" B_FS="$work/a/b" vendor_hal_note >"$work/a.out" 2>&1
 check "vibratorfeature-only warns about vibration" grep -q 'IVibrator/vibratorfeature' "$work/a.out"
 check "warning mentions issue #4" grep -q 'issue #4' "$work/a.out"
 check "HIDL-only IR warns" grep -q 'hasIrEmitter' "$work/a.out"
-check "IR warning mentions issue #3" grep -q 'issue #3' "$work/a.out"
+check "IR warning mentions issue #1" grep -q 'issue #1' "$work/a.out"
 
 # B: vendor declares IVibrator/default -> no vibration warning
 make_tree "$work/b" 37

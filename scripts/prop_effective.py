@@ -31,6 +31,8 @@ KEYS = [
     "ro.vendor.product.cpu.abilist", "ro.system.product.cpu.abilist", "ro.zygote",
     # patch level: keymint compares the boot/vendor patch level
     "ro.vendor.build.security_patch", "ro.build.version.security_patch",
+    # donor CPU/GPU compute levels: always the donor value, never the marble base
+    "persist.sys.computility.cpulevel", "persist.sys.computility.gpulevel",
 ]
 # these values belong to the hardware: once vendor/odm sets them, other partitions must not change them
 HW_KEYS = {"ro.product.board", "ro.board.platform", "ro.vndk.version", "ro.vendor.build.fingerprint"}

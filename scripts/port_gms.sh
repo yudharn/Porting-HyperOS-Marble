@@ -24,6 +24,12 @@
 #  If the folder name is already used by another package in the donor (e.g. Chinese ROM GmsCore),
 #  the GMS from the base is installed in a folder named <folder>Google.
 #
+#  Android 17 global donors ship the GMS Core APK inside the com.google.android.gmssystem APEX
+#  (e.g. product/apex/com.google.android.gmssystem.prodvic.apex -> PrebuiltGmsCoreVic.apk,
+#  package com.google.android.gms), while product/priv-app/GmsCore only holds the
+#  AndroidPlatformServices policy sidecar. Such an APEX counts as an installed GMS Core:
+#  the base GMS is not copied (it would shadow the newer APEX package as a duplicate).
+#
 #  Bottom of the file: informational warn() calls (already handled automatically) become plain log lines.
 # =============================================================================
 
@@ -35,14 +41,32 @@ GMS_EXCLUDE_DEFAULT='webview|trichrome|chrome|inputmethod|keyboard'
 # pkg_in_index <pkg> <file tsv pkg\tdir>
 gms_pkg_in_index() { awk -F'\t' -v p="$1" '$1 == p {f = 1} END {exit !f}' "$2"; }
 
+# gms_add_apex_entries <root> <index file>
+# apk_index.py only reads APK folders; Android 17 global donors put GMS Core in
+# the com.google.android.gmssystem APEX. Register it as com.google.android.gms
+# so the donor counts as having GMS and the base copy is skipped (issue #5).
+gms_add_apex_entries() {
+    local root=$1 idx=$2 f rel
+    while IFS= read -r -d '' f; do
+        rel=${f#"$root"/}
+        printf 'com.google.android.gms\t%s\n' "$rel" >> "$idx"
+    done < <(find "$root" -type f \( -iname 'com.google.android.gmssystem*.apex' -o -iname 'com.google.android.gmssystem*.capex' \) -print0 2>/dev/null)
+}
+
+# gms_apk_index <root> <index file>: apk_index.py + APEX-shipped GMS Core
+gms_apk_index() {
+    python3 "$SCRIPT_DIR/apk_index.py" "$1" > "$2"
+    gms_add_apex_entries "$1" "$2"
+}
+
 # gms_verify: REAL verification of the final ported ROM (not just a package listing):
 #   gms / gsf / Play Store present, gms & Play Store not stubs (size), each package in exactly one folder,
 #   privapp-permissions allowlist for gms & Play Store present (without it: bootloop risk).
 gms_verify() {
-    local idx="$WORK/gms_verify.tsv" stub_max core d sz mx n bad="" good="" al
+    local idx="$WORK/gms_verify.tsv" stub_max core d sz mx n bad="" good="" al apex
     local -a dl
     stub_max=$(( ${GMS_STUB_MAX_MB:-10} * 1048576 ))
-    python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" > "$idx"
+    gms_apk_index "$P_FS" "$idx"
     for core in $GMS_CORE_PKGS; do
         mapfile -t dl < <(awk -F'\t' -v p="$core" '$1 == p {print $2}' "$idx")
         n=${#dl[@]}
@@ -53,11 +77,16 @@ gms_verify() {
             if (( sz > mx )); then mx=$sz; fi
         done
         if (( n > 1 )); then bad+=" $core(in $n folders: ${dl[*]})"; continue; fi
-        if [[ $core != com.google.android.gsf ]] && (( mx < stub_max )); then
+        apex=0
+        if [[ ${dl[0]} == */apex/* && (${dl[0]} == *.apex || ${dl[0]} == *.capex) ]]; then apex=1; fi
+        if [[ $core != com.google.android.gsf && $apex == 0 ]] && (( mx < stub_max )); then
             bad+=" $core(stub only, $(( mx / 1024 )) KB)"; continue
         fi
         al=0
-        if grep -rqs --include='*.xml' "package=\"$core\"" \
+        if [[ $apex == 1 ]]; then
+            # the allowlist is packaged inside the APEX (etc/permissions)
+            al=1
+        elif grep -rqs --include='*.xml' "package=\"$core\"" \
                "$P_FS/product/etc/permissions" "$P_FS/system_ext/etc/permissions" "$P_FS/system/system/etc/permissions"; then al=1; fi
         if [[ $al == 0 && $core != com.google.android.gsf ]]; then bad+=" $core(privapp allowlist missing)"; continue; fi
         good+=" ${core##*.}=${dl[0]}($(( mx / 1048576 ))MB)"
@@ -74,7 +103,7 @@ gms_from_base() {
     local mode=${GMS_FROM_BASE:-auto} scope=${GMS_SCOPE:-core}
     local excl="${GMS_EXCLUDE_DEFAULT}${GMS_EXCLUDE:+|$GMS_EXCLUDE}"
     local pidx="$WORK/gms_port.tsv" bidx="$WORK/gms_base.tsv"
-    local re core miss="" base_miss="" pkg dir sz bytes=0 napp=0 ncfg=0 nextra=0 f rel d sub dre
+    local re core miss="" base_miss="" pkg dir sz bytes=0 napp=0 ncfg=0 nextra=0 f rel d sub dre apex_gms
     local stub_max real newdir other files
     local -A seen=() seenpkg=()
 
@@ -85,8 +114,12 @@ gms_from_base() {
         *)    warn "GMS: GMS_SCOPE '$scope' unknown (core|all), using core"; re=$GMS_CORE_RE ;;
     esac
 
-    python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" > "$pidx"
-    python3 "$SCRIPT_DIR/apk_index.py" "$B_FS" > "$bidx"
+    gms_apk_index "$P_FS" "$pidx"
+    gms_apk_index "$B_FS" "$bidx"
+    apex_gms=$(awk -F'\t' '$1 == "com.google.android.gms" && $2 ~ /\/apex\// {print $2; exit}' "$pidx")
+    if [[ -n $apex_gms ]]; then
+        log "GMS: donor ships GMS Core in APEX ($apex_gms) -> not copying GMS from the base"
+    fi
 
     # Chinese donor ROM: gms / Play Store are just small stubs -> dropped, replaced with the real ones from the base
     stub_max=$(( ${GMS_STUB_MAX_MB:-10} * 1048576 ))
@@ -202,7 +235,7 @@ gms_from_base() {
     ok "GMS: $napp apps ($(( bytes / 1048576 )) MB), $ncfg config files, $nextra overlay/framework files copied from the base"
 
     # ---- final verification (real: present, not stub, not duplicated, allowlist present)
-    python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" > "$pidx"
+    gms_apk_index "$P_FS" "$pidx"
     miss=""
     for core in $GMS_CORE_PKGS; do
         if ! gms_pkg_in_index "$core" "$pidx"; then miss+=" $core"; fi

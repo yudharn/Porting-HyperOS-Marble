@@ -128,4 +128,17 @@ echo "--- case E"; cat "$work/e.out"
 check "sminus APEX does not keep the Google overlay" test ! -e "$e/product/overlay/GoogleExtServicesConfigOverlay.apk"
 check "sminus APEX case drops with a reason" grep -q 'com.google.android.ext.services is not in the ROM' "$work/e.out"
 
+# --- case F: suffixed/variant APEX names (XFRMIXM ships *_tplus_compressed.apex) -> overlays kept
+f="$work/f"; make_tree "$f"
+mkdir -p "$f/system/system/apex"
+: > "$f/system/system/apex/com.google.android.extservices_tplus_compressed.apex"
+: > "$f/system/system/apex/com.google.android.modulemetadata_tplus_compressed.apex"
+P_FS="$f" FAKE_PKGS="com.android.ext.services com.android.modulemetadata" \
+    drop_broken_google_overlays >"$work/f.out" 2>&1
+echo "--- case F"; cat "$work/f.out"
+check "suffixed ExtServices APEX keeps the overlay" test -e "$f/product/overlay/GoogleExtServicesConfigOverlay.apk"
+check "suffixed ModuleMetadata APEX keeps its overlay" test -e "$f/product/overlay/ModuleMetadataGoogleOverlay.apk"
+check "suffixed APEX keep is logged" grep -q 'GoogleExtServicesConfigOverlay kept' "$work/f.out"
+check "suffixed APEX modulemetadata keep is logged" grep -q 'ModuleMetadataGoogleOverlay kept' "$work/f.out"
+
 exit "$fail"
