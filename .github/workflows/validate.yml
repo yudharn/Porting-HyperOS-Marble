@@ -176,6 +176,14 @@ jobs:
         # values: prop_merge must not overwrite or add them and props_effective
         # must not drop them from donor partitions.
         run: bash tests/test_cpulevel_preserve.sh
+      - name: GPU stability fix regression test
+        # KGSL preemption off, Vulkan hwservicemanager property CIL rule with
+        # stale precompiled policy removal, opt-in 120 Hz frame-limit props.
+        run: bash tests/test_gpu_stability.sh
+      - name: VNDK APEX fallback regression test
+        # The base is the preferred VNDK source; a prebuilt in
+        # VNDK_FALLBACK_DIR is used when the base lacks the needed version.
+        run: bash tests/test_vndk_fallback.sh
       - name: Output ROM name / rom_version regression test
         # The artifact is HyperYDOS_...; the optional rom_version input appends
         # -<version> and unsafe values fail the build.

@@ -77,12 +77,14 @@ IORAPD=${IORAPD:-auto}                      # persist.sys.stability.PrereadEnabl
 SHARED_LIB_FIX=${SHARED_LIB_FIX:-auto}      # A17 strict multiArch check: auto = legacy <library> mapping for 64-bit-only shared-library APKs | true | false
 HW_CODEC_STOCK_VARIANT=${HW_CODEC_STOCK_VARIANT-}   # stock codec XML suffix to copy new variants from; empty = auto (marble: _ukee, the device's runtime variant)
 HW_CODEC_FIX=${HW_CODEC_FIX:-true}         # HWCodecFix v1.7: rank hardware codecs + create the vendor codec XML variant(s) the donor properties request
+DISPLAY_FRAME_UNLOCK=${DISPLAY_FRAME_UNLOCK:-false}  # true = pin SurfaceFlinger timers at 120 Hz (smoother, more battery)
 EXTRACT_EROFS=${EXTRACT_EROFS:-}           # optional: a newer extract.erofs (tried first)
 WORK=${WORK:-$PWD/work}
 OUT=${OUT:-$PWD/out}
 
 FIXED_TS=1230768000
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+VNDK_FALLBACK_DIR=${VNDK_FALLBACK_DIR:-$SCRIPT_DIR/../prebuilts/vndk}  # prebuilt com.android.vndk.vNN APEXes when the base lacks one
 DEVICE_FILES_DIR=${DEVICE_FILES_DIR:-$SCRIPT_DIR/../devices/$TARGET_DEVICE}
 DEBLOAT_PACKAGES_FILE=${DEBLOAT_PACKAGES_FILE:-$SCRIPT_DIR/../debloat_packages.txt}
 BIN="$TOOLS_DIR/bin/Linux/x86_64"
@@ -626,6 +628,15 @@ check_vintf() {
 }
 
 # ------------------------------------------------------------------ VNDK / linker
+# prebuilt VNDK APEX fallback: the base ROM is the preferred source, this only
+# helps when the base does not ship the version the vendor links against.
+vndk_find_fallback() { # ver -> path
+    local ver=$1
+    [[ -d ${VNDK_FALLBACK_DIR:-} ]] || return 0
+    find "$VNDK_FALLBACK_DIR" -maxdepth 1 -type f \
+        -name "com.android.vndk.v$ver.*apex" | sort | head -n1
+}
+
 # older vendors (ro.vndk.version <= 34) link VNDK libraries from the com.android.vndk.vNN APEX
 # in system_ext/system. New Android no longer ships it -> take it from the base ROM.
 vndk_compat() {
@@ -648,13 +659,21 @@ vndk_compat() {
         fi
     done
     found=$(find "$tmp" -type f -name "com.android.vndk.v$ver.*apex" | head -n1)
+    local from=base
     if [[ -z $found ]]; then
-        warn "VNDK: com.android.vndk.v$ver is not in the base ROM either -> very likely a bootloop / dead HAL"
+        found=$(vndk_find_fallback "$ver")
+        from="prebuilt fallback"
+        if [[ -n $found ]]; then
+            log "VNDK: com.android.vndk.v$ver not in the base, using the prebuilt $(basename "$found")"
+        fi
+    fi
+    if [[ -z $found ]]; then
+        warn "VNDK: com.android.vndk.v$ver is not in the base ROM or $VNDK_FALLBACK_DIR -> very likely a bootloop / dead HAL"
         rm -rf "$tmp"; return 0
     fi
     apexd="$P_FS/system_ext/apex"; mkdir -p "$apexd"
     cp -f "$found" "$apexd/"; chmod 0644 "$apexd/$(basename "$found")"
-    ok "VNDK: $(basename "$found") ($(( $(stat -c%s "$found") / 1048576 )) MB) copied from the base into system_ext/apex"
+    ok "VNDK: $(basename "$found") ($(( $(stat -c%s "$found") / 1048576 )) MB) copied from the $from into system_ext/apex"
     rm -rf "$tmp"
     vndk_declare "$ver"
 }
@@ -1174,6 +1193,8 @@ patch_props() {
     dens2=$(get_prop "$B_FS/vendor/build.prop" ro.sf.lcd_density)
     if [[ -n $dens ]]; then set_prop "$pp" persist.miui.density_v2 "$dens"; fi
     if [[ -n $dens2 ]]; then set_prop "$pp" ro.sf.lcd_density "$dens2"; fi
+    # marble has fixed internal storage: never turn it into adoptable storage
+    set_prop "$pp" persist.sys.adoptable force_off
 
     if is_true "$DEBUG_ADB"; then
         local sp="$P_FS/system/system/build.prop"
@@ -1826,6 +1847,21 @@ micharge_bridge_fix() {
     fi
     while IFS= read -r line; do log "$line"; done < "$logf"
     ok "micharge-bridge: vendor AIDL IMiCharge/default service included"
+}
+
+# GPU stability (from BaSO4X/marble_rom_build): disable KGSL preemption in the
+# vendor post-boot script and allow graphicsengine to read the hwservicemanager
+# property (Vulkan pipeline cache). The optional frame-limit props are written
+# only with DISPLAY_FRAME_UNLOCK=true; see scripts/gpu_stability_fix.py.
+gpu_stability_fix() {
+    local logf="$WORK/gpu_stability.log" line extra=()
+    if is_true "$DISPLAY_FRAME_UNLOCK"; then extra+=(--display-unlock); fi
+    if ! python3 "$SCRIPT_DIR/gpu_stability_fix.py" "$B_FS" "$P_FS" "${extra[@]}" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "gpu-fix: cannot patch the GPU stability settings (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "gpu-fix: KGSL preemption disabled and Vulkan property rule applied"
 }
 
 # A17 donor: GMS runs in its own gmscore_app domain, which the base vendor
@@ -2545,6 +2581,7 @@ main() {
     ir_bridge_fix  # label devices/marble/vendor IR AIDL service (issue #1)
     micharge_bridge_fix  # label devices/marble/vendor AIDL IMiCharge bridge
     qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
+    gpu_stability_fix  # KGSL preemption off + Vulkan property rule (optional 120 Hz frame-limit props)
     hw_codec_fix  # HWCodecFix v1.7: patch vendor codec XMLs + create the requested variant XML(s)
     # The donor vendor/odm images were only a source for hw_codec_fix; the port
     # keeps the base vendor/odm partitions, so drop the temporary donor images.
