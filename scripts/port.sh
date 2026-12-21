@@ -75,6 +75,7 @@ DEBLOAT_SAFE_KEEP=${DEBLOAT_SAFE_KEEP:-"MIUIGallery"}  # data-app folders not re
 FIT_FALLBACK_EROFS=${FIT_FALLBACK_EROFS:-false}  # true: super does not fit -> vendor/odm become EROFS automatically. false: build fails with a clear message
 IORAPD=${IORAPD:-auto}                      # persist.sys.stability.PrereadEnable: auto = false for A17 donors (no /dev/iorap_dev) | off = always false | keep = donor value
 SHARED_LIB_FIX=${SHARED_LIB_FIX:-auto}      # A17 strict multiArch check: auto = legacy <library> mapping for 64-bit-only shared-library APKs | true | false
+HW_CODEC_STOCK_VARIANT=${HW_CODEC_STOCK_VARIANT-}   # stock codec XML suffix to copy new variants from; empty = auto (marble: _ukee, the device's runtime variant)
 HW_CODEC_FIX=${HW_CODEC_FIX:-true}         # HWCodecFix v1.7: rank hardware codecs + create the vendor codec XML variant(s) the donor properties request
 EXTRACT_EROFS=${EXTRACT_EROFS:-}           # optional: a newer extract.erofs (tried first)
 WORK=${WORK:-$PWD/work}
@@ -1777,10 +1778,13 @@ hw_codec_fix() {
         return 0
     fi
     local logf="$WORK/hw_codec.log" line dump=""
+    local stock_variant=$HW_CODEC_STOCK_VARIANT
+    [[ -z $stock_variant && $TARGET_DEVICE == marble ]] && stock_variant=_ukee
     for t in "${EXTRACT_EROFS:+$(dirname "$EXTRACT_EROFS")/dump.erofs}" "$BIN/dump.erofs" "$BIN/erofs/dump.erofs"; do
         [[ -x $t ]] && { dump=$t; break; }
     done
     if ! python3 "$SCRIPT_DIR/hw_codec_fix.py" --sku "$TARGET_DEVICE" "$B_FS" "$P_FS" \
+            --stock-variant "$stock_variant" \
             --donor-vendor "$P_IMG/vendor.img" \
             --donor-odm "$P_IMG/odm.img" \
             --dump-erofs "$dump" \

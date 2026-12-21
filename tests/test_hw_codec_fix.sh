@@ -88,6 +88,47 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
+# 0. Real marble + HyperOS 4 donor: ro.media.xml_variant.codecs still says
+#    _ukee, only ro.video.enforce.xml_variant asks for _canoe_sku3 and there is
+#    no other donor evidence. Android 17 (sdk 37) must still get the variant XMLs.
+root="$work/eb"
+port="$work/ep"
+make_base "$root"
+mkdir -p "$port/product/etc" "$port/system/system"
+cat > "$port/system/system/build.prop" <<'EOF'
+ro.build.version.sdk=37
+EOF
+cat > "$port/product/etc/build.prop" <<'EOF'
+ro.video.enforce.xml_variant=_canoe_sku3
+EOF
+check "enforce-only donor succeeds" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble '$root' '$port' >'$work/enforce.out' 2>&1"
+check "enforce property is reported" grep -q 'ro.video.enforce.xml_variant=_canoe_sku3' "$work/enforce.out"
+check "enforced main variant XML created and ranked" \
+    grep -qF '<MediaCodec name="c2.qti.avc.decoder" rank="1" type="video/avc" />' \
+    "$root/vendor/etc/media_codecs_canoe_sku3.xml"
+check "enforced performance variant XML created" test -f "$root/vendor/etc/media_codecs_performance_canoe_sku3.xml"
+
+# ---------------------------------------------------------------------------
+# 0b. Several stock SoC variants ship in the base vendor and the platform
+#     heuristic prefers _taro, but marble's runtime variant is _ukee:
+#     --stock-variant must make the new variants copy _ukee, not _taro.
+root="$work/sb"
+make_base "$root"
+sed 's/c2.qti.avc.decoder/c2.qti.avc.decoder/' "$root/vendor/etc/media_codecs_ukee.xml" \
+    | sed 's#<MediaCodecs>#<MediaCodecs><!-- taro marker -->#' > "$root/vendor/etc/media_codecs_taro.xml"
+sed -i '/xml_variant/d' "$root/vendor/build.prop"   # runtime-only prop, like the real base vendor
+printf 'ro.board.platform=taro\n' >> "$root/vendor/build.prop"
+mkdir -p "$work/sdonor/etc"
+echo '<MediaCodecs/>' > "$work/sdonor/etc/media_codecs_canoe_sku3.xml"
+check "stock-variant run succeeds" \
+    bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble --stock-variant _ukee --donor-vendor '$work/sdonor' '$root' >'$work/stock.out' 2>&1"
+check "new variant is copied from the requested _ukee" grep -q 'media_codecs_canoe_sku3.xml created from media_codecs_ukee.xml' "$work/stock.out"
+check "new variant does not carry the _taro content" bash -c "! grep -q 'taro marker' '$root/vendor/etc/media_codecs_canoe_sku3.xml'"
+check "port.sh passes --stock-variant to hw_codec_fix.py" grep -q -- '--stock-variant "\$stock_variant"' "$repo/scripts/port.sh"
+check "port.sh defaults marble to the _ukee stock variant" grep -q 'stock_variant=_ukee' "$repo/scripts/port.sh"
+
+# ---------------------------------------------------------------------------
 # 1. Android 17 / HyperOS 4 donor asking for _canoe_sku3 (the original case).
 #    The donor props live on the port tree, not only on the base vendor.
 root="$work/b"
@@ -551,19 +592,19 @@ root19="$work/b19"
 port19="$work/p19"
 make_base "$root19"
 printf '<MediaCodecs><Decoders><MediaCodec name="c2.android.audio.decoder" type="audio/raw" /></Decoders></MediaCodecs>\n' \
-    > "$root19/vendor/etc/media_codecs_donor_audio.xml"
-printf 'vendor/etc/media_codecs_donor_audio.xml 0 0 0644\n' >> "$root19/config/vendor_fs_config"
+    > "$root19/vendor/etc/media_codecs_donor_extra.xml"
+printf 'vendor/etc/media_codecs_donor_extra.xml 0 0 0644\n' >> "$root19/config/vendor_fs_config"
 printf '/vendor/etc/media_codecs_donor_audio\\.xml u:object_r:vendor_configs_file:s0\n' \
     >> "$root19/config/vendor_file_contexts"
 mkdir -p "$work/donor19/etc" "$port19/product/etc"
 printf '<MediaCodecs><Decoders><MediaCodec name="c2.qti.avc.decoder" type="video/avc" /></Decoders></MediaCodecs>\n' \
-    > "$work/donor19/etc/media_codecs_donor_audio.xml"
+    > "$work/donor19/etc/media_codecs_donor_extra.xml"
 printf 'ro.media.xml_variant.codecs=_canoe_sku3\n' > "$port19/product/etc/build.prop"
-check "existing non-video donor variant does not abort" \
+check "existing non-video donor variant does not abort (non-audio name)" \
     bash -c "python3 '$repo/scripts/hw_codec_fix.py' --sku marble --donor-vendor '$work/donor19' '$root19' '$port19' >'$work/nonvideo.out' 2>&1"
 check "requested variant still created" test -f "$root19/vendor/etc/media_codecs_canoe_sku3.xml"
-check "existing audio XML left unchanged" \
-    grep -q 'c2.android.audio.decoder' "$root19/vendor/etc/media_codecs_donor_audio.xml"
+check "existing non-video XML left unchanged" \
+    grep -q 'c2.android.audio.decoder' "$root19/vendor/etc/media_codecs_donor_extra.xml"
 
 # ---------------------------------------------------------------------------
 # 20. The requested variant already exists as an include-only XML: allowed

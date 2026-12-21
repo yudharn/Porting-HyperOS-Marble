@@ -28,7 +28,7 @@ module/KernelSU is needed on the phone:
   * new files get the fs_config owner/mode and SELinux label of the stock
     file they were copied from
 
-Variant names are resolved from three sources:
+Variant names are resolved from four sources:
   1. the effective runtime properties using Android init load order
      (system -> system_ext -> vendor -> odm -> product -> mi_ext),
      including `import` lines and the base vendor/odm + donor
@@ -37,7 +37,9 @@ Variant names are resolved from three sources:
      media_codecs*.xml names), because the donor framework may enforce the
      suffix its own vendor shipped; the vendor/odm images are read directly
      (EROFS/ext4) without unpacking the whole partition;
-  3. a fallback scan of donor binaries for `_xxx_skuN` strings, for a
+  3. the `ro.video.enforce.xml_variant` property, which Android 17 honors in
+     preference to `ro.media.xml_variant.codecs`;
+  4. a fallback scan of donor binaries for `_xxx_skuN` strings, for a
      framework that enforces a suffix not present in any property or XML
      filename.
 
@@ -66,6 +68,10 @@ from prop_effective import load as load_prop_file
 
 CODECS_PROP = "ro.media.xml_variant.codecs"
 PERF_PROP = "ro.media.xml_variant.codecs_performance"
+# Android 17 reads this property first ("Using enforced media codec XML
+# variant: ...") and ignores ro.media.xml_variant.codecs when it is set, so its
+# value must always get its own codec/performance XML.
+ENFORCE_PROP = "ro.video.enforce.xml_variant"
 
 # A variant is concatenated directly after "media_codecs" by the framework.
 # Restrict it to safe filename characters and reject path tricks.
@@ -124,6 +130,7 @@ def validate_variant(value, prop):
 def valid_suffix(suffix):
     return (bool(suffix) and suffix.startswith("_") and SAFE_VARIANT.fullmatch(suffix)
             and ".." not in suffix and not suffix.endswith("_vendor")
+            and not suffix.endswith("_audio")
             and not suffix.startswith(("_performance", "_shaping", "_google", "_c2")))
 
 
@@ -371,7 +378,7 @@ def variant_from_main_filename(name):
     if name == "media_codecs.xml":
         return None
     suffix = name[len("media_codecs"):-len(".xml")]
-    if not suffix.startswith("_") or suffix.endswith("_vendor"):
+    if not suffix.startswith("_") or suffix.endswith(("_vendor", "_audio")):
         return None
     if suffix.startswith(("_performance", "_shaping", "_google", "_c2")):
         return None
@@ -830,7 +837,15 @@ def included_main_variants(etc):
     return out
 
 
-def find_stock_main(etc, bprops, requested_variant):
+def find_stock_main(etc, bprops, requested_variant, preferred=""):
+    if preferred:
+        validate_variant(preferred, "--stock-variant")
+        p = os.path.join(etc, main_name(preferred))
+        if os.path.isfile(p):
+            print("hw-codec: using the requested stock variant %s" % preferred)
+            return preferred, p
+        print("hw-codec: warning: requested stock variant %s has no %s, auto-detecting"
+              % (preferred, main_name(preferred)), file=sys.stderr)
     if CODECS_PROP in bprops:
         v = bprops[CODECS_PROP]
         validate_variant(v, CODECS_PROP)
@@ -912,6 +927,9 @@ def main(argv):
     ap.add_argument("--dump-erofs", default="", help="dump.erofs binary for EROFS images")
     ap.add_argument("--extract-erofs", default="", help="extract.erofs binary fallback")
     ap.add_argument("--imgextractor", default="", help="imgextractor.py fallback for ext4")
+    ap.add_argument("--stock-variant", default="",
+                    help="stock vendor codec XML suffix to copy new variants from "
+                         "(the device's real runtime variant, e.g. _ukee for marble)")
     ap.add_argument("--workdir", default="", help="work dir for temporary donor image extraction")
     ap.add_argument("base_fs_root")
     ap.add_argument("port_fs_root", nargs="?")
@@ -944,9 +962,20 @@ def main(argv):
 
     donor_main, donor_perf = scan_donor_sources(args, root, port_root)
 
+    enforced = props.get(ENFORCE_PROP, "")
+    if enforced:
+        validate_variant(enforced, ENFORCE_PROP)
+        if valid_suffix(enforced):
+            print("hw-codec: %s=%s -> codec XML variant required" % (ENFORCE_PROP, enforced))
+            donor_main.add(enforced)
+            donor_perf.add(enforced)
+        else:
+            print("hw-codec: warning: ignoring unusable %s=%r" % (ENFORCE_PROP, enforced),
+                  file=sys.stderr)
+
     # Resolve the stock source before creating any new variant files (the
     # directory contents change while targets are copied).
-    stock_variant, stock_main = find_stock_main(etc, bprops, eff_codecs)
+    stock_variant, stock_main = find_stock_main(etc, bprops, eff_codecs, args.stock_variant)
     stock_perf_variant, perf_src = find_stock_perf(
         etc, bprops, stock_variant or "", eff_perf)
 
