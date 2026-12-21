@@ -15,12 +15,12 @@ check "default name is HyperYDOS + port version + date" \
     test "$(rom_zip_name OS4.0.100.1.XPICNXM 20261221)" = \
          "HyperYDOS_OS4.0.100.1.XPICNXM_marble_port_20261221"
 ROM_VERSION=v1
-check "rom_version is appended to the name" \
+check "rom_version follows the HyperYDOS prefix" \
     test "$(rom_zip_name OS4.0.100.1.XPICNXM 20261221)" = \
-         "HyperYDOS_OS4.0.100.1.XPICNXM_marble_port_20261221-v1"
+         "HyperYDOS-v1_OS4.0.100.1.XPICNXM_marble_port_20261221"
 ROM_VERSION=2.5-beta
 check "rom_version may contain dots and dashes" \
-    test "$(rom_zip_name OS4 20261221)" = "HyperYDOS_OS4_marble_port_20261221-2.5-beta"
+    test "$(rom_zip_name OS4 20261221)" = "HyperYDOS-2.5-beta_OS4_marble_port_20261221"
 
 out=$( ( export ROM_VERSION='../evil'; rom_zip_name x y ) 2>&1 ) && rc=0 || rc=$?
 check "unsafe rom_version fails loudly" test "$rc" -ne 0

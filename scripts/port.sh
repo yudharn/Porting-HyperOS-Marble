@@ -2286,7 +2286,7 @@ rom_zip_name() {
             die "ROM_VERSION '$ver' is not filename-safe (use letters, digits, . _ - only)"
         fi
     fi
-    printf 'HyperYDOS_%s_%s_port_%s%s\n' "$1" "$TARGET_DEVICE" "$2" "${ver:+-$ver}"
+    printf 'HyperYDOS%s_%s_%s_port_%s\n' "${ver:+-$ver}" "$1" "$TARGET_DEVICE" "$2"
 }
 
 # use the base ROM META-INF as-is, then check every file the installer references is in the package
