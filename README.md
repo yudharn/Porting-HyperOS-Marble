@@ -354,22 +354,11 @@ If you supply your own IR bridge, drop it into `devices/marble/vendor/` (binary,
 
 The checks to run on the phone after flashing: `service call consumer_ir 1` must return `true` for IR, `service call consumer_ir 3` must return the supported frequency ranges, and `cmd vibrator_manager synced -f oneshot 600 255` must finish (about 0.6 s) with `dumpsys vibrator_manager` showing `vibratorIds = [0]`. For vibration only the last check applies.
 
-### AIDL perf2 / uniperf and SnapdragonServices (qnextgen)
-
-The A17 framework waits for AIDL `vendor.qti.hardware.perf2.IPerf/default` and `vendor.xiaomi.hardware.uniperf.IUniperf/default`, while the marble base vendor only runs HIDL perf 2.3. The donor vendor also ships `qnextgen-api-fwk-mgr`, which registers `vendor.qti.snapdragonServices.ISnapdragonServices/default` and `vendor.qti.qesdhalaidl.IQesdhal/default`; perf2 blocks in `Qspmhal::registerQspm()` waiting for SnapdragonServices before it starts its binder thread pool.
-
-Nothing proprietary is committed for this: `scripts/uniperf_perf2_fix.py` (run by `port.sh` as `uniperf_perf2_fix`) extracts the donor binaries, their recursive `DT_NEEDED` vendor library closure (plus `libapexsupport.so` from the donor system), seccomp policies, VINTF manifests, perf configs and the `MispeedDeviceConfig.json` / `MispeedMapConfig.json` / `UniperfHintMapsConfig.xml` ODM configs from the donor `vendor.img`/`odm.img` during the build. The donor `vendor`/`odm` images are unpacked only as a source (the port keeps the base partitions) and removed afterwards.
-
-- Donor binaries go to `/vendor/bin/hw/` (`vendor.qti.hardware.perf2-hal-service`, `vendor.xiaomi.hardware.uniperf-service`, `qnextgen-api-fwk-mgr`), private libraries to `/vendor/uniperf-perf2/lib64` and `/vendor/qnextgen/lib64` so the base HIDL perf 2.3 stack in `/vendor/lib64` stays untouched.
-- `devices/marble/vendor/bin/hw/run-with-libs` (source `scripts/run_with_libs.c`, rebuilt with `scripts/build_run_with_libs.sh`) sets `LD_LIBRARY_PATH` to the private directory before `execv()`; init's `setenv`/`env` did not reach the linker for these services. The fix copies it to `run-with-libs-qesd` so init selects `vendor_hal_qesdhal_default_exec` for qnextgen and `vendor_hal_perf_default_exec` for perf2/uniperf.
-- `devices/marble/vendor/etc/init/uniperf-perf2-qnextgen.rc` starts all three services and creates `/data/vendor/qesdk`; the base `qesdk-manager.rc` is replaced with a comment so the old `qesdk-manager` does not take socket `qesd`.
-- The fix adds the `fs_config`/`file_contexts` entries, runtime `vendor_file_contexts` labels (including `/data/vendor/qesdk -> vendor_data_file`), `vendor_service_contexts` entries, and vendor CIL types/rules (`hal_perf2_service`, `hal_uniperf_service`, `vendor_hal_snapx_service`, `vendor_hal_qesdhalaidl_service`, all declared in the vendor policy) plus the `execute_no_trans`, binder/fd and data-dir rules; the stale precompiled policy is removed.
-
 ### Other logcat findings intentionally left alone (issue #8)
 
 The same logcat review lists problems that a port-time script cannot fix safely. They are collected here so the next reader knows they are known, not new. The reference CraftyOS build (its super/vendor/system_ext extracted and checked) does not fix them either: it only adds the vibrator bridge, its `system_ext` policy has the same single `(allow untrusted_app_all hyperos_cust_feature_resolve_service (service_manager (find)))` rule, it ships no `com.android.cellbroadcastreceiver` in `system`, `system_ext` or `product`, and it has no `android.system.suspend@1.0` VINTF fragment.
 
-- **AIDL probes of vendor HALs** (`qspmhal.IGQspmhal`, `IMiCharge`, `misys.common.IMiSysImpl`, `IMiHwcExtension`, `ISwap`, `alarm.IAlarm`, `IVideoService`, `IFbo`): the framework keeps retrying instances the Android 12-era vendor does not register. Fixing them means porting the matching vendor HALs (or the framework fallbacks), not editing a prop; the fallbacks the donor already has (HIDL `micharge`, `misys`, `touchfeature`, `perf`) keep charging, cameras and touch working. Only the vibrator had a proven framework fix (see above, now patched).
+- **AIDL probes of vendor HALs** (`qspmhal.IGQspmhal`, `perf2.IPerf`, `IMiCharge`, `misys.common.IMiSysImpl`, `IMiHwcExtension`, `ISwap`, `alarm.IAlarm`, `IVideoService`, `IFbo`): the framework keeps retrying instances the Android 12-era vendor does not register. Fixing them means porting the matching vendor HALs (or the framework fallbacks), not editing a prop; the fallbacks the donor already has (HIDL `micharge`, `misys`, `touchfeature`, `perf`) keep charging, cameras and touch working. Only the vibrator had a proven framework fix (see above, now patched).
 - **`com.miui.securitycenter` crash on `PeepProtectionPageProvider`**: the donor APK declares a provider authority twice (`...provider.bugreport`, also in the bundled replacement APK: `EarthDumpLogProvider` and `DumpLogProvider`). That is a donor packaging bug inside a signed APK; fixing it needs the app source/rebuild, not the image tree.
 - **`HyperOSCustFeatureResolve` `find` denials** for 11 app domains: the service is labelled in `system_ext`, but those domains have no `find` rule. Adding it needs a recompiled `system_ext` policy (or a local sepolicy patch), which this build does not produce; the affected apps fall back to the feature defaults.
 - **netd `iptables-restore` chain errors** (`onelink_nat_chain`, `tc_limiter`, `qos_reset_OUTPUT`): the donor netd expects chains the base kernel/xtables never creates; they are cleanup failures at boot, not a broken network.
@@ -526,8 +515,6 @@ devices/marble/vendor/bin/hw/                 vibrator-bridge (AIDL IVibrator/de
                                               ir-bridge (AIDL IConsumerIr/default service)
 devices/marble/vendor/etc/init/               vibrator-bridge.rc, ir-bridge.rc
 devices/marble/vendor/etc/vintf/manifest/     vibrator-bridge.xml, ir-bridge.xml
-devices/marble/vendor/bin/hw/run-with-libs     LD_LIBRARY_PATH launcher for donor perf2/uniperf/qnextgen (source: scripts/run_with_libs.c)
-devices/marble/vendor/etc/init/uniperf-perf2-qnextgen.rc
 ```
 
 These are copied after the files taken straight from the base ROM, so when the same file exists in both places, the one in this folder wins. If there's anything else you want forced to the marble version, just drop it in here using the same folder structure as in the ROM.
@@ -586,9 +573,6 @@ scripts/vibrator_bridge_fix.py       labels the bridge, adds IVibrator/default t
 scripts/ir_bridge.cpp                own vendor AIDL IConsumerIr/default service over the stock consumerir.qcom.so module
 scripts/build_ir_bridge.sh           builds devices/marble/vendor/bin/hw/ir-bridge with the Android NDK
 scripts/ir_bridge_fix.py             labels the IR bridge files and updates runtime vendor_file_contexts (issue #1)
-scripts/run_with_libs.c              tiny LD_LIBRARY_PATH launcher for the donor perf2/uniperf/qnextgen services
-scripts/build_run_with_libs.sh       builds devices/marble/vendor/bin/hw/run-with-libs with the Android NDK
-scripts/uniperf_perf2_fix.py         extracts donor perf2/uniperf/qnextgen binaries/libs/configs, labels them and adds vendor CIL rules
 scripts/hw_codec_fix.py              HWCodecFix v1.7: ranks hardware codecs first, creates every discovered vendor codec XML variant(s) and labels them
 tests/test_arch64_sync.sh            regression test for the arch64 base/port config path matching
 tests/test_arch64_runtime.sh         regression test for the 32-bit runtime overlay (linker + libs as real files)
@@ -610,7 +594,6 @@ tests/test_cellbroadcast.sh           regression test for copying the cell broad
 tests/test_vendor_hal_note.sh         regression test for the AIDL-vs-HIDL warnings (IR, vibrator)
 tests/test_vibrator_bridge.sh         regression test for the vibrator bridge, VINTF fragment merge, labels, CIL rule and stale policy removal
 tests/test_ir_bridge.sh               regression test for the IR bridge files, labels and runtime file_contexts (issue #1)
-tests/test_uniperf_perf2_fix.sh       regression test for the donor perf2/uniperf/qnextgen extraction labels/policy
 tests/test_hw_codec_fix.sh            regression test for the HWCodecFix codec ranking, donor variant discovery, labels and fail-loud checks
 tests/test_cpulevel_preserve.sh       regression test for keeping the donor cpulevel/gpulevel props through prop_merge/props_effective
 tests/test_ydos_branding.sh           regression test for the always-on HyperYDOS logo overlay

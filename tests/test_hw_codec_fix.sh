@@ -635,8 +635,8 @@ check "port.sh passes base and port trees plus sku to hw_codec_fix.py" \
 check "port.sh passes donor vendor/odm images to hw_codec_fix.py" \
     grep -q -- '--donor-vendor "$P_IMG/vendor.img"' "$repo/scripts/port.sh"
 check "port.sh keeps donor images until hw_codec_fix has run" \
-    bash -c "grep -n 'uniperf_perf2_fix  #' '$repo/scripts/port.sh' | head -n1 | cut -d: -f1 | \
-             { read -r a; grep -n 'hw_codec_fix  #' '$repo/scripts/port.sh' | head -n1 | cut -d: -f1 | \
+    bash -c "grep -n 'hw_codec_fix  #' '$repo/scripts/port.sh' | head -n1 | cut -d: -f1 | \
+             { read -r a; grep -n 'rm -f \"\$P_IMG/vendor.img\"' '$repo/scripts/port.sh' | head -n1 | cut -d: -f1 | \
                { read -r b; test \"\$a\" -lt \"\$b\"; }; }"
 check "donor images are cleaned up after hw_codec_fix" \
     grep -q 'rm -f "$P_IMG/vendor.img"' "$repo/scripts/port.sh"
