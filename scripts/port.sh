@@ -1956,6 +1956,25 @@ qspm_fix() {
     ok "qspm-fix: gmscore_app allowed to use HIDL vendor_hal_qspmhal"
 }
 
+# A17 donor: HyperOSCustFeatureResolve lives in system_server and is labelled
+# hyperos_cust_feature_resolve_service in system_ext, but the donor policy only
+# grants find to untrusted_app_all. Platform/vendor app domains get SELinux
+# find denials and an NPE fallback on every call; see
+# scripts/cust_feature_resolve_fix.py.
+cust_feature_resolve_fix() {
+    local logf="$WORK/cust_feature_resolve_fix.log" line
+    if ! python3 "$SCRIPT_DIR/cust_feature_resolve_fix.py" "$P_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "cust-feature-fix: cannot patch system_ext sepolicy (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    if grep -q 'skipped' "$logf"; then
+        warn "cust-feature-fix: skipped (see log); app domains may still fall back on HyperOSCustFeatureResolve"
+        return 0
+    fi
+    ok "cust-feature-fix: platform/vendor app domains allowed to find HyperOSCustFeatureResolve"
+}
+
 # ------------------------------------------------------------------ patch: vendor
 # FSTAB_FLAGS: fstab_patch.py argument string (lists use commas, intentionally word-split)
 build_fstab_flags() {
@@ -2659,6 +2678,7 @@ main() {
     ir_bridge_fix  # label devices/marble/vendor IR AIDL service (issue #1)
     micharge_bridge_fix  # label devices/marble/vendor AIDL IMiCharge bridge
     qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
+    cust_feature_resolve_fix  # A17 donor: allow app domains to find HyperOSCustFeatureResolve
     gpu_stability_fix  # KGSL preemption off + Vulkan property rule (optional 120 Hz frame-limit props)
     hw_codec_fix  # HWCodecFix v1.7: patch vendor codec XMLs + create the requested variant XML(s)
     bluetooth_audio_fix  # BT Audio AIDL bridge + LHDC v5 (needs NDK, Rust, 7z)

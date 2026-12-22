@@ -166,6 +166,11 @@ jobs:
         # A17 GMS core runs in gmscore_app, which the base vendor policy omits
         # from vendor_hal_qspmhal_client; add it so Adreno app profiles work.
         run: bash tests/test_qspm_fix.sh
+      - name: HyperOSCustFeatureResolve SELinux find regression test
+        # A17 donor system_ext policy only grants find to untrusted_app_all;
+        # add narrow allow rules for the platform/vendor app domains and drop
+        # stale precompiled policies so the service stops NPE-falling back.
+        run: bash tests/test_cust_feature_fix.sh
       - name: Hardware codec fix regression test
         # HWCodecFix v1.7: rank hardware decoders first, software last, create
         # every donor codec variant XML (props, donor vendor/odm XMLs, binary
