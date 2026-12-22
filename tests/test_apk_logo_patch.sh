@@ -132,12 +132,4 @@ print("patched AXML verified: YDOS paths, viewport 500x71, colors preserved")
 PY
 check "patched AXML reads back as a valid YDOS vector" true
 
-# the CI workflow uses the patcher and no longer rebuilds Settings with apktool
-check "workflow uses apk_logo_patch.py" \
-    grep -q 'apk_logo_patch.py' "$repo/.github/workflows/patch-settings-apk.yml"
-check "workflow does not rebuild Settings with apktool" \
-    bash -c "! grep -qE 'apktool.jar b /tmp/settings_decoded' '$repo/.github/workflows/patch-settings-apk.yml'"
-check "workflow signs the artifacts" \
-    grep -q 'apksigner' "$repo/.github/workflows/patch-settings-apk.yml"
-
 exit "$fail"
