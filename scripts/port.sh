@@ -2688,6 +2688,7 @@ main() {
     gms_from_base   # donor without GMS/Play Store -> copy from the base product (GMS_FROM_BASE=auto|true|false)
     patch_port_resources
     apply_device_files
+    patch_base_overlays  # BaSO4X: eye-care integer=4 + credential provider -> com.miui.passwords when installed
     vibrator_bridge_fix  # label devices/marble/vendor vibrator bridge + add its vendor CIL rule (issue #4)
     ir_bridge_fix  # label devices/marble/vendor IR AIDL service (issue #1)
     micharge_bridge_fix  # label devices/marble/vendor AIDL IMiCharge bridge

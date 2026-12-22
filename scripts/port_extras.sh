@@ -237,6 +237,72 @@ PY
     ok "overlay merge: $label donor shell + base values ($summary)"
 }
 
+# ------------------------------------------------------------------ base overlay value patches
+# BaSO4X overlay tweaks applied after overlays_from_base / apply_device_files:
+# - MiuiFrameworkResOverlay.apk: set integer green_mountain_eyecare_version=4
+#   (the HyperOS 4 eye-care version; the merged base value is 3).
+# - AospFrameworkResOverlay.apk: when the port ships com.miui.passwords, point
+#   the framework credential provider string/arrays at
+#   com.miui.passwords/com.miui.passwords.credential.provider.XiaomiCredentialProviderService
+#   instead of the old com.miui.contentcatcher provider.
+# Rebuilds the APK with apk_tool; the later idmap/sign steps re-sign it.
+patch_base_overlays() {
+    local apk dec="$WORK/overlay_patch_dec" out="$WORK/overlay_patch_out.apk" summary logf
+    apk=$(find "$P_FS/product" -type f -name "MiuiFrameworkResOverlay.apk" 2>/dev/null | head -n1 || true)
+    if [[ -z $apk ]]; then
+        log "overlay patch: MiuiFrameworkResOverlay.apk not in the port, eye-care version skipped"
+    else
+        rm -rf "$dec" "$out"
+        logf="$WORK/overlay_patch_eyecare.log"
+        if ! apk_tool d "$apk" "$dec"; then
+            warn "overlay patch: MiuiFrameworkResOverlay.apk decode failed, overlay kept"
+        elif ! summary=$(python3 "$SCRIPT_DIR/overlay_resource_patch.py" eyecare "$dec" 2>"$logf"); then
+            warn "overlay patch: $(cat "$logf" 2>/dev/null) (MiuiFrameworkResOverlay.apk kept)"
+        elif [[ $summary == changed=0* ]]; then
+            ok "overlay patch: $summary"
+        else
+            rm -rf "$dec/original"
+            if ! apk_tool b "$dec" "$out"; then
+                warn "overlay patch: MiuiFrameworkResOverlay.apk rebuild failed, overlay kept"
+            else
+                rm -f "$apk.idsig"
+                cp -f "$out" "$apk"
+                chmod 0644 "$apk"
+                ok "overlay patch: MiuiFrameworkResOverlay.apk $summary"
+            fi
+        fi
+    fi
+
+    apk=$(find "$P_FS/product" -type f -name "AospFrameworkResOverlay.apk" 2>/dev/null | head -n1 || true)
+    if [[ -z $apk ]]; then
+        log "overlay patch: AospFrameworkResOverlay.apk not in the port, credential provider skipped"
+        return 0
+    fi
+    if ! python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null | cut -f1 | grep -qxF com.miui.passwords; then
+        log "overlay patch: com.miui.passwords not in the port, AospFrameworkResOverlay credential provider unchanged"
+        return 0
+    fi
+    rm -rf "$dec" "$out"
+    logf="$WORK/overlay_patch_credential.log"
+    if ! apk_tool d "$apk" "$dec"; then
+        warn "overlay patch: AospFrameworkResOverlay.apk decode failed, overlay kept"
+    elif ! summary=$(python3 "$SCRIPT_DIR/overlay_resource_patch.py" credential "$dec" 2>"$logf"); then
+        warn "overlay patch: $(cat "$logf" 2>/dev/null) (AospFrameworkResOverlay.apk kept)"
+    elif [[ $summary == changed=0* ]]; then
+        ok "overlay patch: $summary"
+    else
+        rm -rf "$dec/original"
+        if ! apk_tool b "$dec" "$out"; then
+            warn "overlay patch: AospFrameworkResOverlay.apk rebuild failed, overlay kept"
+        else
+            rm -f "$apk.idsig"
+            cp -f "$out" "$apk"
+            chmod 0644 "$apk"
+            ok "overlay patch: AospFrameworkResOverlay.apk $summary"
+        fi
+    fi
+}
+
 # ------------------------------------------------------------------ static RRO signatures
 # Android 16/17 PackageManager rejects static overlays that are unsigned or carry
 # only a v1 signature: "No APK Signature Scheme v2 signature" (issue #5). The base

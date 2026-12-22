@@ -175,6 +175,10 @@ jobs:
         # BaSO4X: drop the donor fingerprint-on-display props from the ported
         # donor build.props so marble's stock vendor fingerprint settings win.
         run: bash tests/test_fod_prop_cleanup.sh
+      - name: Base overlay resource patch regression test
+        # BaSO4X: MiuiFrameworkResOverlay eye-care version 4 and
+        # AospFrameworkResOverlay credential provider -> com.miui.passwords.
+        run: bash tests/test_overlay_resource_patch.sh
       - name: Hardware codec fix regression test
         # HWCodecFix v1.7: rank hardware decoders first, software last, create
         # every donor codec variant XML (props, donor vendor/odm XMLs, binary
