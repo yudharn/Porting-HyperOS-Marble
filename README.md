@@ -2,6 +2,13 @@
   <img src="docs/banner.jpg" alt="HyperOS Port for POCO F5 (marble): donor HyperOS + marble base ROM -> flashable port.zip" width="100%">
 </p>
 
+<p align="center">
+  <a href="https://github.com/yudharn/Porting-HyperOS-Marble/stargazers"><img src="docs/badges/stars.svg" alt="GitHub stars"></a>
+  <a href="https://github.com/yudharn/Porting-HyperOS-Marble/forks"><img src="docs/badges/forks.svg" alt="GitHub forks"></a>
+  <img src="docs/badges/hyperos.svg" alt="Supported donors: HyperOS 3 and 4">
+  <img src="docs/badges/android.svg" alt="Supported donor Android versions: 16 and 17">
+</p>
+
 # HyperOS Port for POCO F5 (marble)
 
 This repo is a GitHub Actions workflow that quick-ports HyperOS from other Xiaomi phones to the POCO F5 (marble). Everything runs on GitHub's runners, so you don't need a beefy PC or a Linux box at home. You paste the ROM links, hit Run, wait about 30 minutes, and download the zip.
