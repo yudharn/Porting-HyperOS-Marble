@@ -1975,6 +1975,19 @@ cust_feature_resolve_fix() {
     ok "cust-feature-fix: platform/vendor app domains allowed to find HyperOSCustFeatureResolve"
 }
 
+# BaSO4X: the donor FOD props describe the donor's fingerprint sensor. Drop them
+# from the ported donor build.props so marble's stock vendor settings win; see
+# scripts/fod_prop_cleanup.py.
+fod_prop_cleanup() {
+    local logf="$WORK/fod_prop_cleanup.log" line
+    if ! python3 "$SCRIPT_DIR/fod_prop_cleanup.py" "$P_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "fod-prop: cannot clean donor FOD properties (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "fod-prop: donor FOD properties cleaned"
+}
+
 # ------------------------------------------------------------------ patch: vendor
 # FSTAB_FLAGS: fstab_patch.py argument string (lists use commas, intentionally word-split)
 build_fstab_flags() {
@@ -2664,6 +2677,7 @@ main() {
     DEBLOAT_KEEP=$(debloat_keep)
     if is_true "$PROP_MERGE"; then merge_device_props; fi
     patch_props "$donor" "$base_dev"
+    fod_prop_cleanup  # BaSO4X: drop donor FOD props, marble vendor fingerprint settings win
     sync_security_patch  # vendor security patch date = the donor system one
     props_effective
     iorapd_fix    # A17 donor: persist.sys.stability.PrereadEnable=false (no /dev/iorap_dev on 5.10)

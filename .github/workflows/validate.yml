@@ -171,6 +171,10 @@ jobs:
         # add narrow allow rules for the platform/vendor app domains and drop
         # stale precompiled policies so the service stops NPE-falling back.
         run: bash tests/test_cust_feature_fix.sh
+      - name: Donor FOD prop cleanup regression test
+        # BaSO4X: drop the donor fingerprint-on-display props from the ported
+        # donor build.props so marble's stock vendor fingerprint settings win.
+        run: bash tests/test_fod_prop_cleanup.sh
       - name: Hardware codec fix regression test
         # HWCodecFix v1.7: rank hardware decoders first, software last, create
         # every donor codec variant XML (props, donor vendor/odm XMLs, binary
