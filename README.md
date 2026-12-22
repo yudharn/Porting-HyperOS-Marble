@@ -649,6 +649,7 @@ devices/marble/                      marble-specific files
 ## Credits
 
 - [toraidl/hyperos_port](https://github.com/toraidl/hyperos_port) and [toraidl/HyperOS-Port-Python](https://github.com/toraidl/HyperOS-Port-Python), the porting toolkit and references used here
+- Project_MINT and @jopvan1 for the aarch64 64-bit porting guide that `scripts/port_arch64.sh` follows (Reguit n fix by Project_MINT, original by @jopvan1)
 - [BaSO4X/marble_rom_build](https://github.com/BaSO4X/marble_rom_build) for the native marble tools under `tools/` (AC-4 OMX compatibility, Bluetooth Audio AIDL bridge) and the GPU/VNDK/device-feature, FOD-prop, base-overlay and NFC-debloat findings integrated here
 - [sekaiacg/erofs-utils](https://github.com/sekaiacg/erofs-utils) for extract.erofs
 - xiaomi.eu for the marble base ROM
@@ -658,6 +659,8 @@ devices/marble/                      marble-specific files
 - @Kamilek655 for the reference CraftyOS build (Lunaris Dolby, the vibrator AIDL bridge design and the per-app thermal comparison)
 - BlueGradientHorizon for the open-source vibrator AIDL bridge (`scripts/vibrator_bridge.cpp`, Apache-2.0)
 - Morphe (morphe.software) for the patched Gboard, YouTube and YouTube Music builds
+- TECHMUKUL for the modded global Gallery APK used by HyperOS 4 donors (`Gallery-5.4.2.10-0907-global-TECHMUKUL.apk`)
+- Pzqqt for the Melt kernel for marble, the base of the Melt-Rebase boot image
 - Yudharn for the Melt-Rebase kernel 5.10.276 (`boot_img` option)
 - ssut for [payload-dumper-go](https://github.com/ssut/payload-dumper-go), used to unpack `payload.bin` from OTA zips
 - Google/AOSP for the logical-partition tools (liblp: `lpmake`, `lpdump`, `lpunpack`), `e2fsdroid` and the SDK build tools (`apksigner`, `zipalign`)
