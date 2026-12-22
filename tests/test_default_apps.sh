@@ -254,11 +254,7 @@ check "Lunaris Dolby on: hiddenapi whitelist installed" \
 
 check "port.sh calls lunaris_dolby_install" \
     grep -qE '^[[:space:]]+lunaris_dolby_install[[:space:]]*#' "$repo/scripts/port.sh"
-check "port.sh calls thermal_per_app_install" \
-    grep -qE '^[[:space:]]+thermal_per_app_install[[:space:]]*#' "$repo/scripts/port.sh"
 check "prebuilts: Lunaris Dolby APK present" test -s "$repo/prebuilts/lunaris_dolby/LunarisDolby.apk"
-check "prebuilts: ZK thermal smali present" \
-    test -s "$repo/prebuilts/zk_thermal/services_smali/com/thermalzk/ThermalManager.smali"
 
 # prebuilts/default_apps tree contains all expected APKs
 check "prebuilts: HyperOS 3 MiuiHome present" test -s "$repo/prebuilts/default_apps/launcher/hyperos3/MiuiHome.apk"

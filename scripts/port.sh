@@ -2708,7 +2708,6 @@ main() {
     framework_sigpatch_install  # build-time APK signature bypass patch (framework.jar, services.jar, miui-services.jar)
     default_apps_install  # default system APKs: launcher (HyperOS 3/4), Security Center, Theme Manager, Package Installer, AppVault
     lunaris_dolby_install  # optional (LUNARIS_DOLBY=off|true, default off): Lunaris Dolby Atmos from CraftyOS
-    thermal_per_app_install  # optional (THERMAL_PER_APP=off|true, default off): ZK per-app thermal profiles in services.jar
     browser_fallback   # after debloat: ROM without a browser -> install Chrome (BROWSER_FALLBACK=auto|true|false)
     drop_broken_google_overlays   # GMS static overlays whose package the donor does not ship (issue #2)
     drop_autoinstall_packages     # remove Play Auto Install (PAI/VPA) stubs/configs: no post-setup app installs
@@ -2721,7 +2720,7 @@ main() {
     unlock_device_features
     material_props     # HyperOS 4 "Advanced textures" / "Visual style" (issue #5)
     disable_setupwizard_pai  # hide Play "More apps" (VPA/PAI) screen during Google SetupWizard
-    crafty_props       # optional CraftyOS RC1.0 prop tweaks (issue #9, CRAFTY_PROPS=off|true, default off)
+    extra_props        # optional extra prop tweaks (issue #9, EXTRA_PROPS=off|true, default off)
     hide_ai_key        # marble has no AI key: hide the donor Settings entry (issue #6)
     drop_rear_screen   # marble has no second display: drop the donor rear-screen app (issue #7)
     cellbroadcast_from_base  # donor without the cell broadcast receiver -> take the base one (issue #8)

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Regression test for crafty_props (port_extras.sh).
+# Regression test for extra_props (port_extras.sh).
 #
-# Issue #9: optional CraftyOS RC1.0 build.prop tweaks. CRAFTY_PROPS defaults to
-# off, true applies the safe subset (performance, perf HAL, audio, haptics) and
-# never the "not recommended"/risky props (privapp=log, debug.*, thermal limit,
+# Issue #9: optional extra build.prop tweaks (a safe subset of the reference
+# CraftyOS RC1.0 list). EXTRA_PROPS defaults to off, true applies the safe
+# subset (performance, perf HAL, audio, haptics) and never the
+# "not recommended"/risky props (privapp=log, debug.*, thermal limit,
 # density 440, hibernate/fast poweron, dpps, display cwb/svi/color mode, ubwc,
 # safemedia bypass, surface_flinger timers, identity/branding).
 set -euo pipefail
@@ -66,7 +67,7 @@ vb_vals=(16776951 "4-7" "0:1382400 4:1804800 7:2016000" 120 true 3 sm7475 SM7475
 make_tree "$work/off"
 mkdir -p "$work/off.before"
 cp -a "$work/off/." "$work/off.before/"
-P_FS="$work/off" B_FS="$work/off/base" crafty_props >"$work/off.out" 2>&1
+P_FS="$work/off" B_FS="$work/off/base" extra_props >"$work/off.out" 2>&1
 check "default off: product build.prop untouched" cmp -s "$work/off.before/product/etc/build.prop" "$work/off/product/etc/build.prop"
 check "default off: vendor build.prop untouched" cmp -s "$work/off.before/base/vendor/build.prop" "$work/off/base/vendor/build.prop"
 check "default off: logged" grep -q 'disabled' "$work/off.out"
@@ -74,15 +75,15 @@ check "default off: logged" grep -q 'disabled' "$work/off.out"
 # B: explicit off and unknown value -> untouched
 make_tree "$work/no"
 cp "$work/no/product/etc/build.prop" "$work/no.before.product"
-P_FS="$work/no" B_FS="$work/no/base" CRAFTY_PROPS=off crafty_props >"$work/no.out" 2>&1
+P_FS="$work/no" B_FS="$work/no/base" EXTRA_PROPS=off extra_props >"$work/no.out" 2>&1
 check "off: product untouched" cmp -s "$work/no.before.product" "$work/no/product/etc/build.prop"
-P_FS="$work/no" B_FS="$work/no/base" CRAFTY_PROPS=bogus crafty_props >"$work/bogus.out" 2>&1
+P_FS="$work/no" B_FS="$work/no/base" EXTRA_PROPS=bogus extra_props >"$work/bogus.out" 2>&1
 check "unknown value: warns and stays off" grep -q 'unknown (off|true)' "$work/bogus.out"
 check "unknown value: product untouched" cmp -s "$work/no.before.product" "$work/no/product/etc/build.prop"
 
 # C: true -> the safe subset lands in its partition, conflicts on kept keys corrected
 make_tree "$work/on"
-P_FS="$work/on" B_FS="$work/on/base" CRAFTY_PROPS=true crafty_props >"$work/on.out" 2>&1
+P_FS="$work/on" B_FS="$work/on/base" EXTRA_PROPS=true extra_props >"$work/on.out" 2>&1
 i=0
 for k in "${pp_props[@]}"; do
     check "product: $k=${pp_vals[$i]}" test "$(get_prop "$work/on/product/etc/build.prop" "$k")" = "${pp_vals[$i]}"
@@ -99,7 +100,7 @@ check "kept existing aaudio value corrected" test "$(get_prop "$work/on/base/ven
 check "unrelated product prop kept" grep -q '^ro.product.test=1$' "$work/on/product/etc/build.prop"
 check "unrelated vendor prop kept" grep -q '^ro.vendor.vendor_test=1$' "$work/on/base/vendor/build.prop"
 check "unrelated odm prop kept" grep -q '^ro.odm.odm_test=1$' "$work/on/base/odm/etc/build.prop"
-check "applied count logged" grep -q '42 CraftyOS RC1.0 props applied' "$work/on.out"
+check "applied count logged" grep -q 'extra props: 42 applied' "$work/on.out"
 check "excluded props described in log" grep -q 'not included (not recommended or risky' "$work/on.out"
 
 # D: the not-recommended / risky props are never written and keep their current values
@@ -119,7 +120,7 @@ done
 # E: a base without vendor build.prop skips vendor props and still applies product ones
 make_tree "$work/nov"
 rm -f "$work/nov/base/vendor/build.prop"
-P_FS="$work/nov" B_FS="$work/nov/base" CRAFTY_PROPS=true crafty_props >"$work/nov.out" 2>&1
+P_FS="$work/nov" B_FS="$work/nov/base" EXTRA_PROPS=true extra_props >"$work/nov.out" 2>&1
 check "no vendor build.prop: warns" grep -q 'does not exist' "$work/nov.out"
 check "no vendor build.prop: product prop still applied" test "$(get_prop "$work/nov/product/etc/build.prop" sys.haptic.media)" = true
 check "no vendor build.prop: vendor prop skipped" bash -c "! grep -q 'vendor.audio.offload.buffer.size.kb' '$work/nov/product/etc/build.prop'"

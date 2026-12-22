@@ -206,8 +206,8 @@ jobs:
         # The artifact is HyperYDOS_...; the optional rom_version input appends
         # -<version> and unsafe values fail the build.
         run: bash tests/test_rom_name.sh
-      - name: CraftyOS prop tweaks regression test
-        run: bash tests/test_crafty_props.sh
+      - name: Extra prop tweaks regression test
+        run: bash tests/test_extra_props.sh
 
       - name: HyperYDOS branding regression test
         # Always-on About phone logo RRO generated from the donor Settings
@@ -241,11 +241,6 @@ jobs:
 
       - name: Security patch date sync regression test
         run: bash tests/test_security_patch_sync.sh
-
-      - name: ZK thermal Settings patch regression test
-        # scripts/settings_zk_patch.py: activity + Additional settings entry
-        # for the ZK PerApp Thermal UI (Patch Settings APK for ZK Thermal UI).
-        run: bash tests/test_settings_zk_patch.sh
 
       - name: boot_img boolean / Melt-Rebase URL regression test
         # boot_img boolean -> Melt-Rebase 5.10.276 URL with the epoll_pwait2
