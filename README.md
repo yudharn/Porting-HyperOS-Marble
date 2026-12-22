@@ -518,8 +518,6 @@ The `devices/marble/` folder holds files that get copied over the ROM before it'
 ```
 devices/marble/product/etc/device_features/   marble.xml, marblein.xml
 devices/marble/product/etc/displayconfig/     display & brightness config
-devices/marble/product/overlay/               DevicesOverlay.apk, DevicesAndroidOverlay.apk,
-                                              AospFrameworkResOverlay.apk, MiuiFrameworkResOverlay.apk
 devices/marble/vendor/bin/hw/                 vibrator-bridge (AIDL IVibrator/default bridge),
                                               ir-bridge (AIDL IConsumerIr/default service)
 devices/marble/vendor/etc/init/               vibrator-bridge.rc, ir-bridge.rc
@@ -527,6 +525,8 @@ devices/marble/vendor/etc/vintf/manifest/     vibrator-bridge.xml, ir-bridge.xml
 ```
 
 These are copied after the files taken straight from the base ROM, so when the same file exists in both places, the one in this folder wins. If there's anything else you want forced to the marble version, just drop it in here using the same folder structure as in the ROM.
+
+`devices/marble/product/overlay/` is intentionally not used: the hardware overlays (`DevicesOverlay.apk`, `DevicesAndroidOverlay.apk`, `AospFrameworkResOverlay.apk`) are copied from the base ROM and `MiuiFrameworkResOverlay.apk` is built by merging the base values into the donor shell. Stale copies there override them and can carry wrong hardware values (e.g. `rounded_corner_radius`, display cutout, or rounded-corner mask drawables).
 
 ## If it bootloops
 
