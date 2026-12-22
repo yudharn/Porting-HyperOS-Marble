@@ -29,6 +29,15 @@ The shell-level findings from the same repository are integrated in the port:
 - `persist.sys.adoptable=force_off` and the safe marble `device_features`
   entries (display, game, eyecare); identity/branding and network-hiding
   entries from the upstream file are deliberately not copied.
+- `scripts/fod_prop_cleanup.py`: the donor FOD flags, coordinates and target
+  area are removed from the ported donor build.props so marble's stock vendor
+  fingerprint settings win.
+- `scripts/overlay_resource_patch.py` + `patch_base_overlays`: the merged
+  `MiuiFrameworkResOverlay.apk` gets the HyperOS 4 eye-care version (4), and
+  `AospFrameworkResOverlay.apk` points its credential provider at
+  `com.miui.passwords` when that package is installed.
+- `debloat_packages.txt`: the donor NFC apps (`XMNfcNci`, `Nfc_st`) are removed
+  by default; delete or keep (`!`) those two lines if NFC is needed.
 
 `bluetooth_audio_fix` and `ac4_compat_fix` run automatically when the
 toolchain is available (`NATIVE_MARBLE_TOOLS=auto`): the port workflow installs
