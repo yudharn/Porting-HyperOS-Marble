@@ -97,7 +97,7 @@ supplied uploads, donor ROM or partial reference filesystem and is not silently 
 | Added Gallery + Global Calendar | **Implemented:** donor Gallery (`com.miui.gallery` / `HyperGalleryPluginCn`) and Global Calendar (`com.xiaomi.calendar` / `MiuiCalendarGlobal`) are kept/protected; HyperOS 4 donors get the project's modded global Gallery by default, and `gallery_apk_url` can still override it. |
 | Fixed delayed notifications (even after clearing recents) | **Not implemented:** no notification-delay prop, smali or overlay fix was found in this repo, the donor, or the partial reference; not claimed as fixed. |
 | Fixed Quick Share & Mi Share | **Partial:** GMS/Quick Share comes from the base when missing; Mi Share (`com.miui.mishare.connectivity` / `MiShare`) is debloated by explicit request and no separate Quick Share/Mi Share patch is bundled. |
-| Fixed haptics with media playback | **Partial:** the included vendor AIDL vibrator bridge fixes the `IVibrator/default` HAL path; the optional `CRAFTY_PROPS=true` haptics props exist but are off by default. Media-playback haptics specifically is not device-tested and no separate media-haptic patch is bundled. |
+| Fixed haptics with media playback | **Partial:** the included vendor AIDL vibrator bridge fixes the `IVibrator/default` HAL path; the optional `EXTRA_PROPS=true` haptics props exist but are off by default. Media-playback haptics specifically is not device-tested and no separate media-haptic patch is bundled. |
 | Fixed IR Remote | **Partial:** the IR app (`com.duokan.phone.remotecontroller`) is kept when the donor ships it, but the marble base vendor exposes only HIDL IR while Android 16+ waits for AIDL, and no IR bridge/policy is bundled (see **IR blaster and vibration**); `hasIrEmitter()` stays false. |
 | Fixed Theme reset issue | **Partial:** the bundled Kashi Theme Manager is always installed over the donor app; no separate theme-reset patch is bundled and that bug was not device-tested. |
 | Fixed fingerprint delay | **Not implemented:** marble biometric/fingerprint overlays are taken from the base, but no fingerprint-delay prop or tweak exists in the available files; not claimed as fixed. |
@@ -143,7 +143,7 @@ A few things are done this way on purpose:
 | `shared_lib_fix` | Android 17's strict `multiArch` ABI check rejects a donor APK that declares `multiArch=true` but only ships 64-bit native libs on the 64-32 marble target. Such an APK (e.g. `com.xiaomi.continuity.sdkapp`) is not scanned, so packages that require its shared library lose all their libraries (`com.android.phone` then crashes on `ExtTelephonyManager`). `auto` (default) adds a legacy `<library>` mapping for API 37+ donors, `true` always, `false` off |
 | `iorapd` | `persist.sys.stability.PrereadEnable` in the donor product props. `auto` (default) forces it to `false` for Android 17 donors because `iorapd` needs `/dev/iorap_dev`, which the marble 5.10 kernel does not provide (otherwise it crash-loops every ~5 s). `keep` keeps the donor value, `off` forces `false` for any donor |
 | `material_props` | HyperOS 4 **Advanced textures** / **Visual style** props (`persist.sys.background_blur_*`, `bionic_material`). `auto` (default) sets them for Android 16+ donors when the base vendor supports background blur, `true` always, `false` off |
-| `crafty_props` | optional CraftyOS RC1.0 props from issue #9: `off` (default) keeps them out, `true` applies the safe subset (scheduler/minfree, perf HAL/input boost, audio HIFI/offload, haptics). Props marked not recommended or risky are never added |
+| `extra_props` | optional extra props from issue #9 (safe subset of the reference CraftyOS RC1.0 list): `off` (default) keeps them out, `true` applies the safe subset (scheduler/minfree, perf HAL/input boost, audio HIFI/offload, haptics). Props marked not recommended or risky are never added |
 | `boot_img` | `true` = use the Melt-Rebase boot.img from its release URL (kernel 5.10.276, rebuilt by Yudharn, `epoll_pwait2` backported). `false` (default) = stock marble kernel from the base ROM, the safest choice for a first flash. `BOOT_IMG` can still be set to another boot.img URL/path via the environment |
 | `camera_apk_url` | `MiuiCamera` APK to install. The default replaces the donor camera with a working one. Empty = keep the camera from the base/donor |
 | `gallery_apk_url` | `MiuiGallery` APK to install. Empty = HyperOS 4 donors use the project's default Gallery (`GALLERY_OS4_APK`), older donors keep the donor Gallery |
@@ -198,12 +198,11 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `HW_CODEC_STOCK_VARIANT` | empty | stock codec XML suffix new variants are copied from (`--stock-variant`). Empty = auto; marble defaults to `_ukee`, the device's runtime variant. Set it when a base vendor ships several SoC variants and the auto choice would copy the wrong one. Environment only |
 | `IORAPD` | `auto` | `persist.sys.stability.PrereadEnable`: `auto` sets it to `false` for Android 17 (API 37) donors so `iorapd` does not crash-loop, `off` sets `false` for every donor, `keep` leaves the donor value. The workflow input `iorapd` sets this |
 | `MATERIAL_PROPS` | `auto` | writes the HyperOS 4 material props (`persist.sys.background_blur_*`, `persist.sys.advanced_visual_release`, `persist.sys.bionic_material_supported`) into `product/etc/build.prop`: `auto` only for Android 16+ donors with a blur-capable base, `true` always, `false` off. The workflow input `material_props` sets this |
-| `CRAFTY_PROPS` | `off` | optional CraftyOS RC1.0 props from issue #9: `off` leaves the build unchanged, `true` applies only the safe subset (scheduler/affinity/minfree, perf HAL/input boost, audio HIFI/offload, haptics) and never the not-recommended/risky props (privapp=log, debug.*, thermal limit, density 440, hibernate, display cwb/svi, safemedia bypass, SF timers, branding). The workflow input `crafty_props` sets this |
+| `EXTRA_PROPS` | `off` | optional extra props from issue #9 (safe subset of the reference CraftyOS RC1.0 list): `off` leaves the build unchanged, `true` applies only the safe subset (scheduler/affinity/minfree, perf HAL/input boost, audio HIFI/offload, haptics) and never the not-recommended/risky props (privapp=log, debug.*, thermal limit, density 440, hibernate, display cwb/svi, safemedia bypass, SF timers, branding). The workflow input `extra_props` sets this |
 | `AI_KEY_FIX` | `auto` | sets `input_shortcut_support_ai_key=false` in the donor `mi_ext` cust features so Settings hides the **AI button** row: `auto` for marble only, `true` always, `false` off. Environment only: GitHub caps the dispatch form at 25 inputs, so the form has no field for it |
 | `CELLBROADCAST_FROM_BASE` | `auto` | copies `com.android.cellbroadcastreceiver` (and its privapp allowlist) from the base when the donor only ships the cell broadcast service: `auto`, `true`, `false`. Environment only, same 25-input cap |
 | `FRAMEWORK_SIGPATCH` | `auto` | build-time APK signature bypass patch from `v4.2ApkProtectionRemove@kashis_cringey_stuffs`: Android 15+ patches `framework.jar` (`ApkSignatureVerifier`), Android 13-14 patches `services.jar` (`ParsingPackageUtils`, `ScanPackageUtils`, `PackageManagerServiceUtils`), and `miui-services.jar` checks are emptied. `auto` runs when java + baksmali/smali are available, `true` requires them and fails the build if missing, `false` turns it off. Environment only (no workflow input due to the 25-input cap) |
 | `LUNARIS_DOLBY` | `off` | workflow `lunaris_dolby`: `true` installs Lunaris Dolby Atmos (`org.lunaris.dolby`, from the reference CraftyOS build) into `product/priv-app` with its privapp allowlist and hiddenapi whitelist. Its notification-listener binding is a signature permission, so automatic profile switching stays unavailable without the platform signature |
-| `THERMAL_PER_APP` | `off` | workflow `thermal_zk`: `true` applies the ZK PerApp Thermal V2 patch (`@zuri153 x ProjectZK`) to `services.jar`: `com/thermalzk` is injected and the foreground package / screen-off events are forwarded. Profiles are read from `/data/user_de/0/com.android.settings/shared_prefs/ThermalConfig.xml`. The Settings UI is built separately by the manual **Patch Settings APK for ZK Thermal UI** workflow (artifact only; the port does not push or replace Settings.apk) |
 
 The camera/boot links in the defaults point to the `Yudharmdn/boot-melt-rebase` release and the Gboard/YouTube/YouTube Music links point to the `yudharn/YouTube-Patched` release. The links are checked in stage 0/7, so a dead link fails the build in seconds instead of after 20 minutes. Links must be direct HTTP(S) URLs; Google Drive or MediaFire share pages are not supported (the HTML page would be downloaded instead of the file). There is also `APPS_FORCE=true` (script only) to install an APK whose package name is not the expected one, and `CHROME_FORCE=true` to install Chrome even when the Trichrome version does not match (it will not run).
 
@@ -371,15 +370,15 @@ The same logcat review lists problems that a port-time script cannot fix safely.
 - **`micharge` sysfs nodes** (`fan_support`, `board_sensor_temp`, `cell1_volt`, `lpd_update_en`): those nodes do not exist on marble hardware; wired 67 W charging works through the HIDL path.
 - **0-byte APK placeholders**: `apk_stub_note` now lists them (`/system/priv-app/SystemHelper/SystemHelper.apk`, `/product/app/messaging/messaging.apk` in the current donor). They are shipped empty by the donor (xiaomi.eu style stubs); the build reports them instead of inventing an APK, because PackageManager logs `Failed to parse` for each one on every boot.
 
-### Optional CraftyOS RC1.0 prop tweaks
+### Optional extra prop tweaks
 
-The reference CraftyOS RC1.0 port appends a long list of extra props to `product/etc/build.prop` and `vendor/build.prop`. Issue #9 lists them, including several marked "not recommended" or carrying real trade-offs. This build keeps a **safe subset** behind an opt-in switch, `CRAFTY_PROPS` (workflow input `crafty_props`), which defaults to `off`:
+The reference CraftyOS RC1.0 port appends a long list of extra props to `product/etc/build.prop` and `vendor/build.prop`. Issue #9 lists them, including several marked "not recommended" or carrying real trade-offs. This build keeps a **safe subset** behind an opt-in switch, `EXTRA_PROPS` (workflow input `extra_props`), which defaults to `off`:
 
 ```bash
-CRAFTY_PROPS=true ./scripts/port.sh ...   # workflow: crafty_props = true
+EXTRA_PROPS=true ./scripts/port.sh ...   # workflow: extra_props = true
 ```
 
-`CRAFTY_PROPS=true` applies only:
+`EXTRA_PROPS=true` applies only:
 
 - **scheduler / affinity / memory**: `persist.sys.miui_animator_sched.sched_threads=2`, `persist.sys.miui.sf_cores=4-7`, `ro.miui.affinity.sfui/sfre=4-6`, `ro.miui.affinity.sfuireset=0-6`, `persist.sys.minfree_def/6g/8g`, `dalvik.vm.image-dex2oat-threads=8`, `dalvik.vm.image-dex2oat-filter=speed`;
 - **perf HAL / input boost**: `vendor.mm.enable.qcom_parser=16776951`, `persist.vendor.display.miui.composer_boost=4-7`, `persist.vendor.qti.input_boost_freq/ms`, `vendor.perf.gesture_fling_boost.enable=true`, `persist.vendor.cpucore.device_level=3`, `ro.vendor.qti.soc_name/model=sm7475/SM7475`;
@@ -605,7 +604,6 @@ tests/test_default_apps.sh            regression test for default Gboard / YouTu
 tests/test_framework_sigpatch.sh      regression test for the build-time framework signature bypass smali patcher
 tests/test_systemui_plugin.sh         regression test for HyperOS 3/4 MIUISystemUIPlugin selection and default install
 tests/test_misound_donor.sh           regression test for keeping the donor MiSound
-tests/test_settings_zk_patch.sh       regression test for the ZK thermal Settings UI patch
 scripts/vintf_check.py               checks VINTF, vendor vs framework
 scripts/linker_check.py              checks the libraries vendor needs
 scripts/installer_sanitize.py        makes sure the installer never wipes data
@@ -625,7 +623,6 @@ LICENSE.txt                          MIT + the YDOS branding condition (forks mu
 prebuilts/MIUISystemUIPlugin/HyperOS3-MIUISystemUIPlugin.apk   bundled HyperOS 3 MIUISystemUIPlugin (credit: @kashis_cringey_stuffs and Mebey)
 prebuilts/MIUISystemUIPlugin/HyperOS4-MIUISystemUIPlugin.apk   bundled HyperOS 4 MIUISystemUIPlugin (credit: @kashis_cringey_stuffs and Mebey)
 prebuilts/default_apps/              default system APKs (launcher HyperOS 3/4, Security Center, Theme Manager, Package Installer, AppVault), all from @kashis_cringey_stuffs modules
-prebuilts/zk_thermal/               ZK PerApp Thermal V2 services.jar smali (THERMAL_PER_APP=off|true, default off)
 prebuilts/lunaris_dolby/             Lunaris Dolby Atmos APK + privapp/hiddenapi allowlists (LUNARIS_DOLBY=off|true, default off)
 devices/marble/                      marble-specific files
 ```
@@ -637,7 +634,6 @@ devices/marble/                      marble-specific files
 - xiaomi.eu for the marble base ROM
 - @kashis_cringey_stuffs and Mebey for the MIUISystemUIPlugin APKs (HyperOS 3 and HyperOS 4)
 - @kashis_cringey_stuffs for the HyperOS 3/4 Launcher, Security Center, Theme Manager, Package Installer, AppVault modules and the v4.2ApkProtectionRemove (framework signature bypass) recipes
-- @zuri153 and ProjectZK for ZK PerApp Thermal V2 (optional `THERMAL_PER_APP`)
 - Lunaris for the Dolby Atmos app (`org.lunaris.dolby`), taken from the reference CraftyOS build
 - @Kamilek655 for the reference CraftyOS build (Lunaris Dolby, the vibrator AIDL bridge design and the per-app thermal comparison)
 - BlueGradientHorizon for the open-source vibrator AIDL bridge (`scripts/vibrator_bridge.cpp`, Apache-2.0)

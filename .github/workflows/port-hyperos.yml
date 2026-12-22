@@ -83,8 +83,8 @@ on:
           - auto
           - "true"
           - "false"
-      crafty_props:
-        description: "Append the optional CraftyOS RC1.0 build.prop tweaks from issue #9 (safe subset only: scheduler/minfree, perf HAL/input boost, audio HIFI/offload, haptics; the not-recommended/risky props are never added): off = default | true = apply the safe subset"
+      extra_props:
+        description: "Append the optional extra build.prop tweaks from issue #9 (safe subset only: scheduler/minfree, perf HAL/input boost, audio HIFI/offload, haptics; the not-recommended/risky props are never added): off = default | true = apply the safe subset"
         required: false
         default: "off"
         type: choice
@@ -93,14 +93,6 @@ on:
           - "true"
       lunaris_dolby:
         description: "Lunaris Dolby Atmos (default off)"
-        required: false
-        default: "off"
-        type: choice
-        options:
-          - "off"
-          - "true"
-      thermal_zk:
-        description: "ZK per-app thermal profiles in services.jar (default off, Settings UI not included)"
         required: false
         default: "off"
         type: choice
@@ -312,14 +304,13 @@ jobs:
           BOOT_IMG: ${{ inputs.boot_img && 'true' || '' }}
           IORAPD: ${{ inputs.iorapd }}
           MATERIAL_PROPS: ${{ inputs.material_props }}
-          CRAFTY_PROPS: ${{ inputs.crafty_props }}
+          EXTRA_PROPS: ${{ inputs.extra_props }}
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
           CAMERA_APK: ${{ inputs.camera_apk_url }}
           GALLERY_APK: ${{ inputs.gallery_apk_url }}
           MEDIAEDITOR_APK: ${{ env.MEDIAEDITOR_APK_URL }}
           ROM_VERSION: ${{ inputs.rom_version }}
           LUNARIS_DOLBY: ${{ inputs.lunaris_dolby }}
-          THERMAL_PER_APP: ${{ inputs.thermal_zk }}
           FIT_FALLBACK_EROFS: ${{ inputs.fit_fallback_erofs }}
         run: |
           set -euo pipefail
@@ -409,7 +400,7 @@ jobs:
           ARCH64_RUNTIME: ${{ inputs.arch64_runtime }}
           IORAPD: ${{ inputs.iorapd }}
           MATERIAL_PROPS: ${{ inputs.material_props }}
-          CRAFTY_PROPS: ${{ inputs.crafty_props }}
+          EXTRA_PROPS: ${{ inputs.extra_props }}
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
         run: |
           {
@@ -429,7 +420,7 @@ jobs:
             echo "| arch64 runtime | ${ARCH64_RUNTIME:-auto} |"
             echo "| iorapd prop | ${IORAPD:-auto} |"
             echo "| material props | ${MATERIAL_PROPS:-auto} |"
-            echo "| crafty props | ${CRAFTY_PROPS:-off} |"
+            echo "| extra props | ${EXTRA_PROPS:-off} |"
             echo "| shared libs | ${SHARED_LIB_FIX:-auto} |"
             echo "| Unlock features | ${UNLOCK_FEATURES:-default} |"
             if ls out/*.sha256 >/dev/null 2>&1; then

@@ -15,7 +15,7 @@
 #    material_props             HyperOS 4 material props (Advanced textures / Visual style), issue #5
 #    disable_setupwizard_pai    skip the Google SetupWizard "More apps" (Play VPA/PAI) step
 #    fix_provision_pai_overlay  static RRO on com.android.provision: no Play final hold / PAI-VPA installs
-#    crafty_props               optional CraftyOS RC1.0 reference props, issue #9 (CRAFTY_PROPS=off default)
+#    extra_props                optional extra reference props, issue #9 (EXTRA_PROPS=off default)
 #    hide_ai_key                hide the donor "AI button" Settings entry, issue #6
 #    drop_rear_screen           drop the donor rear-screen payload, issue #7
 #    drop_autoinstall_packages  drop Play Auto Install (PAI/VPA) stubs and configs (android.autoinstalls.config.*)
@@ -474,7 +474,7 @@ SETUPWIZARD_PAI_FIX=${SETUPWIZARD_PAI_FIX:-true}  # true | false: hide the Setup
 PROVISION_PAI_FIX=${PROVISION_PAI_FIX:-true}      # true | false: static RRO on com.android.provision (no Play final hold / PAI-VPA installs)
 AI_KEY_FIX=${AI_KEY_FIX:-auto}             # auto = marble only: hide the donor "AI button" Settings entry
 CELLBROADCAST_FROM_BASE=${CELLBROADCAST_FROM_BASE:-auto}  # auto = donor without the cell broadcast receiver -> take the base one
-CRAFTY_PROPS=${CRAFTY_PROPS:-off}          # off (default) | true: append the optional CraftyOS RC1.0 props (issue #9)
+EXTRA_PROPS=${EXTRA_PROPS:-off}            # off (default) | true: append the optional extra props (issue #9)
 
 # set_port_prop KEY VALUE [TARGET]: write KEY=VALUE into TARGET (default
 # product/etc/build.prop) and keep every other build.prop that already carries KEY in
@@ -667,11 +667,11 @@ material_props() {
     ok "material props: Advanced textures + Visual style enabled (donor API ${sdk:-unknown}, base blur=${blur:-unset})"
 }
 
-# ------------------------------------------------------------------ CraftyOS reference props (issue #9)
-# A conservative subset of the optional CraftyOS RC1.0 build.prop tweaks:
-# scheduler/affinity/minfree, perf HAL / input boost, audio HIFI/offload, and the
-# haptics flags. Off by default; CRAFTY_PROPS=true (or the workflow input
-# crafty_props) applies the whole subset.
+# ------------------------------------------------------------------ Extra props (issue #9)
+# A conservative subset of the optional extra build.prop tweaks (from the
+# reference CraftyOS RC1.0 list): scheduler/affinity/minfree, perf HAL / input
+# boost, audio HIFI/offload, and the haptics flags. Off by default;
+# EXTRA_PROPS=true (or the workflow input extra_props) applies the whole subset.
 # Deliberately NOT included, because they are flagged "not recommended" in issue
 # #9 or change a system limit/security/display behaviour:
 #   ro.control_privapp_permissions=log, debug.sf.hw, debug.egl.hw,
@@ -681,18 +681,18 @@ material_props() {
 #   ro.vendor.display.cwb.supported, ro.vendor.display.svi,
 #   vendor.display.enable_default_color_mode, video.disable.ubwc,
 #   audio.safemedia.bypass, the ro.surface_flinger.set_*_timer_ms overrides,
-#   and the CraftyOS identity/branding props.
-crafty_props() {
-    local mode=${CRAFTY_PROPS,,} pp="$P_FS/product/etc/build.prop"
+#   and the reference CraftyOS identity/branding props.
+extra_props() {
+    local mode=${EXTRA_PROPS,,} pp="$P_FS/product/etc/build.prop"
     local vb="$B_FS/vendor/build.prop" ob="" vendor_ok=1
     local kv k v target n=0
     case $mode in
-        ""|off|false|0|no) log "crafty props: disabled (CRAFTY_PROPS=${CRAFTY_PROPS:-off})"; return 0 ;;
+        ""|off|false|0|no) log "extra props: disabled (EXTRA_PROPS=${EXTRA_PROPS:-off})"; return 0 ;;
         true|on|1|yes) ;;
-        *) warn "crafty props: CRAFTY_PROPS '$CRAFTY_PROPS' unknown (off|true), keeping off"; return 0 ;;
+        *) warn "extra props: EXTRA_PROPS '$EXTRA_PROPS' unknown (off|true), keeping off"; return 0 ;;
     esac
-    if [[ ! -f $pp ]]; then warn "crafty props: $pp does not exist, skipped"; return 0; fi
-    if [[ ! -f $vb ]]; then warn "crafty props: $vb does not exist, vendor props will be skipped"; vendor_ok=0; fi
+    if [[ ! -f $pp ]]; then warn "extra props: $pp does not exist, skipped"; return 0; fi
+    if [[ ! -f $vb ]]; then warn "extra props: $vb does not exist, vendor props will be skipped"; vendor_ok=0; fi
     ob=$(find "$B_FS/odm" -maxdepth 2 -type f -name '*build.prop' 2>/dev/null | head -n1 || true)
     local props=(
         # performance / scheduler / memory -> product
@@ -750,14 +750,14 @@ crafty_props() {
             *) target=$pp ;;
         esac
         if [[ $vendor_ok -eq 0 && $target != "$pp" ]]; then
-            warn "crafty props: skipped $k (the base has no $vb)"
+            warn "extra props: skipped $k (the base has no $vb)"
             continue
         fi
         set_port_prop "$k" "$v" "$target"
         n=$((n + 1))
     done
-    ok "crafty props: $n CraftyOS RC1.0 props applied (CRAFTY_PROPS=$CRAFTY_PROPS)"
-    log "crafty props: not included (not recommended or risky in issue #9): privapp=log, debug.*, thermal limit, density 440, hibernate/fast poweron, dpps, display cwb/svi/color mode, ubwc, safemedia bypass, surface_flinger timers, branding"
+    ok "extra props: $n applied (EXTRA_PROPS=$EXTRA_PROPS)"
+    log "extra props: not included (not recommended or risky in issue #9): privapp=log, debug.*, thermal limit, density 440, hibernate/fast poweron, dpps, display cwb/svi/color mode, ubwc, safemedia bypass, surface_flinger timers, branding"
 }
 
 # ------------------------------------------------------------------ AI key entry (issue #6)
@@ -1057,55 +1057,6 @@ ydos_branding() {
         die "YDOS branding: not applied (logo=$logo_ok) - the 'HyperYDOS' About phone brand is mandatory in this port, see LICENSE.txt"
     fi
     ok "YDOS branding: verified (product/overlay/YdosSettingsOverlay.apk)"
-}
-
-# ------------------------------------------------------------------ Per-app thermal profiles (ZK PerApp Thermal)
-# Optional (default off): ports the ZK PerApp Thermal V2 services.jar patch
-# (@zuri153 x ProjectZK): com/thermalzk is injected into services.jar, the
-# foreground package is reported on activity resume and the screen-off event is
-# forwarded to ThermalManager. ThermalManager reads its profiles from
-# /data/user_de/0/com.android.settings/shared_prefs/ThermalConfig.xml; the
-# Settings UI activity from the module is not included (a MIUI Settings.apk
-# rebuild is not reliable), so configure it by writing that XML or with an
-# own Settings build.
-THERMAL_PER_APP=${THERMAL_PER_APP:-off}   # off | true
-
-thermal_per_app_install() {
-    if ! is_true "$THERMAL_PER_APP"; then
-        log "Thermal per-app profiles: disabled (THERMAL_PER_APP=$THERMAL_PER_APP)"
-        return 0
-    fi
-    local jar f log_line
-    local inject="$SCRIPT_DIR/../prebuilts/zk_thermal/services_smali"
-    if [[ ! -d $inject ]]; then
-        warn "Thermal per-app profiles: prebuilts/zk_thermal/services_smali missing, skipped"
-        return 0
-    fi
-    jar=$(find "$P_FS/system/system/framework" "$P_FS/system/framework" -type f -name services.jar 2>/dev/null | head -n1 || true)
-    if [[ -z $jar ]]; then
-        warn "Thermal per-app profiles: services.jar not found, skipped"
-        return 0
-    fi
-    f=$(readlink -f "$jar")
-    # ZK guide: ro.zk.thermal_config=2 for Snapdragon 8 Gen 2 and above, 1 for
-    # 8 Gen 1 and below. marble is a 7+ Gen 2, so stay on 1 (the UI default);
-    # raise it to 2 in product/etc/build.prop for the extended profile list.
-    if [[ -f $P_FS/product/etc/build.prop ]]; then
-        set_port_prop ro.zk.thermal_config 1 "$P_FS/product/etc/build.prop"
-    else
-        warn "Thermal per-app profiles: product/etc/build.prop missing, ro.zk.thermal_config not set (UI defaults to 1)"
-    fi
-    log_line=$(_sigpatch_run "$f" thermal "$WORK/thermal_per_app" "$WORK/thermal_per_app.log" "$inject")
-    case $log_line in
-        patched*) ok "Thermal per-app profiles: services.jar patched (com/thermalzk injected, ActivityRecord + DisplayPowerController hooks)" ;;
-        already*) log "Thermal per-app profiles: already applied" ;;
-        notfound*) warn "Thermal per-app profiles: target classes not found -> not patched ($log_line)" ;;
-        *) warn "Thermal per-app profiles: patch failed (see $WORK/thermal_per_app.log)"; return 0 ;;
-    esac
-    local o
-    while IFS= read -r -d '' o; do
-        rm -f "$o"; log "Thermal per-app profiles: ${o#"$P_FS"/} dropped (built from the old jar)"
-    done < <(find "$(dirname "$jar")/oat" -type f -name 'services.*' -print0 2>/dev/null || true)
 }
 
 # ------------------------------------------------------------------ Framework signature bypass (build-time)

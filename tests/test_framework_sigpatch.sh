@@ -65,8 +65,8 @@ assert {(c, m, o) for c, m, o, *_ in mod.SERVICES_PATCHES} == {
     ("PackageManagerServiceUtils.smali", "matchSignaturesCompat", "remake"),
     ("PackageManagerServiceUtils.smali", "matchSignaturesRecover", "remake"),
 }, mod.SERVICES_PATCHES
-# Modes still include independent vibrator/thermal/miui-services recipes.
-for mode in ("framework", "services", "miui-services", "vibrator", "thermal"):
+# Modes still include independent vibrator/miui-services recipes.
+for mode in ("framework", "services", "miui-services", "vibrator"):
     assert mode in mod.MODE_SPECS, mode
 assert mod.MODE_SPECS["vibrator"] is not mod.MODE_SPECS["services"]
 
@@ -287,7 +287,7 @@ assert lines[mi + 1] == "const/4 v6, 0x1", lines[mi:mi + 2]
 # vibrator mode is separate so a missing class cannot disable the signature patch
 assert mod.MODE_SPECS["vibrator"] is not mod.MODE_SPECS["services"]
 
-# before-last op (thermal mode: insert above the LAST return-void only)
+# before-last op (insert above the LAST matching anchor only)
 ar = os.path.join(work, "ActivityRecord.smali")
 with open(ar, "w") as f:
     f.write('''.class public LActivityRecord;
@@ -301,24 +301,14 @@ with open(ar, "w") as f:
 .end method
 ''')
 changed = mod.patch_smali_file(ar, [
-    ("setState", "before-last", ["return-void", "    inserted_thermal"]),
+    ("setState", "before-last", ["return-void", "    inserted_probe"]),
 ])
 with open(ar) as f:
     lines = f.read().splitlines()
 assert changed
 idx = [i for i, l in enumerate(lines) if l.strip() == "return-void"]
-assert lines[idx[-1] - 1].strip() == "inserted_thermal", lines[idx[-1] - 1]
-assert lines[idx[0] - 1].strip() != "inserted_thermal", "must only insert before the last return-void"
-
-# thermal mode injects a whole smali tree into the first dex
-inj = os.path.join(work, "inj")
-os.makedirs(os.path.join(inj, "com", "thermalzk"))
-with open(os.path.join(inj, "com", "thermalzk", "ThermalManager.smali"), "w") as f:
-    f.write(".class public Lcom/thermalzk/ThermalManager;\n")
-dst = os.path.join(work, "dexroot")
-n = mod.inject_smali_tree(dst, inj)
-assert n == 1 and os.path.isfile(os.path.join(dst, "com", "thermalzk", "ThermalManager.smali"))
-assert "thermal" in mod.MODE_SPECS
+assert lines[idx[-1] - 1].strip() == "inserted_probe", lines[idx[-1] - 1]
+assert lines[idx[0] - 1].strip() != "inserted_probe", "must only insert before the last return-void"
 
 # partial method names match every overload
 assert mod._method_matches("canBeUpdate", "canBeUpdate(Ljava/lang/String;)V")
