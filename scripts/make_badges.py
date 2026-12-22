@@ -24,21 +24,21 @@ RADIUS = 6  # corner radius in px for the 28px tall for-the-badge style
 BADGES = {
     "stars": (
         "https://img.shields.io/github/stars/%s"
-        "?style=for-the-badge&label=stars&labelColor=2d333b&color=3d444d"
+        "?style=for-the-badge&label=stars&labelColor=0B0F18&color=171F34"
         "&logo=github&logoColor=white" % REPO
     ),
     "forks": (
         "https://img.shields.io/github/forks/%s"
-        "?style=for-the-badge&label=forks&labelColor=2d333b&color=3d444d"
+        "?style=for-the-badge&label=forks&labelColor=0B0F18&color=171F34"
         "&logo=github&logoColor=white" % REPO
     ),
     "hyperos": (
         "https://img.shields.io/badge/HyperOS-3--4-FF6900"
-        "?style=for-the-badge&labelColor=2d333b&logo=xiaomi&logoColor=white"
+        "?style=for-the-badge&labelColor=0B0F18&logo=xiaomi&logoColor=white"
     ),
     "android": (
         "https://img.shields.io/badge/Android-16--17-3DDC84"
-        "?style=for-the-badge&labelColor=2d333b&logo=android&logoColor=white"
+        "?style=for-the-badge&labelColor=0B0F18&logo=android&logoColor=white"
     ),
 }
 
