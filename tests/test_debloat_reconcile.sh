@@ -3,11 +3,11 @@
 #
 # Features that still rely on system packages must not be removed by the
 # default debloat list: Switch Access, MIUIAccessibility, Gallery + Global
-# Calendar, IR Remote and Play Store. TalkBack, Mi Share, Joyose, Google TV
-# and Mi Home were explicitly requested for removal, so they must be gone
-# even though older lists kept them. The old donor AppVault folder is removed
-# before the bundled patched AppVault is installed by default_apps_install
-# (covered by tests/test_default_apps.sh).
+# Calendar, IR Remote and Play Store. TalkBack, Mi Share, Joyose, Google TV,
+# Mi Home and the donor NFC app were explicitly requested for removal, so they
+# must be gone even though older lists kept them. The old donor AppVault folder
+# is removed before the bundled patched AppVault is installed by
+# default_apps_install (covered by tests/test_default_apps.sh).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -37,7 +37,7 @@ debloat_tokens | grep '^!' | sort -u > "$work/keep_tokens"
 
 # --- token-level checks: requested removals present, remaining keep entries present
 for pkg in com.google.android.videos com.xiaomi.smarthome com.google.android.marvin.talkback \
-           com.miui.mishare.connectivity MiShare com.xiaomi.joyose; do
+           com.miui.mishare.connectivity MiShare com.xiaomi.joyose XMNfcNci Nfc_st; do
     check "removed by request: $pkg" grep -qxF "$pkg" "$work/remove_tokens"
 done
 for keep in com.google.android.accessibility.switchaccess \
@@ -89,6 +89,8 @@ apps = {
     "product/app/Joyose/Joyose.apk": "com.xiaomi.joyose",
     "product/app/Videos/Videos.apk": "com.google.android.videos",
     "product/app/MiHome/MiHome.apk": "com.xiaomi.smarthome",
+    "product/pangu/system/app/XMNfcNci/XMNfcNci.apk": "com.example.xmnfcnci",
+    "product/pangu/system/app/Nfc_st/Nfc_st.apk": "com.example.nfcst",
     "product/data-app/MIUINotes/MIUINotes.apk": "com.miui.notes",
     "product/app/MiuiCompass/MiuiCompass.apk": "com.miui.compass",
 }
@@ -112,6 +114,8 @@ check "Play Store kept" test -f "$P_FS/product/priv-app/Phonesky/Phonesky.apk"
 check "donor Joyose removed by request" test ! -e "$P_FS/product/app/Joyose/Joyose.apk"
 check "Google TV removed by request" test ! -e "$P_FS/product/app/Videos/Videos.apk"
 check "Mi Home removed by request" test ! -e "$P_FS/product/app/MiHome/MiHome.apk"
+check "donor XMNfcNci NFC app removed by request" test ! -e "$P_FS/product/pangu/system/app/XMNfcNci"
+check "donor Nfc_st NFC app removed by request" test ! -e "$P_FS/product/pangu/system/app/Nfc_st"
 check "old donor AppVault removed before patched install" test ! -e "$P_FS/product/priv-app/PersonalAssistant"
 check "unwanted Notes still debloated" test ! -e "$P_FS/product/data-app/MIUINotes"
 check "unwanted Compass still debloated" test ! -e "$P_FS/product/app/MiuiCompass"
