@@ -74,7 +74,7 @@ on:
           - "true"
           - "false"
       extra_props:
-        description: "Extra props and device runtime tweaks: off = nothing | true = safe subset (150 props) + runtime tweaks | all = every Prop.txt prop except logging (268) + runtime tweaks."
+        description: "Extra props and device runtime tweaks: off = nothing | true = safe subset (150 props) + runtime tweaks | all = every remaining Prop.txt prop except logging and the requested render/sf props (255) + runtime tweaks."
         required: false
         default: "all"
         type: choice

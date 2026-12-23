@@ -122,7 +122,12 @@ check "privapp enforcement stays enforce" test "$(get_prop "$work/on/system/syst
 check "thermal limit stays true" test "$(get_prop "$work/on/product/etc/build.prop" persist.sys.enable_templimit)" = true
 check "density stays 480" test "$(get_prop "$work/on/product/etc/build.prop" persist.miui.density_v2)" = 480
 check "touch timer stays 200" test "$(get_prop "$work/on/base/vendor/build.prop" ro.surface_flinger.set_touch_timer_ms)" = 200
-for k in debug.sf.hw debug.egl.hw debug.hwui.use_hint_manager persist.sys.shutdown.mode \
+for k in debug.sf.hw debug.egl.hw debug.hwui.use_hint_manager debug.hwui.render_dirty_regions \
+         debug.hwui.disable_vsync debug.sf.disable_client_composition_cache debug.sf.auto_latch_unsignaled \
+         debug.sf.early.app.duration debug.sf.early.sf.duration debug.sf.late.app.duration debug.sf.late.sf.duration \
+         vendor.debug.sf.dynamic_duration.switch vendor.debug.sf.dynamic_duration.app.decouple \
+         vendor.debug.sf.dynamic_duration.sf.decouple vendor.debug.sf.fbthint vendor.debug.sf.validate_separate \
+         persist.sys.shutdown.mode \
          ro.config.hw_quickpoweron vendor.display.enable_dpps_dynamic_fps \
          ro.vendor.display.cwb.supported ro.vendor.display.svi \
          vendor.display.enable_default_color_mode video.disable.ubwc audio.safemedia.bypass \
@@ -155,7 +160,6 @@ check "all: blur prop applied" test "$(get_prop "$ap" persist.sys.background_blu
 check "all: absolute volume prop applied" test "$(get_prop "$ap" persist.bluetooth.disableabsvol)" = true
 check "all: USB config prop applied" test "$(get_prop "$ap" persist.sys.usb.config)" = mtp
 check "all: checkjni prop applied" test "$(get_prop "$ap" dalvik.vm.checkjni)" = false
-check "all: vendor debug prop applied" test "$(get_prop "$av" vendor.debug.sf.fbthint)" = 1
 check "all: vendor video box prop applied" test "$(get_prop "$av" ro.vendor.video_box.version)" = 2
 check "all: SkiaGL renderer still wins over the Prop.txt Vulkan value" test "$(get_prop "$ap" debug.hwui.renderer)" = skiagl
 check "all: SkiaGL backend still wins" test "$(get_prop "$ap" debug.renderengine.backend)" = skiaglthreaded
@@ -164,7 +168,14 @@ check "all: logging prop still absent (product)" bash -c "! grep -q '^ro.miui.lo
 check "all: offline log prop still absent" bash -c "! grep -q '^persist.sys.offlinelog.logcat=' '$ap'"
 check "all: profiler prop still absent" bash -c "! grep -q '^profiler.force_disable_ulog=' '$ap'"
 check "all: nocheckin prop still absent" bash -c "! grep -q '^ro.config.nocheckin=' '$ap'"
-check "all: count logged" grep -q 'extra props: 268 applied' "$work/all.out"
+check "all: count logged" grep -q 'extra props: 255 applied' "$work/all.out"
 check "all: mode described in the log" grep -q 'all mode' "$work/all.out"
+for k in debug.hwui.render_dirty_regions debug.hwui.disable_vsync debug.sf.disable_client_composition_cache \
+         debug.sf.auto_latch_unsignaled debug.sf.early.app.duration debug.sf.early.sf.duration \
+         debug.sf.late.app.duration debug.sf.late.sf.duration vendor.debug.sf.dynamic_duration.switch \
+         vendor.debug.sf.dynamic_duration.app.decouple vendor.debug.sf.dynamic_duration.sf.decouple \
+         vendor.debug.sf.fbthint vendor.debug.sf.validate_separate; do
+    check "all: excluded prop absent: $k" bash -c "! grep -qE '^${k//./\\.}=' '$ap' '$av'"
+done
 
 exit "$fail"

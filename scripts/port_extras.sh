@@ -740,7 +740,8 @@ material_props() {
 # Bluetooth A2DP/codec/profile capabilities, lightweight UX/clipboard/IME/touch
 # props, and the haptics flags. Off by default; EXTRA_PROPS=true (or the
 # workflow input extra_props) applies the whole subset, EXTRA_PROPS=all also
-# applies every remaining Prop.txt prop except the logging/telemetry ones.
+# applies every remaining Prop.txt prop except the logging/telemetry ones
+# and the requested render/sf props that are explicitly excluded.
 # Two render props are included on explicit request: debug.hwui.renderer=skiagl
 # and debug.renderengine.backend=skiaglthreaded (Prop.txt ships the Vulkan
 # values instead; the SkiaGL ones are a rendering trade-off the requester picked).
@@ -748,6 +749,10 @@ material_props() {
 # #9 or change a system limit/security/display behaviour:
 #   ro.control_privapp_permissions=log, debug.sf.hw, debug.egl.hw,
 #   debug.hwui.use_hint_manager, persist.sys.enable_templimit=false,
+#   and the requested render/sf props (debug.hwui.render_dirty_regions,
+#   debug.hwui.disable_vsync, debug.sf.disable_client_composition_cache,
+#   debug.sf.auto_latch_unsignaled, the debug.sf.* duration props,
+#   vendor.debug.sf.*), which the requester asked to drop from the list.
 #   persist.miui.density_v2=440, persist.sys.shutdown.mode=hibernate,
 #   ro.config.hw_quickpoweron, vendor.display.enable_dpps_dynamic_fps=0,
 #   ro.vendor.display.cwb.supported, ro.vendor.display.svi,
@@ -931,7 +936,8 @@ extra_props() {
     )
     local props_all=(
         # only with EXTRA_PROPS=all: every remaining Prop.txt prop, except
-        # logging/telemetry props
+        # logging/telemetry props and the requested render/sf props that are
+        # explicitly excluded
         "persist.bluetooth.disableabsvol=true"
         "ro.vendor.video_box.version=2"
         "ro.com.google.ime.theme_dir="
@@ -966,18 +972,14 @@ extra_props() {
         "debug.hwui.empty_window=false"
         "debug.hwui.fps_limit=120"
         "ro.config.enable.hw_accel=true"
-        "debug.hwui.render_dirty_regions=false"
         "debug.hwui.fps_divisor=1"
         "debug.hwui.force_hw_accel=true"
         "debug.hwui.render_thread=true"
         "ro.hwui.render_thread=true"
         "ro.zygote.disable_gl_preload=false"
-        "debug.hwui.disable_vsync=true"
         "debug.hwui.skip_eglmanager_telemetry=1"
         "debug.sf.hw=1"
-        "debug.sf.disable_client_composition_cache=1"
         "debug.sf.drop_missed_frames=1"
-        "debug.sf.auto_latch_unsignaled=1"
         "debug.sf.use_frame_rate_priority=1"
         "debug.sf.enable_egl_image_tracker=0"
         "debug.sf.enable_gl_backpressure=0"
@@ -985,15 +987,6 @@ extra_props() {
         "debug.sf.enable_transaction_tracing=false"
         "debug.sf.set_binder_thread_rt=1"
         "debug.sf.treat_170m_as_sRGB=1"
-        "debug.sf.early.app.duration=15000000"
-        "debug.sf.early.sf.duration=15000000"
-        "debug.sf.late.app.duration=15000000"
-        "debug.sf.late.sf.duration=15000000"
-        "vendor.debug.sf.dynamic_duration.switch=1"
-        "vendor.debug.sf.dynamic_duration.app.decouple=15000000"
-        "vendor.debug.sf.dynamic_duration.sf.decouple=15000000"
-        "vendor.debug.sf.fbthint=1"
-        "vendor.debug.sf.validate_separate=1"
         "persist.sys.stability.miui_fbo_enable=1"
         "persist.sys.hdr_dimmer_support=true"
         "persist.sys.hdr_dimmer_for_video_support=true"
