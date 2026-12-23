@@ -662,7 +662,6 @@ prebuilts/MIUISystemUIPlugin/HyperOS3-MIUISystemUIPlugin.apk   bundled HyperOS 3
 prebuilts/MIUISystemUIPlugin/HyperOS4-MIUISystemUIPlugin.apk   bundled HyperOS 4 MIUISystemUIPlugin (credit: @kashis_cringey_stuffs and Mebey)
 prebuilts/default_apps/              default system APKs (launcher HyperOS 3/4, Security Center, Theme Manager, Package Installer, AppVault, Screenshot), all from @kashis_cringey_stuffs modules
 prebuilts/lunaris_dolby/             Lunaris Dolby Atmos APK + privapp/hiddenapi allowlists (LUNARIS_DOLBY=off|true, default off)
-prebuilts/fps_limitation_patcher/    FPS Limitations Patcher v4.0 Magisk/KernelSU/APatch zip (@kashis_cringey_stuffs): a root module, not part of the recovery ROM
 prebuilts/vndk/                     com.android.vndk.v32 APEX fallback for VNDK_FALLBACK_DIR
 tools/                       native marble tools from BaSO4X/marble_rom_build (AC-4 OMX, Bluetooth Audio AIDL bridge)
 devices/marble/                      marble-specific files
