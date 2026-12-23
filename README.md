@@ -63,6 +63,8 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
   or a target class/method is not found. Controlled by `FRAMEWORK_SIGPATCH=auto|true|false`
   (default `auto`, skipped with a warning when java/smali are unavailable).
 - **PowerKeeper FPS limits (build-time):** the PowerKeeper part of Kashi's FPS Limitations Patcher v4.0 (@kashis_cringey_stuffs, public domain) is applied by `scripts/powerkeeper_fps_fix.py`: the APK dex is baksmali'd, the refresh-rate cap methods (`DisplayFrameSetting.setScreenEffect*`), the video dynamic-refresh handler, the thermal display cap and the exported cloud-test handler are remade by exact method signature, the battery-saver CPU cap path is redirected, and the dex is rebuilt and re-signed with the build test key. `POWERKEEPER_FPS_FIX` = `auto` (default) / `true` (fail if it cannot patch) / `false`. Joyose is not patched (it is debloated). Re-signing relies on the framework signature bypass above, which is on by default.
+- **UI extras (build-time):** `Radius.apk` (static RRO targeting `android`, 25dp rounded popup corners) and the `framework-res` MIUI theme file that removes the navigation bar space are overlaid from `devices/marble/product/`.
+- **Adreno GPU driver (build-time):** the V837.0.9 full Adreno driver set is overlaid onto the marble vendor tree by `apply_device_files()` (`devices/marble/vendor/lib`, `lib64`, `firmware`, `etc/permissions`). `scripts/gpu_driver_fix.py` follows BaSO4X/marble_rom_build: it appends `fs_config`/`file_contexts` entries for every shipped driver file (libraries `same_process_hal_file` 0755, firmware `system_file` 0644, permission XMLs `vendor_configs_file` 0644) plus the runtime `vendor_file_contexts` patterns, and never changes entries the base already has. `GPU_DRIVER` (workflow input `gpu_driver`, default true) gates it: with false nothing is copied or labeled.
 - **Default system APKs (always installed, no workflow input/toggle):** the following APKs are bundled
   byte-for-byte under `prebuilts/default_apps/` and installed into the ported ROM after debloat/`devices/`,
   independently of `APPS_FROM_URL`. The launcher is chosen by the donor HyperOS major version (same
@@ -157,6 +159,7 @@ A few things are done this way on purpose:
 | `iorapd` | `persist.sys.stability.PrereadEnable` in the donor product props. `auto` (default) forces it to `false` for Android 17 donors because `iorapd` needs `/dev/iorap_dev`, which the marble 5.10 kernel does not provide (otherwise it crash-loops every ~5 s). `keep` keeps the donor value, `off` forces `false` for any donor |
 | `material_props` | HyperOS 4 **Advanced textures** / **Visual style** props (`persist.sys.background_blur_*`, `bionic_material`). `auto` (default) sets them for Android 16+ donors when the base vendor supports background blur, `true` always, `false` off |
 | `extra_props` | optional extra props from issue #9 (safe subset of the reference CraftyOS RC1.0 list and reviewed safe props from `Prop.txt`): `off` keeps them out, `true` applies the safe subset (scheduler/minfree, perf HAL/input boost, audio HIFI/offload/capabilities, media feature flags, Bluetooth A2DP/codec/profile capabilities, lightweight UX/clipboard/IME/touch props, haptics) and enables the runtime tweaks (thermal profile, I/O scheduler, package disable); `all` additionally applies every remaining `Prop.txt` prop except logging/telemetry (268 total; experimental; the workflow form defaults to `all`, `port.sh` itself to `off`). Props marked not recommended or risky (debug.* except the requested SkiaGL render props, logging/telemetry, thermal limit, density, display/HDR/blur/GPU/UI tuning, security/privapp, absolute-volume overrides, empty Gboard themes) are never added |
+| `gpu_driver` | `true` (default) applies the bundled Adreno GPU driver (V837.0.9 full) over the marble vendor tree; `false` keeps the base driver |
 | `boot_img` | `true` = use the Melt-Rebase boot.img from its release URL (kernel 5.10.276, rebuilt by Yudharn, `epoll_pwait2` backported). `false` = stock marble kernel from the base ROM (safest for a first flash). The workflow form defaults to `true`, `port.sh` itself to `false`. `BOOT_IMG` can still be set to another boot.img URL/path via the environment |
 | `camera_apk_url` | `MiuiCamera` APK to install. The default replaces the donor camera with a working one. Empty = keep the camera from the base/donor |
 | `gallery_apk_url` | `MiuiGallery` APK to install. Empty = HyperOS 4 donors use the project's default Gallery (`GALLERY_OS4_APK`), older donors keep the donor Gallery |
@@ -538,6 +541,12 @@ devices/marble/vendor/bin/hw/                 vibrator-bridge (AIDL IVibrator/de
                                               ir-bridge (AIDL IConsumerIr/default service),
                                               micharge-bridge (AIDL IMiCharge/default bridge)
 devices/marble/vendor/bin/                    thermal-engine-v2, mi_thermald (thermal config set)
+devices/marble/gpu_driver/vendor/lib/, lib64/ Adreno GPU driver (EGL/GLES/Vulkan/OpenCL/LLVM libs,
+                                              V837.0.9 full set from adrenolaboratory)
+devices/marble/gpu_driver/vendor/firmware/     a660_sqe.fw (GPU firmware)
+devices/marble/gpu_driver/vendor/etc/permissions/  GPU Vulkan/GLES feature permission XMLs
+devices/marble/product/overlay/               Radius.apk (static RRO: 25dp rounded popup corners)
+devices/marble/product/media/theme/default/   framework-res theme file (removes the nav bar space)
 devices/marble/vendor/etc/init/               vibrator-bridge.rc, ir-bridge.rc,
                                               micharge-bridge.rc, marble-tweaks.rc
 devices/marble/vendor/etc/                    marble-tweaks.sh, marble-tweaks-pm.sh (device runtime tweaks),
@@ -613,6 +622,7 @@ scripts/build_ir_bridge.sh           builds devices/marble/vendor/bin/hw/ir-brid
 scripts/ir_bridge_fix.py             labels the IR bridge files and updates runtime vendor_file_contexts (issue #1)
 scripts/nits_unlock_fix.py           verifies and labels the 1000NitsUnlock marble vendor panel XMLs
 scripts/powerkeeper_fps_fix.py       applies the PowerKeeper part of FPS Limitations Patcher v4.0 to the ported APK (dex patch)
+scripts/gpu_driver_fix.py            labels the shipped Adreno GPU driver files and appends their runtime vendor_file_contexts (BaSO4X method)
 scripts/marble_tweaks_fix.py         labels the device runtime tweak script/rc, adds the marble_tweaks SELinux domain/rules and drops stale precompiled policies
 scripts/hw_codec_fix.py              HWCodecFix v1.7: ranks hardware codecs first, creates every discovered vendor codec XML variant(s) and labels them
 tests/test_arch64_sync.sh            regression test for the arch64 base/port config path matching
@@ -642,6 +652,8 @@ tests/test_nits_unlock.sh             regression test for the 1000NitsUnlock mar
 tests/test_nfc_from_base.sh           regression test for copying the base NQNfcNci NFC app before donor NFC debloat
 tests/test_marble_tweaks.sh           regression test for the device runtime tweak scripts, init rc services, labels, SELinux CIL rules and stale policy removal
 tests/test_powerkeeper_fps.sh         regression test for the PowerKeeper FPS patch specs, idempotence and marker gating
+tests/test_gpu_driver.sh              regression test for the GPU driver labels/fs_config, runtime contexts, GPU_DRIVER gating and idempotence
+tests/test_ui_extras.sh               regression test for the bundled Radius static RRO and the navigation-bar theme file
 tests/test_hw_codec_fix.sh            regression test for the HWCodecFix codec ranking, donor variant discovery, labels and fail-loud checks
 tests/test_cpulevel_preserve.sh       regression test for keeping the donor cpulevel/gpulevel props through prop_merge/props_effective
 tests/test_ydos_branding.sh           regression test for the always-on HyperYDOS logo overlay

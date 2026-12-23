@@ -254,6 +254,11 @@ jobs:
         # idempotence and missing-version handling.
         run: bash tests/test_powerkeeper_fps.sh
 
+      - name: UI extras regression test
+        # Radius.apk is a static RRO for framework (25dp rounded popups) and the
+        # framework-res theme file removes the navigation bar space.
+        run: bash tests/test_ui_extras.sh
+
       - name: Settings APK logo patch regression test
         # Zip-level About phone logo swap (no apktool rebuild) used by the
         # Patch Settings APK for YDOS workflow.

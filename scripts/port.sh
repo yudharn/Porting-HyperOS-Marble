@@ -1988,6 +1988,33 @@ marble_tweaks_fix() {
     ok "marble-tweaks: runtime tweaks included (thermal profile, I/O scheduler, package disable)"
 }
 
+GPU_DRIVER=${GPU_DRIVER:-true}   # true = overlay the bundled Adreno driver, false = keep the base one
+# Copy the bundled Adreno GPU driver (devices/marble/gpu_driver/vendor) over the
+# base vendor tree, then label its files and append them to the runtime
+# vendor_file_contexts. Same method as BaSO4X/marble_rom_build. See
+# scripts/gpu_driver_fix.py.
+gpu_driver_fix() {
+    local mode=${GPU_DRIVER,,} src="$DEVICE_FILES_DIR/gpu_driver" logf="$WORK/gpu_driver.log" line f n=0
+    case $mode in
+        false|0|no|off) log "gpu-driver: disabled (GPU_DRIVER=$GPU_DRIVER)"; return 0 ;;
+        true|1|yes|on|"") ;;
+        *) warn "gpu-driver: GPU_DRIVER '$GPU_DRIVER' unknown (true|false), keeping the base driver"; return 0 ;;
+    esac
+    if [[ ! -d $src/vendor ]]; then log "gpu-driver: no driver files in $src/vendor, skipped"; return 0; fi
+    if [[ ! -d $B_FS/vendor ]]; then warn "gpu-driver: vendor not extracted, skipped"; return 0; fi
+    while IFS= read -r -d '' f; do
+        mkdir -p "$B_FS/vendor/$(dirname "$f")"
+        cp -f "$src/vendor/$f" "$B_FS/vendor/$f"
+        n=$((n + 1))
+    done < <(cd "$src/vendor" && find . -type f -print0)
+    if ! python3 "$SCRIPT_DIR/gpu_driver_fix.py" "$B_FS" "$src" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "gpu-driver: cannot label the vendor tree (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "gpu-driver: Adreno GPU driver applied ($n files)"
+}
+
 # 1000NitsUnlock marble panel fix (devices/marble/vendor/etc): the module's
 # two mdss_dsi XMLs are copied over the base vendor tree by apply_device_files;
 # this verifies the modded brightness values and labels both files. See
@@ -2776,6 +2803,7 @@ main() {
     ir_bridge_fix  # label devices/marble/vendor IR AIDL service (issue #1)
     micharge_bridge_fix  # label devices/marble/vendor AIDL IMiCharge bridge
     marble_tweaks_fix  # label devices/marble/vendor runtime tweaks + marble_tweaks SELinux domain
+    gpu_driver_fix  # label the Adreno GPU driver files (BaSO4X method)
     nits_unlock_fix  # 1000NitsUnlock marble panel XMLs + labels
     qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
     cust_feature_resolve_fix  # A17 donor: allow app domains to find HyperOSCustFeatureResolve
