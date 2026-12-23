@@ -542,7 +542,6 @@ devices/marble/product/etc/displayconfig/     display & brightness config
 devices/marble/vendor/bin/hw/                 vibrator-bridge (AIDL IVibrator/default bridge),
                                               ir-bridge (AIDL IConsumerIr/default service),
                                               micharge-bridge (AIDL IMiCharge/default bridge)
-devices/marble/vendor/bin/                    thermal-engine-v2, mi_thermald (thermal config set)
 devices/marble/gpu_driver/vendor/lib/, lib64/ Adreno GPU driver (EGL/GLES/Vulkan/OpenCL/LLVM libs,
                                               V837.0.9 full set from adrenolaboratory)
 devices/marble/gpu_driver/vendor/firmware/     a660_sqe.fw (GPU firmware)
