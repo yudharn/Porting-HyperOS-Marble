@@ -109,10 +109,12 @@ check "reviewed Prop.txt Bluetooth profile applied" test "$(get_prop "$work/on/p
 check "reviewed Prop.txt Bluetooth vendor capability applied" test "$(get_prop "$work/on/base/vendor/build.prop" persist.vendor.btstack.a2dp_offload_cap)" = sbc-aac-aptx-aptxhd-ldac-lhdc
 check "reviewed Prop.txt USB audio prop applied" test "$(get_prop "$work/on/base/vendor/build.prop" vendor.audio.usb.perio)" = 2000
 check "reviewed Prop.txt UX prop applied" test "$(get_prop "$work/on/product/etc/build.prop" view.scroll_friction)" = 0.007
+check "requested SkiaGL renderer applied" test "$(get_prop "$work/on/product/etc/build.prop" debug.hwui.renderer)" = skiagl
+check "requested SkiaGL backend applied" test "$(get_prop "$work/on/product/etc/build.prop" debug.renderengine.backend)" = skiaglthreaded
 check "reviewed Prop.txt dalvik prop applied" test "$(get_prop "$work/on/product/etc/build.prop" persist.sys.dalvik.multithread)" = true
 check "existing audio surround boost value preserved" test "$(get_prop "$work/on/base/vendor/build.prop" ro.vendor.audio.speaker.surround.boost)" = 110
 check "existing offload gapless value preserved" test "$(get_prop "$work/on/product/etc/build.prop" audio.offload.gapless.enabled)" = false
-check "applied count logged" grep -q 'extra props: 148 applied' "$work/on.out"
+check "applied count logged" grep -q 'extra props: 150 applied' "$work/on.out"
 check "excluded props described in log" grep -q 'not included (not recommended or risky' "$work/on.out"
 
 # D: the not-recommended / risky props are never written and keep their current values
@@ -126,7 +128,8 @@ for k in debug.sf.hw debug.egl.hw debug.hwui.use_hint_manager persist.sys.shutdo
          vendor.display.enable_default_color_mode video.disable.ubwc audio.safemedia.bypass \
          ro.surface_flinger.set_idle_timer_ms ro.surface_flinger.set_display_power_timer_ms \
          ro.product.mod_device ro.mi.xms.version.incremental ro.miui.build.region \
-         debug.config.media.video.frc.support persist.sys.hdr_enabled \
+         debug.config.media.video.frc.support debug.hwui.fps_limit \
+         debug.hwui.force_hw_accel debug.hwui.render_thread persist.sys.hdr_enabled \
          ro.vendor.display.hdr.enabled persist.sys.background_blur_supported \
          persist.vendor.audio.safe.volume ro.config.nocheckin dalvik.vm.checkjni \
          ro.com.google.ime.theme_id; do

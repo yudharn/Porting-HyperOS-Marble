@@ -740,6 +740,9 @@ material_props() {
 # Bluetooth A2DP/codec/profile capabilities, lightweight UX/clipboard/IME/touch
 # props, and the haptics flags. Off by default; EXTRA_PROPS=true (or the
 # workflow input extra_props) applies the whole subset.
+# Two render props are included on explicit request: debug.hwui.renderer=skiagl
+# and debug.renderengine.backend=skiaglthreaded (Prop.txt ships the Vulkan
+# values instead; the SkiaGL ones are a rendering trade-off the requester picked).
 # Deliberately NOT included, because they are flagged "not recommended" in issue
 # #9 or change a system limit/security/display behaviour:
 #   ro.control_privapp_permissions=log, debug.sf.hw, debug.egl.hw,
@@ -920,6 +923,9 @@ extra_props() {
         "touch.orientationAware=1"
         "persist.sys.dalvik.hyperthreading=true"
         "ro.miui.support_miui_ime_bottom=1"
+        # render engine -> product (explicit request: SkiaGL, Prop.txt uses Vulkan)
+        "debug.hwui.renderer=skiagl"
+        "debug.renderengine.backend=skiaglthreaded"
     )
     for kv in "${props[@]}"; do
         k=${kv%%=*}; v=${kv#*=}
@@ -936,7 +942,7 @@ extra_props() {
         n=$((n + 1))
     done
     ok "extra props: $n applied (EXTRA_PROPS=$EXTRA_PROPS)"
-    log "extra props: not included (not recommended or risky in issue #9 or Prop.txt): privapp=log, debug.*, logging/telemetry, thermal limit, density, hibernate/fast poweron, dpps, display/HDR/blur/GPU/UI tuning, ubwc, safemedia bypass, absolute-volume overrides, surface_flinger timers, empty Gboard themes, branding"
+    log "extra props: not included (not recommended or risky in issue #9 or Prop.txt): privapp=log, debug.* (except the requested SkiaGL render props), logging/telemetry, thermal limit, density, hibernate/fast poweron, dpps, display/HDR/blur/GPU/UI tuning, ubwc, safemedia bypass, absolute-volume overrides, surface_flinger timers, empty Gboard themes, branding"
 }
 
 # ------------------------------------------------------------------ AI key entry (issue #6)

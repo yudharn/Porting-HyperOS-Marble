@@ -1965,11 +1965,22 @@ micharge_bridge_fix() {
 
 # Label the marble runtime tweak scripts/rc (devices/marble/vendor/etc) and add
 # the marble_tweaks vendor domain with its narrow sysfs/toolbox rules; the
-# package-disable service runs in the shell domain. See
+# package-disable service runs in the shell domain. Part of the EXTRA_PROPS
+# switch: with EXTRA_PROPS off the files copied by apply_device_files are
+# removed again, so init never loads an unlabeled service. See
 # scripts/marble_tweaks_fix.py.
 marble_tweaks_fix() {
     local rc="$DEVICE_FILES_DIR/vendor/etc/init/marble-tweaks.rc" logf="$WORK/marble_tweaks.log" line
     [[ -f $rc ]] || return 0
+    case ${EXTRA_PROPS:-off} in
+        [Tt][Rr][Uu][Ee]|[Oo][Nn]|1|[Yy][Ee][Ss]) ;;
+        *)
+            rm -f "$B_FS/vendor/etc/init/marble-tweaks.rc" \
+                  "$B_FS/vendor/etc/marble-tweaks.sh" \
+                  "$B_FS/vendor/etc/marble-tweaks-pm.sh"
+            log "marble-tweaks: skipped (EXTRA_PROPS=${EXTRA_PROPS:-off}; the runtime tweaks follow the extra props switch)"
+            return 0 ;;
+    esac
     if ! python3 "$SCRIPT_DIR/marble_tweaks_fix.py" "$B_FS" > "$logf" 2>&1; then
         cat "$logf" >&2
         die "marble-tweaks: cannot label/patch the vendor tree (do not flash this build)"

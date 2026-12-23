@@ -166,4 +166,44 @@ else
 fi
 check "missing vendor CIL named in the error" grep -q 'vendor_sepolicy.cil missing' "$work/nocil.out"
 
+# --- extra_props gates the runtime tweaks
+eval "$(sed -n '/^marble_tweaks_fix()/,/^}/p' "$repo/scripts/port.sh")"
+log()  { printf 'LOG %s\n' "$*"; }
+ok()   { printf 'OK %s\n' "$*"; }
+warn() { printf 'WARN %s\n' "$*"; }
+die()  { printf 'DIE %s\n' "$*"; exit 1; }
+# shellcheck disable=SC2034
+SCRIPT_DIR="$repo/scripts"
+# shellcheck disable=SC2034
+DEVICE_FILES_DIR="$repo/devices/marble"
+# shellcheck disable=SC2034
+WORK="$work/work"; mkdir -p "$WORK"
+
+gate="$work/gate-off"
+mkdir -p "$gate/vendor/etc/init"
+cp "$dev/etc/init/marble-tweaks.rc" "$gate/vendor/etc/init/"
+cp "$dev/etc/marble-tweaks.sh" "$dev/etc/marble-tweaks-pm.sh" "$gate/vendor/etc/"
+B_FS="$gate" EXTRA_PROPS=off marble_tweaks_fix > "$work/gate-off.out" 2>&1
+check "off: rc removed again" test ! -e "$gate/vendor/etc/init/marble-tweaks.rc"
+check "off: sysfs script removed again" test ! -e "$gate/vendor/etc/marble-tweaks.sh"
+check "off: pm script removed again" test ! -e "$gate/vendor/etc/marble-tweaks-pm.sh"
+check "off: logged as skipped" grep -q 'marble-tweaks: skipped (EXTRA_PROPS=off' "$work/gate-off.out"
+
+gate="$work/gate-on"
+mkdir -p "$gate/config" "$gate/vendor/etc/init" "$gate/vendor/etc/selinux" "$gate/odm/etc/selinux"
+cp "$dev/etc/init/marble-tweaks.rc" "$gate/vendor/etc/init/"
+cp "$dev/etc/marble-tweaks.sh" "$dev/etc/marble-tweaks-pm.sh" "$gate/vendor/etc/"
+printf '/ 0 0 0755\n' > "$gate/config/vendor_fs_config"
+printf '/ u:object_r:vendor_file:s0\n' > "$gate/config/vendor_file_contexts"
+printf '\n' > "$gate/vendor/etc/selinux/vendor_file_contexts"
+printf '\n' > "$gate/vendor/etc/selinux/vendor_sepolicy.cil"
+touch "$gate/odm/etc/selinux/precompiled_sepolicy"
+B_FS="$gate" EXTRA_PROPS=true marble_tweaks_fix > "$work/gate-on.out" 2>&1
+check "on: rc kept" test -f "$gate/vendor/etc/init/marble-tweaks.rc"
+check "on: scripts kept" test -f "$gate/vendor/etc/marble-tweaks.sh"
+check "on: helper applied the domain" grep -qx '(type marble_tweaks)' \
+    "$gate/vendor/etc/selinux/vendor_sepolicy.cil"
+check "on: stale policy removed" test ! -e "$gate/odm/etc/selinux/precompiled_sepolicy"
+check "on: logged as included" grep -q 'marble-tweaks: runtime tweaks included' "$work/gate-on.out"
+
 exit "$fail"
