@@ -1339,11 +1339,24 @@ ydos_branding() {
                 set_prop "$f" ro.miui.cust_incremental "$v ($ver)"
                 log "YDOS branding: rom_version '$ver' appended to ro.miui.cust_incremental in ${f#"$P_FS"/}"
                 n=$((n + 1))
-            done < <(find "$P_FS" -type f -name '*build.prop' -print0 2>/dev/null)
+            done < <(find "$P_FS" "$B_FS/vendor" "$B_FS/odm" \( -type f -o -type l \) -name '*.prop' -print0 2>/dev/null)
             if [[ $n -gt 0 ]]; then
                 ok "YDOS branding: rom_version '$ver' appended to the OS version line ($n file(s))"
             else
-                log "YDOS branding: rom_version '$ver' set, no ro.miui.cust_incremental in the ported build.props"
+                # The donor does not ship the prop: create it from the OS version so
+                # the suffix is visible, keeping the real version in the value.
+                local target="$P_FS/product/etc/build.prop" osver=""
+                [[ -f $target ]] || target="$P_FS/system/system/build.prop"
+                osver=$(get_prop "$P_FS/mi_ext/etc/build.prop" ro.mi.os.version.incremental)
+                [[ -n $osver ]] || osver=$(get_prop "$target" ro.mi.os.version.incremental)
+                [[ -n $osver ]] || osver=$(get_prop "$target" ro.build.version.incremental)
+                if [[ -f $target && -n $osver ]]; then
+                    osver=${osver#OS}
+                    set_prop "$target" ro.miui.cust_incremental "$osver ($ver)"
+                    log "YDOS branding: ro.miui.cust_incremental not shipped, created as '$osver ($ver)' in ${target#"$P_FS"/}"
+                else
+                    log "YDOS branding: rom_version '$ver' set, no ro.miui.cust_incremental and no OS version to build it from"
+                fi
             fi
         else
             warn "YDOS branding: rom_version '$ver' is not filename-safe (letters, digits, . _ - only), not appended to the OS version line"

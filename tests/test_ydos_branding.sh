@@ -268,14 +268,21 @@ check "rom_version: product version line appended" \
     test "$(get_prop "$work/i/p/product/etc/build.prop" ro.miui.cust_incremental)" = "OS4.0.27.0.XFRCNXM (v9.9)"
 check "rom_version: system_ext version line appended" \
     test "$(get_prop "$work/i/p/system_ext/etc/build.prop" ro.miui.cust_incremental)" = "OS4.0.27.0.XFRCNXM (v9.9)"
-check "rom_version: base vendor version line untouched" \
-    test "$(get_prop "$work/i/b/vendor/build.prop" ro.miui.cust_incremental)" = "marble-vendor"
+check "rom_version: base vendor version line appended too" \
+    test "$(get_prop "$work/i/b/vendor/build.prop" ro.miui.cust_incremental)" = "marble-vendor (v9.9)"
 check "rom_version: unrelated props kept" \
     bash -c "grep -q '^ro.product.test=1$' '$work/i/p/product/etc/build.prop' && grep -q '^ro.base.vendor=1$' '$work/i/b/vendor/build.prop'"
 check "rom_version: appended version logged" grep -q "rom_version 'v9.9' appended" "$work/i.out"
 ROM_VERSION=v9.9 ydos_branding > "$work/i2.out" 2>&1
 check "rom_version: second run does not duplicate the suffix" \
     test "$(get_prop "$work/i/p/product/etc/build.prop" ro.miui.cust_incremental)" = "OS4.0.27.0.XFRCNXM (v9.9)"
+
+# K: the prop is not shipped at all -> it is created from the OS version
+make_case "$work/k"
+ROM_VERSION=v2 ydos_branding > "$work/k.out" 2>&1
+check "no cust_incremental: created from ro.mi.os.version.incremental" \
+    test "$(get_prop "$work/k/p/product/etc/build.prop" ro.miui.cust_incremental)" = "4.0.27.0.XFRCNXM (v2)"
+check "no cust_incremental: logged" grep -q "created as '4.0.27.0.XFRCNXM (v2)'" "$work/k.out"
 
 # J: unsafe rom_version is not written into a prop file
 make_case "$work/j"
