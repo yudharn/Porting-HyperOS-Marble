@@ -205,6 +205,7 @@ product/data-app/MiMediaEditor
 !com.xiaomi.calendar                         | Global Calendar
 !MiuiCalendarGlobal                          | Global Calendar
 !com.duokan.phone.remotecontroller           | IR Remote
+!MiRemote                                    | IR Remote APK folder
 !com.google.android.apps.bard                 | Gemini
 !com.google.android.apps.maps                 | Google Maps
 !com.google.android.apps.photos               | Google Photos

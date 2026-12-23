@@ -49,7 +49,7 @@ done
 for keep in com.google.android.accessibility.switchaccess \
             SwitchAccess com.miui.gallery \
             HyperGalleryPluginCn com.xiaomi.calendar MiuiCalendarGlobal \
-            com.duokan.phone.remotecontroller com.miui.accessibility \
+            com.duokan.phone.remotecontroller MiRemote com.miui.accessibility \
             com.google.android.apps.bard com.google.android.apps.maps \
             com.google.android.apps.photos com.google.android.gm \
             com.google.android.youtube com.google.android.apps.youtube.music; do
@@ -118,6 +118,7 @@ check "Gallery APK kept" test -f "$P_FS/product/data-app/MIUIGallery/MIUIGallery
 check "Gallery plugin kept" test -f "$P_FS/product/app/HyperGalleryPluginCn/HyperGalleryPluginCn.apk"
 check "Global Calendar kept" test -f "$P_FS/product/app/MiuiCalendarGlobal/MiuiCalendarGlobal.apk"
 check "IR Remote kept" test -f "$P_FS/product/app/MiRemote/MiRemote.apk"
+check "IR Remote folder token is not a removal" absent MiRemote "$work/remove_tokens"
 check "MIUIAccessibility kept" test -f "$P_FS/product/priv-app/MIUIAccessibility/MIUIAccessibility.apk"
 check "Play Store kept" test -f "$P_FS/product/priv-app/Phonesky/Phonesky.apk"
 check "donor Joyose removed by request" test ! -e "$P_FS/product/app/Joyose/Joyose.apk"
