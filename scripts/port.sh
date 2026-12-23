@@ -1425,6 +1425,41 @@ app_from_base() {
     base_privapp_perms "$rel"
 }
 
+# NFC from base: the donor NFC stack (XMNfcNci/Nfc_st) is built for the donor's
+# NCI chip, while marble has the NXP SN100 controller. The base ROM ships the
+# matching com.android.nfc app in product/pangu/system/app/NQNfcNci, so copy
+# that over every donor NQNfcNci copy before debloat removes the donor apps.
+nfc_from_base() {
+    local rel="" d p removed=0
+    if [[ -d $B_FS/product/pangu/system/app/NQNfcNci ]]; then
+        rel=product/pangu/system/app/NQNfcNci
+    else
+        d=$(find "$B_FS/product" -type d -name NQNfcNci 2>/dev/null | head -n1 || true)
+        if [[ -n $d ]]; then rel=${d#"$B_FS"/}; fi
+    fi
+    if [[ -z $rel ]]; then
+        if find "$P_FS" -type d -name NQNfcNci -print -quit 2>/dev/null | grep -q .; then
+            warn "NFC: base has no product/.../NQNfcNci (searched product/pangu/system/app and product/), donor NQNfcNci kept; donor XMNfcNci/Nfc_st are debloated"
+        else
+            warn "NFC: base has no product/.../NQNfcNci (searched product/pangu/system/app and product/), no base NFC app added"
+        fi
+        return 0
+    fi
+    while IFS= read -r -d '' p; do
+        rm -rf "$p"; removed=$((removed + 1))
+        log "NFC: donor NQNfcNci removed (${p#"$P_FS"/})"
+    done < <(find "$P_FS" -type d -name NQNfcNci -prune -print0 2>/dev/null)
+    mkdir -p "$P_FS/$(dirname "$rel")"
+    rm -rf "${P_FS:?}/$rel"
+    cp -a "$B_FS/$rel" "$P_FS/$rel"
+    if [[ $removed -gt 0 ]]; then
+        ok "NFC: NQNfcNci from base $rel (replaced $removed donor copy)"
+    else
+        ok "NFC: NQNfcNci from base $rel"
+    fi
+    base_privapp_perms "$rel"
+}
+
 # the donor stock Updater app offers OTAs for another ROM/device -> installing it on
 # marble can brick. Always dropped (toraidl: Updater, MiuiUpdater).
 remove_updater() {
@@ -1554,6 +1589,7 @@ patch_port_resources() {
         ok "debloat safe: data-app removed, saved $(( freed / 1048576 )) MB"
     fi
 
+    nfc_from_base
     debloat_packages
 
     # path (contains '/'), from debloat_packages.txt and the debloat input, relative to the port partition root
@@ -1925,6 +1961,21 @@ micharge_bridge_fix() {
     fi
     while IFS= read -r line; do log "$line"; done < "$logf"
     ok "micharge-bridge: vendor AIDL IMiCharge/default service included"
+}
+
+# Label the marble runtime tweak scripts/rc (devices/marble/vendor/etc) and add
+# the marble_tweaks vendor domain with its narrow sysfs/toolbox rules; the
+# package-disable service runs in the shell domain. See
+# scripts/marble_tweaks_fix.py.
+marble_tweaks_fix() {
+    local rc="$DEVICE_FILES_DIR/vendor/etc/init/marble-tweaks.rc" logf="$WORK/marble_tweaks.log" line
+    [[ -f $rc ]] || return 0
+    if ! python3 "$SCRIPT_DIR/marble_tweaks_fix.py" "$B_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "marble-tweaks: cannot label/patch the vendor tree (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "marble-tweaks: runtime tweaks included (thermal profile, I/O scheduler, package disable)"
 }
 
 # 1000NitsUnlock marble panel fix (devices/marble/vendor/etc): the module's
@@ -2714,6 +2765,7 @@ main() {
     vibrator_bridge_fix  # label devices/marble/vendor vibrator bridge + add its vendor CIL rule (issue #4)
     ir_bridge_fix  # label devices/marble/vendor IR AIDL service (issue #1)
     micharge_bridge_fix  # label devices/marble/vendor AIDL IMiCharge bridge
+    marble_tweaks_fix  # label devices/marble/vendor runtime tweaks + marble_tweaks SELinux domain
     nits_unlock_fix  # 1000NitsUnlock marble panel XMLs + labels
     qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
     cust_feature_resolve_fix  # A17 donor: allow app domains to find HyperOSCustFeatureResolve

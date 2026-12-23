@@ -220,6 +220,16 @@ jobs:
         # removed by the default debloat list.
         run: bash tests/test_debloat_reconcile.sh
 
+      - name: NFC from base regression test
+        # The base NQNfcNci app replaces the donor NFC stack before the donor
+        # XMNfcNci/Nfc_st apps are debloated.
+        run: bash tests/test_nfc_from_base.sh
+
+      - name: Device runtime tweaks regression test
+        # marble_tweaks SELinux domain for the sysfs writes, shell-domain pm
+        # service, device scripts and the label/CIL helper.
+        run: bash tests/test_marble_tweaks.sh
+
       - name: Requested feature status documentation test
         # README must cover every requested changelog item and mark unbundled
         # gaps honestly instead of overclaiming.

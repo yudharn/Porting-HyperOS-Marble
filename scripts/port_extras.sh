@@ -735,9 +735,11 @@ material_props() {
 
 # ------------------------------------------------------------------ Extra props (issue #9)
 # A conservative subset of the optional extra build.prop tweaks (from the
-# reference CraftyOS RC1.0 list): scheduler/affinity/minfree, perf HAL / input
-# boost, audio HIFI/offload, and the haptics flags. Off by default;
-# EXTRA_PROPS=true (or the workflow input extra_props) applies the whole subset.
+# reference CraftyOS RC1.0 list and Prop.txt): scheduler/affinity/minfree, perf
+# HAL / input boost, audio HIFI/offload/capabilities, media feature flags,
+# Bluetooth A2DP/codec/profile capabilities, lightweight UX/clipboard/IME/touch
+# props, and the haptics flags. Off by default; EXTRA_PROPS=true (or the
+# workflow input extra_props) applies the whole subset.
 # Deliberately NOT included, because they are flagged "not recommended" in issue
 # #9 or change a system limit/security/display behaviour:
 #   ro.control_privapp_permissions=log, debug.sf.hw, debug.egl.hw,
@@ -807,6 +809,117 @@ extra_props() {
         "sys.haptic.media=true"
         "sys.haptic.lowPowerMode=true"
         "sys.haptic.onetrack=true"
+        # reviewed safe additions from the reference Prop.txt: media/audio
+        # capabilities, HIFI/offload/decoder/spatial/USB audio
+        "audio.offload.disable=false"
+        "audio.deep_buffer.media=true"
+        "audio.safx.pbe.enabled=true"
+        "audio.safx.pbe.hd=true"
+        "persist.vendor.audio.hifi=true"
+        "persist.vendor.audio.hifi.mode=1"
+        "persist.vendor.audio.hifi.volume=1"
+        "persist.vendor.audio.hires=true"
+        "persist.vendor.audio.spk.stereo=1"
+        "persist.vendor.audio.spk.stereo.wide=1"
+        "persist.vendor.audio.spk.stereo.virtualizer=1"
+        "persist.vendor.audio.spk.surround.enable=1"
+        "persist.vendor.audio.spk.stage.width=5"
+        "persist.vendor.audio.spk.stage.depth=3"
+        "persist.vendor.audio.drc.enable=true"
+        "persist.vendor.audio.drc.mode=2"
+        "persist.vendor.audio.drc.boost=5"
+        "persist.vendor.audio.adaptive.drc=true"
+        "persist.vendor.audio.limiter.enable=false"
+        "persist.vendor.audio.noise.reduction=true"
+        "persist.vendor.audio.anti.distortion=true"
+        "persist.vendor.audio.hw.resample.quality=5"
+        "ro.audio.samplerate=192000"
+        "ro.vendor.audio.sdk.fluencetype=fluencepro"
+        "af.fast_track_multiplier=1"
+        "audio.offload.video=true"
+        "audio.offload.track.enable=true"
+        "audio.offload.pcm.32bit.enable=true"
+        "aaudio.mmap_exclusive_policy=2"
+        "aaudio.hw_burst_min_usec=2000"
+        "ro.audio.flinger_standby_time_ms=3000"
+        "ro.audio.monitorRotation=true"
+        "audio.offload.min.duration.secs=15"
+        "ro.audio.spatializer_enabled=true"
+        "vendor.audio.hal.output.suspend.supported=false"
+        "vendor.audio.flac.sw.decoder.24bit=true"
+        "vendor.audio.use.sw.alac.decoder=true"
+        "vendor.audio.use.sw.ape.decoder=true"
+        "vendor.audio.offload.multiaac.enable=true"
+        "vendor.audio.volume.headset.gain.depcal=true"
+        "audio.sys.offload.pstimeout.secs=3"
+        "ro.vendor.audio.feature.spatial=7"
+        "ro.vendor.audio.aiasst.support=true"
+        "ro.vendor.audio.sfx.earadj=true"
+        "ro.vendor.audio.sfx.scenario=true"
+        "ro.vendor.audio.voice.change.support=true"
+        "ro.vendor.audio.spk.stereo=true"
+        "ro.vendor.audio.voice.change.youme.support=true"
+        "ro.vendor.audio.fweffect=true"
+        "vendor.audio.feature.a2dp_offload.enable=true"
+        "vendor.audio.usb.perio=2000"
+        "vendor.audio.usb.out.period_us=2000"
+        "vendor.audio.usb.out.period_count=2"
+        "ro.vendor.audio.ear.scan.support=true"
+        "persist.vendor.audio.sys.a2h_delay_for_a2dp=50"
+        "ro.vendor.audio.btsamplerate.adaptive=true"
+        "vendor.media.audiohal.btwbs=true"
+        # media feature flags
+        "ro.vendor.media.video.frc.support=true"
+        "ro.vendor.media.video.vpp.support=true"
+        # Bluetooth A2DP/codec/profile capabilities
+        "persist.bluetooth.a2dp_ldac.default_quality_mode=0"
+        "persist.bluetooth.opus.enabled=true"
+        "persist.bluetooth.sbc_hd_higher_bitrate=1"
+        "ro.bluetooth.a2dp_offload.supported=true"
+        "persist.bluetooth.a2dp_offload.cap=sbc-aac-aptx-aptxhd-ldac-lhdc"
+        "persist.vendor.btstack.a2dp_offload_cap=sbc-aac-aptx-aptxhd-ldac-lhdc"
+        "persist.bluetooth.a2dp.sink.enabled=true"
+        "persist.vendor.bt.aac_frm_ctl.enabled=true"
+        "persist.vendor.bt.aac_vbr_frm_ctl.enabled=true"
+        "bluetooth.profile.a2dp.source.enabled=true"
+        "bluetooth.profile.bap.broadcast.assist.enabled=true"
+        "bluetooth.profile.bap.broadcast.source.enabled=true"
+        "bluetooth.profile.bap.unicast.client.enabled=true"
+        "bluetooth.profile.ccp.server.enabled=true"
+        "bluetooth.profile.csip.set_coordinator.enabled=true"
+        "bluetooth.profile.hap.client.enabled=true"
+        "bluetooth.profile.mcp.server.enabled=true"
+        "bluetooth.profile.vcp.controller.enabled=true"
+        "persist.bluetooth.a2dp_aac_abr.enable=false"
+        "persist.bluetooth.bluetooth_audio_hal.disabled=false"
+        "persist.bluetooth.dualconnection.supported=true"
+        "persist.bt.a2dp.aac_disable=false"
+        "persist.bt.a2dp.aptx_hd_disable=false"
+        "persist.bt.power.down=false"
+        "persist.bt.sbc_hd_enabled=1"
+        "persist.service.btui.use_aptx=1"
+        "persist.sys.fflag.override.settings_bluetooth_hearing_aid=true"
+        "persist.vendor.bt.a2dp.aac_whitelist=false"
+        "persist.vendor.bt.splita2dp.44_1_war=true"
+        "persist.vendor.qcom.bluetooth.aac_frm_ctl.enabled=true"
+        "persist.vendor.qcom.bluetooth.aac_vbr_ctl.enabled=true"
+        "persist.vendor.qcom.bluetooth.aptxadaptiver2_1_support=true"
+        "persist.vendor.qcom.bluetooth.dualmode_transport_support=true"
+        "persist.vendor.qcom.bluetooth.enable.swb=true"
+        "persist.vendor.qcom.bluetooth.enable.swbpm=true"
+        "persist.vendor.qcom.bluetooth.lossless_aptx_adaptive_le.enabled=true"
+        "ro.vendor.bluetooth.csip_qti=true"
+        "persist.bluetooth.a2dp_aac.vbr_supported=true"
+        "persist.vendor.qcom.bluetooth.aptxadaptiver2_2_support=true"
+        # lightweight UX / clipboard / IME / touch props
+        "persist.sys.dalvik.multithread=true"
+        "ro.miui.support_super_clipboard=true"
+        "view.scroll_friction=0.007"
+        "persist.sys.support_super_clipboard=1"
+        "persist.sys.scrollingcache=disabled"
+        "touch.orientationAware=1"
+        "persist.sys.dalvik.hyperthreading=true"
+        "ro.miui.support_miui_ime_bottom=1"
     )
     for kv in "${props[@]}"; do
         k=${kv%%=*}; v=${kv#*=}
@@ -823,7 +936,7 @@ extra_props() {
         n=$((n + 1))
     done
     ok "extra props: $n applied (EXTRA_PROPS=$EXTRA_PROPS)"
-    log "extra props: not included (not recommended or risky in issue #9): privapp=log, debug.*, thermal limit, density 440, hibernate/fast poweron, dpps, display cwb/svi/color mode, ubwc, safemedia bypass, surface_flinger timers, branding"
+    log "extra props: not included (not recommended or risky in issue #9 or Prop.txt): privapp=log, debug.*, logging/telemetry, thermal limit, density, hibernate/fast poweron, dpps, display/HDR/blur/GPU/UI tuning, ubwc, safemedia bypass, absolute-volume overrides, surface_flinger timers, empty Gboard themes, branding"
 }
 
 # ------------------------------------------------------------------ AI key entry (issue #6)

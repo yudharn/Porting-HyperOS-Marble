@@ -5,10 +5,10 @@
 # default debloat list: Switch Access, MIUIAccessibility, Gallery + Global
 # Calendar, IR Remote and Play Store. TalkBack, Mi Share, Joyose, Google TV
 # and Mi Home were explicitly requested for removal, so they must be gone
-# even though older lists kept them. The donor NFC apps must stay, since NFC
-# is not removed. The old donor AppVault folder is removed before the bundled
-# patched AppVault is installed by default_apps_install (covered by
-# tests/test_default_apps.sh).
+# even though older lists kept them. The donor NFC apps are removed and the
+# base NQNfcNci app replaces them (covered by tests/test_nfc_from_base.sh).
+# The old donor AppVault folder is removed before the bundled patched AppVault
+# is installed by default_apps_install (covered by tests/test_default_apps.sh).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -39,11 +39,8 @@ debloat_tokens | grep '^!' | sort -u > "$work/keep_tokens"
 
 # --- token-level checks: requested removals present, remaining keep entries present
 for pkg in com.google.android.videos com.xiaomi.smarthome com.google.android.marvin.talkback \
-           com.miui.mishare.connectivity MiShare com.xiaomi.joyose; do
+           com.miui.mishare.connectivity MiShare com.xiaomi.joyose XMNfcNci Nfc_st; do
     check "removed by request: $pkg" grep -qxF "$pkg" "$work/remove_tokens"
-done
-for nfc in XMNfcNci Nfc_st; do
-    check "not removed: $nfc" absent "$nfc" "$work/remove_tokens"
 done
 for keep in com.google.android.accessibility.switchaccess \
             SwitchAccess com.miui.gallery \
@@ -120,8 +117,8 @@ check "Play Store kept" test -f "$P_FS/product/priv-app/Phonesky/Phonesky.apk"
 check "donor Joyose removed by request" test ! -e "$P_FS/product/app/Joyose/Joyose.apk"
 check "Google TV removed by request" test ! -e "$P_FS/product/app/Videos/Videos.apk"
 check "Mi Home removed by request" test ! -e "$P_FS/product/app/MiHome/MiHome.apk"
-check "donor XMNfcNci NFC app kept" test -f "$P_FS/product/pangu/system/app/XMNfcNci/XMNfcNci.apk"
-check "donor Nfc_st NFC app kept" test -f "$P_FS/product/pangu/system/app/Nfc_st/Nfc_st.apk"
+check "donor XMNfcNci NFC app removed" test ! -e "$P_FS/product/pangu/system/app/XMNfcNci"
+check "donor Nfc_st NFC app removed" test ! -e "$P_FS/product/pangu/system/app/Nfc_st"
 check "old donor AppVault removed before patched install" test ! -e "$P_FS/product/priv-app/PersonalAssistant"
 check "unwanted Notes still debloated" test ! -e "$P_FS/product/data-app/MIUINotes"
 check "unwanted Compass still debloated" test ! -e "$P_FS/product/app/MiuiCompass"

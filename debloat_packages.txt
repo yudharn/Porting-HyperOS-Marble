@@ -135,6 +135,8 @@ LinkToWindows
 MiMover                                    | Mi Mover
 MiService                                  | Services & Feedback
 MiuiBugReport
+XMNfcNci                                   | NFC (donor Xiaomi NCI app; base NQNfcNci replaces it)
+Nfc_st                                     | NFC service/stub (replaced by the base NQNfcNci app)
 MiuiCompass
 MiGalleryLockscreen                        | Wallpaper Carousel
 MiuiScanner

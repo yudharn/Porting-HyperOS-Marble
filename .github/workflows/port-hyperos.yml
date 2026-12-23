@@ -84,7 +84,7 @@ on:
           - "true"
           - "false"
       extra_props:
-        description: "Append the optional extra build.prop tweaks from issue #9 (safe subset only: scheduler/minfree, perf HAL/input boost, audio HIFI/offload, haptics; the not-recommended/risky props are never added): off = default | true = apply the safe subset"
+        description: "Append the optional extra build.prop tweaks from issue #9 and Prop.txt (safe subset only: scheduler/minfree, perf HAL/input boost, audio HIFI/offload/capabilities, media flags, Bluetooth codec/profile capabilities, lightweight UX props, haptics; debug/telemetry/thermal/density/display-HDR/security/volume-override/empty Gboard props are never added): off = default | true = apply the safe subset"
         required: false
         default: "off"
         type: choice

@@ -3,10 +3,11 @@
 #
 # Issue #9: optional extra build.prop tweaks (a safe subset of the reference
 # CraftyOS RC1.0 list). EXTRA_PROPS defaults to off, true applies the safe
-# subset (performance, perf HAL, audio, haptics) and never the
-# "not recommended"/risky props (privapp=log, debug.*, thermal limit,
-# density 440, hibernate/fast poweron, dpps, display cwb/svi/color mode, ubwc,
-# safemedia bypass, surface_flinger timers, identity/branding).
+# subset (performance, perf HAL, audio/media/Bluetooth capabilities, haptics,
+# lightweight UX props) and never the "not recommended"/risky props (privapp=log,
+# debug.*, logging/telemetry, thermal limit, density, hibernate/fast poweron,
+# dpps, display/HDR/blur/GPU/UI tuning, ubwc, safemedia bypass, absolute-volume
+# overrides, surface_flinger timers, empty Gboard themes, identity/branding).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -100,7 +101,18 @@ check "kept existing aaudio value corrected" test "$(get_prop "$work/on/base/ven
 check "unrelated product prop kept" grep -q '^ro.product.test=1$' "$work/on/product/etc/build.prop"
 check "unrelated vendor prop kept" grep -q '^ro.vendor.vendor_test=1$' "$work/on/base/vendor/build.prop"
 check "unrelated odm prop kept" grep -q '^ro.odm.odm_test=1$' "$work/on/base/odm/etc/build.prop"
-check "applied count logged" grep -q 'extra props: 42 applied' "$work/on.out"
+check "reviewed Prop.txt audio prop applied (product)" test "$(get_prop "$work/on/product/etc/build.prop" ro.audio.spatializer_enabled)" = true
+check "reviewed Prop.txt audio prop applied (vendor)" test "$(get_prop "$work/on/base/vendor/build.prop" persist.vendor.audio.hifi)" = true
+check "reviewed Prop.txt offload prop applied (product)" test "$(get_prop "$work/on/product/etc/build.prop" audio.offload.disable)" = false
+check "reviewed Prop.txt media flag applied" test "$(get_prop "$work/on/base/vendor/build.prop" ro.vendor.media.video.frc.support)" = true
+check "reviewed Prop.txt Bluetooth profile applied" test "$(get_prop "$work/on/product/etc/build.prop" bluetooth.profile.a2dp.source.enabled)" = true
+check "reviewed Prop.txt Bluetooth vendor capability applied" test "$(get_prop "$work/on/base/vendor/build.prop" persist.vendor.btstack.a2dp_offload_cap)" = sbc-aac-aptx-aptxhd-ldac-lhdc
+check "reviewed Prop.txt USB audio prop applied" test "$(get_prop "$work/on/base/vendor/build.prop" vendor.audio.usb.perio)" = 2000
+check "reviewed Prop.txt UX prop applied" test "$(get_prop "$work/on/product/etc/build.prop" view.scroll_friction)" = 0.007
+check "reviewed Prop.txt dalvik prop applied" test "$(get_prop "$work/on/product/etc/build.prop" persist.sys.dalvik.multithread)" = true
+check "existing audio surround boost value preserved" test "$(get_prop "$work/on/base/vendor/build.prop" ro.vendor.audio.speaker.surround.boost)" = 110
+check "existing offload gapless value preserved" test "$(get_prop "$work/on/product/etc/build.prop" audio.offload.gapless.enabled)" = false
+check "applied count logged" grep -q 'extra props: 148 applied' "$work/on.out"
 check "excluded props described in log" grep -q 'not included (not recommended or risky' "$work/on.out"
 
 # D: the not-recommended / risky props are never written and keep their current values
@@ -113,7 +125,11 @@ for k in debug.sf.hw debug.egl.hw debug.hwui.use_hint_manager persist.sys.shutdo
          ro.vendor.display.cwb.supported ro.vendor.display.svi \
          vendor.display.enable_default_color_mode video.disable.ubwc audio.safemedia.bypass \
          ro.surface_flinger.set_idle_timer_ms ro.surface_flinger.set_display_power_timer_ms \
-         ro.product.mod_device ro.mi.xms.version.incremental ro.miui.build.region; do
+         ro.product.mod_device ro.mi.xms.version.incremental ro.miui.build.region \
+         debug.config.media.video.frc.support persist.sys.hdr_enabled \
+         ro.vendor.display.hdr.enabled persist.sys.background_blur_supported \
+         persist.vendor.audio.safe.volume ro.config.nocheckin dalvik.vm.checkjni \
+         ro.com.google.ime.theme_id; do
     check "excluded prop absent: $k" bash -c "! grep -qE '^${k//./\\.}=' '$work/on/product/etc/build.prop' '$work/on/system/system/build.prop' '$work/on/base/vendor/build.prop' '$work/on/base/odm/etc/build.prop'"
 done
 

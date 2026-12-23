@@ -156,7 +156,7 @@ A few things are done this way on purpose:
 | `shared_lib_fix` | Android 17's strict `multiArch` ABI check rejects a donor APK that declares `multiArch=true` but only ships 64-bit native libs on the 64-32 marble target. Such an APK (e.g. `com.xiaomi.continuity.sdkapp`) is not scanned, so packages that require its shared library lose all their libraries (`com.android.phone` then crashes on `ExtTelephonyManager`). `auto` (default) adds a legacy `<library>` mapping for API 37+ donors, `true` always, `false` off |
 | `iorapd` | `persist.sys.stability.PrereadEnable` in the donor product props. `auto` (default) forces it to `false` for Android 17 donors because `iorapd` needs `/dev/iorap_dev`, which the marble 5.10 kernel does not provide (otherwise it crash-loops every ~5 s). `keep` keeps the donor value, `off` forces `false` for any donor |
 | `material_props` | HyperOS 4 **Advanced textures** / **Visual style** props (`persist.sys.background_blur_*`, `bionic_material`). `auto` (default) sets them for Android 16+ donors when the base vendor supports background blur, `true` always, `false` off |
-| `extra_props` | optional extra props from issue #9 (safe subset of the reference CraftyOS RC1.0 list): `off` (default) keeps them out, `true` applies the safe subset (scheduler/minfree, perf HAL/input boost, audio HIFI/offload, haptics). Props marked not recommended or risky are never added |
+| `extra_props` | optional extra props from issue #9 (safe subset of the reference CraftyOS RC1.0 list and reviewed safe props from `Prop.txt`): `off` (default) keeps them out, `true` applies the safe subset (scheduler/minfree, perf HAL/input boost, audio HIFI/offload/capabilities, media feature flags, Bluetooth A2DP/codec/profile capabilities, lightweight UX/clipboard/IME/touch props, haptics). Props marked not recommended or risky (debug.*, logging/telemetry, thermal limit, density, display/HDR/blur/GPU/UI tuning, security/privapp, absolute-volume overrides, empty Gboard themes) are never added |
 | `boot_img` | `true` = use the Melt-Rebase boot.img from its release URL (kernel 5.10.276, rebuilt by Yudharn, `epoll_pwait2` backported). `false` (default) = stock marble kernel from the base ROM, the safest choice for a first flash. `BOOT_IMG` can still be set to another boot.img URL/path via the environment |
 | `camera_apk_url` | `MiuiCamera` APK to install. The default replaces the donor camera with a working one. Empty = keep the camera from the base/donor |
 | `gallery_apk_url` | `MiuiGallery` APK to install. Empty = HyperOS 4 donors use the project's default Gallery (`GALLERY_OS4_APK`), older donors keep the donor Gallery |
@@ -393,7 +393,7 @@ The same logcat review lists problems that a port-time script cannot fix safely.
 
 ### Optional extra prop tweaks
 
-The reference CraftyOS RC1.0 port appends a long list of extra props to `product/etc/build.prop` and `vendor/build.prop`. Issue #9 lists them, including several marked "not recommended" or carrying real trade-offs. This build keeps a **safe subset** behind an opt-in switch, `EXTRA_PROPS` (workflow input `extra_props`), which defaults to `off`:
+The reference CraftyOS RC1.0 port appends a long list of extra props to `product/etc/build.prop` and `vendor/build.prop`. Issue #9 lists them, including several marked "not recommended" or carrying real trade-offs, and the reference `Prop.txt` adds more. This build keeps a **safe subset** behind an opt-in switch, `EXTRA_PROPS` (workflow input `extra_props`), which defaults to `off`. The switch writes 148 props: the original 42 plus 106 reviewed safe additions (audio/offload/decoder/spatial/USB audio, media FRC/VPP flags, Bluetooth A2DP/codec/profile capabilities and lightweight UX/clipboard/IME/touch props). Existing values such as `ro.vendor.audio.speaker.surround.boost=110`, `audio.offload.gapless.enabled=false` and `aaudio.mmap_policy=2` are preserved. It never writes `debug.*`, logging/telemetry, thermal-limit, density, security/privapp, display/HDR/blur/GPU/UI tuning, absolute-volume overrides, empty Gboard theme props or branding props:
 
 ```bash
 EXTRA_PROPS=true ./scripts/port.sh ...   # workflow: extra_props = true
@@ -507,8 +507,9 @@ Some apps are removed through `debloat_packages.txt`, so a few things are on you
 - **Browser:** Xiaomi's browser is on the debloat list, so Chrome is added from `CHROME_APK` when the donor has no browser. If the build log says Chrome was skipped (Trichrome version mismatch, or no source), there is no browser at all, so have a browser APK ready.
 - **Gallery, Editor and Camera:** the camera is replaced by default and HyperOS 4 donors get the project's default Gallery; HyperOS 3 and older donors keep theirs. `MEDIAEDITOR_APK_URL` (workflow `env:`, empty because the dispatch form is capped at 25 inputs) is empty, so the Editor is gone. Fill the inputs to replace those apps too. Whether those versions run well on marble is only known after flashing. Set an input to `""` to keep the donor's (or the base's) app instead.
 - **Google apps:** whatever the donor ships stays. xiaomi.eu donors come with Play Store and Play Services, official Chinese OTAs usually don't. The build log lists them under `Google:`.
-- **NFC:** not removed. Nothing in `debloat_packages.txt` touches it. If you want it gone, add the NFC app to that list.
-- **Other things that are gone:** Print, SIM Toolkit, the QR Scanner, Find Device, the Downloads app UI (the download provider stays), Notes, Music, Sound Recorder, Compass, Health, TalkBack, Mi Share, Joyose, Google TV and Mi Home. Switch Access, Gallery, Global Calendar, the IR app and Play Store are kept (see **Requested features and current status**). `debloat_packages.txt` is the full list, and the build log shows what was actually removed.
+- **NFC:** the donor `XMNfcNci` and `Nfc_st` apps are removed by `debloat_packages.txt`; the base marble `NQNfcNci` app (`com.android.nfc`) is copied from the base product tree (`product/pangu/system/app/NQNfcNci`, recursive fallback under `product/`) to match the marble SN100 NFC controller. If the base lookup finds no `NQNfcNci`, the build warns instead of silently keeping a mismatched donor stack.
+- **Device runtime tweaks:** the vendor init integration applies the thermal `sconfig`/block-scheduler snippet at boot in a dedicated vendor SELinux domain (`marble_tweaks`) and disables the telemetry packages with `pm disable-user` in the shell domain; absent sysfs nodes or packages are tolerated.
+- **Other things that are gone:** Print, SIM Toolkit, the QR Scanner, Find Device, the Downloads app UI (the download provider stays), Notes, Music, Sound Recorder, Compass, Health, TalkBack, Mi Share, Joyose, Google TV, Mi Home and the donor NFC stack. Switch Access, Gallery, Global Calendar, the IR app and Play Store are kept (see **Requested features and current status**). `debloat_packages.txt` is the full list, and the build log shows what was actually removed.
 
 ## Tweaking the debloat list
 
@@ -534,9 +535,12 @@ The `devices/marble/` folder holds files that get copied over the ROM before it'
 devices/marble/product/etc/device_features/   marble.xml, marblein.xml
 devices/marble/product/etc/displayconfig/     display & brightness config
 devices/marble/vendor/bin/hw/                 vibrator-bridge (AIDL IVibrator/default bridge),
-                                              ir-bridge (AIDL IConsumerIr/default service)
-devices/marble/vendor/etc/init/               vibrator-bridge.rc, ir-bridge.rc
-devices/marble/vendor/etc/vintf/manifest/     vibrator-bridge.xml, ir-bridge.xml
+                                              ir-bridge (AIDL IConsumerIr/default service),
+                                              micharge-bridge (AIDL IMiCharge/default bridge)
+devices/marble/vendor/etc/init/               vibrator-bridge.rc, ir-bridge.rc,
+                                              micharge-bridge.rc, marble-tweaks.rc
+devices/marble/vendor/etc/                    marble-tweaks.sh, marble-tweaks-pm.sh (device runtime tweaks)
+devices/marble/vendor/etc/vintf/manifest/     vibrator-bridge.xml, ir-bridge.xml, micharge-bridge.xml
 devices/marble/vendor/etc/                    mdss_dsi_m16t_36_02_0a_dsc_vid_mi.xml,
                                               mdss_dsi_m16t_36_0d_0b_dsc_vid_mi.xml
                                               (1000NitsUnlock brightness patch)
@@ -604,6 +608,7 @@ scripts/ir_bridge.cpp                own vendor AIDL IConsumerIr/default service
 scripts/build_ir_bridge.sh           builds devices/marble/vendor/bin/hw/ir-bridge with the Android NDK
 scripts/ir_bridge_fix.py             labels the IR bridge files and updates runtime vendor_file_contexts (issue #1)
 scripts/nits_unlock_fix.py           verifies and labels the 1000NitsUnlock marble vendor panel XMLs
+scripts/marble_tweaks_fix.py         labels the device runtime tweak script/rc, adds the marble_tweaks SELinux domain/rules and drops stale precompiled policies
 scripts/hw_codec_fix.py              HWCodecFix v1.7: ranks hardware codecs first, creates every discovered vendor codec XML variant(s) and labels them
 tests/test_arch64_sync.sh            regression test for the arch64 base/port config path matching
 tests/test_arch64_runtime.sh         regression test for the 32-bit runtime overlay (linker + libs as real files)
@@ -629,6 +634,8 @@ tests/test_vendor_hal_note.sh         regression test for the AIDL-vs-HIDL warni
 tests/test_vibrator_bridge.sh         regression test for the vibrator bridge, VINTF fragment merge, labels, CIL rule and stale policy removal
 tests/test_ir_bridge.sh               regression test for the IR bridge files, labels and runtime file_contexts (issue #1)
 tests/test_nits_unlock.sh             regression test for the 1000NitsUnlock marble panel XMLs, value checks and labels
+tests/test_nfc_from_base.sh           regression test for copying the base NQNfcNci NFC app before donor NFC debloat
+tests/test_marble_tweaks.sh           regression test for the device runtime tweak scripts, init rc services, labels, SELinux CIL rules and stale policy removal
 tests/test_hw_codec_fix.sh            regression test for the HWCodecFix codec ranking, donor variant discovery, labels and fail-loud checks
 tests/test_cpulevel_preserve.sh       regression test for keeping the donor cpulevel/gpulevel props through prop_merge/props_effective
 tests/test_ydos_branding.sh           regression test for the always-on HyperYDOS logo overlay
