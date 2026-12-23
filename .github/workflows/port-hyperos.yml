@@ -84,13 +84,14 @@ on:
           - "true"
           - "false"
       extra_props:
-        description: "Append the optional extra build.prop tweaks from issue #9 and Prop.txt (safe subset only: scheduler/minfree, perf HAL/input boost, audio HIFI/offload/capabilities, media flags, Bluetooth codec/profile capabilities, lightweight UX props, haptics; debug (except the requested SkiaGL render props)/telemetry/thermal/density/display-HDR/security/volume-override/empty Gboard props are never added): off = default | true = apply the safe subset"
+        description: "Append the optional extra build.prop tweaks from issue #9 and Prop.txt and enable the device runtime tweaks: off = default (nothing applied, runtime tweaks inactive) | true = apply the safe subset (150 props: scheduler/minfree, perf HAL/input boost, audio HIFI/offload/capabilities, media flags, Bluetooth codec/profile capabilities, lightweight UX props, haptics, requested SkiaGL render props) + runtime tweaks | all = true plus every remaining Prop.txt prop (268 total) except logging/telemetry props"
         required: false
         default: "off"
         type: choice
         options:
           - "off"
           - "true"
+          - "all"
       lunaris_dolby:
         description: "Lunaris Dolby Atmos (default off)"
         required: false
