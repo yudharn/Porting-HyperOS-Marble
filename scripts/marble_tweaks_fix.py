@@ -19,7 +19,11 @@ drops the stale precompiled policy so init compiles the updated CIL.
 marble-tweaks-pm.sh runs in the shell domain (seclabel): the package manager is
 reachable from an appdomain, while the shell may not write sysfs.
 
-Usage: marble_tweaks_fix.py <base_fs_root>
+The thermal node (/sys/class/thermal/thermal_message/sconfig) may be labeled
+sysfs_thermal. Rules for that type are added only when a policy CIL declares it,
+so an unknown type can never break the policy compile.
+
+Usage: marble_tweaks_fix.py <base_fs_root> [port_fs_root]
 """
 import glob
 import os
@@ -74,6 +78,24 @@ CIL_BLOCK = [
 for _t in SYSFS_TYPES:
     CIL_BLOCK.append("(allow marble_tweaks %s (file (open read getattr setattr write)))" % _t)
     CIL_BLOCK.append("(allow marble_tweaks %s (dir (search open read getattr)))" % _t)
+
+
+THERMAL_BLOCK = [
+    "(allow marble_tweaks sysfs_thermal (file (open read getattr setattr write)))",
+    "(allow marble_tweaks sysfs_thermal (dir (search open read getattr)))",
+    "(allow marble_tweaks sysfs_thermal (lnk_file (read getattr open)))",
+]
+THERMAL_DECL = re.compile(r"^\(type\s+sysfs_thermal\s*\)", re.MULTILINE)
+
+
+def thermal_declared(roots):
+    for root in roots:
+        for sub in ("system/system/etc/selinux", "system_ext/etc/selinux",
+                    "vendor/etc/selinux"):
+            for path in glob.glob(os.path.join(root, sub, "*.cil")):
+                if THERMAL_DECL.search(read_text(path)):
+                    return True
+    return False
 
 
 def escape(key):
@@ -159,12 +181,17 @@ def update_runtime_file_contexts(root):
     return changed
 
 
-def update_policy(root):
+def update_policy(root, port_root=None):
     path = os.path.join(root, "vendor", "etc", "selinux", "vendor_sepolicy.cil")
     if not os.path.isfile(path):
         raise SystemExit("marble-tweaks: vendor/etc/selinux/vendor_sepolicy.cil missing")
     text = read_text(path)
-    missing = [rule for rule in CIL_BLOCK if rule not in text]
+    rules = list(CIL_BLOCK)
+    if thermal_declared([r for r in (root, port_root) if r]):
+        rules += THERMAL_BLOCK
+    else:
+        print("marble-tweaks: sysfs_thermal not declared in the policy, thermal rules omitted")
+    missing = [rule for rule in rules if rule not in text]
     changed = []
     if missing:
         if text and not text.endswith("\n"):
@@ -184,7 +211,7 @@ def update_policy(root):
 
 
 def main(argv):
-    if len(argv) != 2:
+    if len(argv) not in (2, 3):
         print(__doc__, file=sys.stderr)
         return 2
     root = argv[1]
@@ -198,7 +225,7 @@ def main(argv):
     changed += update_fs_config(root)
     changed += update_file_contexts(root)
     changed += update_runtime_file_contexts(root)
-    changed += update_policy(root)
+    changed += update_policy(root, argv[2] if len(argv) == 3 else None)
     for line in changed:
         print("marble-tweaks: " + line)
     if not changed:

@@ -17,6 +17,7 @@ die()  { printf 'DIE %s\n' "$*"; exit 1; }
 
 eval "$(sed -n '/^nfc_from_base()/,/^}/p' "$repo/scripts/port.sh")"
 base_privapp_perms() { :; }
+DEBLOAT_KEEP=""
 # shellcheck disable=SC2034
 DEBLOAT_PACKAGES_FILE="$repo/debloat_packages.txt"
 
@@ -48,9 +49,16 @@ check "fallback NFC copied" test "$(cat "$work/p2/product/other/system/app/NQNfc
 mkdir -p "$work/p3/product/pangu/system/app/NQNfcNci"
 printf 'donor-nfc' > "$work/p3/product/pangu/system/app/NQNfcNci/NQNfcNci.apk"
 mkdir -p "$work/b3/product/app"
+DEBLOAT_KEEP="Other"
 B_FS="$work/b3" P_FS="$work/p3" nfc_from_base > "$work/p3.out" 2>&1
 check "missing base NFC warns" grep -q 'WARN NFC: base has no' "$work/p3.out"
 check "missing base NFC keeps donor NQNfcNci" test -f "$work/p3/product/pangu/system/app/NQNfcNci/NQNfcNci.apk"
+
+check "missing base NFC keeps donor XMNfcNci/Nfc_st" \
+    test "$DEBLOAT_KEEP" = "Other XMNfcNci Nfc_st"
+DEBLOAT_KEEP=""
+B_FS="$work/b1" P_FS="$work/p1" nfc_from_base > /dev/null 2>&1
+check "base NFC present: donor apps stay on the debloat list" test -z "$DEBLOAT_KEEP"
 
 # 4) patch_port_resources calls nfc_from_base before debloat_packages
 python3 - "$repo/scripts/port.sh" <<'PY'

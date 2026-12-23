@@ -34,6 +34,11 @@ check "tweaks script writes profile 0" \
     grep -q 'echo 0 > "$sconfig"' "$dev/etc/marble-tweaks.sh"
 check "tweaks script sets mq-deadline" \
     grep -q 'echo mq-deadline > "$queue"' "$dev/etc/marble-tweaks.sh"
+check "tweaks script only sets offered schedulers" \
+    grep -q 'grep -q mq-deadline "$queue"' "$dev/etc/marble-tweaks.sh"
+check "tweaks script verifies the thermal write" \
+    grep -q '\[ "$(cat "$sconfig"' "$dev/etc/marble-tweaks.sh"
+check "tweaks script reports failures" grep -q 'exit $rc' "$dev/etc/marble-tweaks.sh"
 check "tweaks script tolerates missing entries" \
     grep -q '\[ -f "$queue" \] || continue' "$dev/etc/marble-tweaks.sh"
 check "pm script uses disable-user" \
@@ -50,7 +55,7 @@ mkdir -p "$work/sys/class/thermal/thermal_message" "$work/sys/block/sda/queue" \
          "$work/sys/block/dm-0/queue"
 printf '9\n' > "$work/sys/class/thermal/thermal_message/sconfig"
 chmod 0644 "$work/sys/class/thermal/thermal_message/sconfig"
-printf 'none\n' > "$work/sys/block/sda/queue/scheduler"
+printf '[none] mq-deadline kyber bfq\n' > "$work/sys/block/sda/queue/scheduler"
 printf 'none\n' > "$work/sys/block/dm-0/queue/scheduler"
 sh "$dev/etc/marble-tweaks.sh" "$work/sys"
 check "thermal sconfig is world writable" test "$(stat -c %a "$work/sys/class/thermal/thermal_message/sconfig")" = 666
@@ -58,8 +63,8 @@ check "thermal sconfig set to profile 0" \
     test "$(cat "$work/sys/class/thermal/thermal_message/sconfig")" = 0
 check "sda scheduler is mq-deadline" \
     test "$(cat "$work/sys/block/sda/queue/scheduler")" = mq-deadline
-check "dm-0 scheduler is mq-deadline" \
-    test "$(cat "$work/sys/block/dm-0/queue/scheduler")" = mq-deadline
+check "dm-0 without mq-deadline is left alone" \
+    test "$(cat "$work/sys/block/dm-0/queue/scheduler")" = none
 mkdir -p "$work/empty"
 check "missing sysfs nodes are a no-op" sh "$dev/etc/marble-tweaks.sh" "$work/empty"
 
@@ -122,6 +127,20 @@ check "CIL allows the sysfs write" \
     grep -qx '(allow marble_tweaks sysfs (file (open read getattr setattr write)))' "$cil"
 check "CIL allows the block sysfs write" \
     grep -qx '(allow marble_tweaks sysfs_devices_block (file (open read getattr setattr write)))' "$cil"
+check "no thermal rule when sysfs_thermal is undeclared" \
+    bash -c "! grep -q sysfs_thermal '$cil'"
+port="$work/port"; th="$work/th"
+mkdir -p "$port/system/system/etc/selinux"
+printf '(type sysfs_thermal)\n' > "$port/system/system/etc/selinux/plat_sepolicy.cil"
+cp -a "$root" "$th"
+python3 "$repo/scripts/marble_tweaks_fix.py" "$th" "$port" > "$work/th.out" 2>&1
+for rule in '(file (open read getattr setattr write))' '(dir (search open read getattr))' \
+            '(lnk_file (read getattr open))'; do
+    check "thermal rule $rule" \
+        grep -qxF "(allow marble_tweaks sysfs_thermal $rule)" "$th/vendor/etc/selinux/vendor_sepolicy.cil"
+done
+check "port.sh passes the port tree to the helper" \
+    grep -qF 'marble_tweaks_fix.py" "$B_FS" "$P_FS"' "$repo/scripts/port.sh"
 check "CIL allows chmod through toybox" \
     grep -qx '(allow marble_tweaks toolbox_exec (file (read open getattr map execute execute_no_trans)))' "$cil"
 check "precompiled policy removed so init compiles CIL" \
@@ -178,6 +197,8 @@ SCRIPT_DIR="$repo/scripts"
 DEVICE_FILES_DIR="$repo/devices/marble"
 # shellcheck disable=SC2034
 WORK="$work/work"; mkdir -p "$WORK"
+# shellcheck disable=SC2034
+P_FS="$work/port"
 
 gate="$work/gate-off"
 mkdir -p "$gate/vendor/etc/init"

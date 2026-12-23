@@ -1429,6 +1429,7 @@ app_from_base() {
 # NCI chip, while marble has the NXP SN100 controller. The base ROM ships the
 # matching com.android.nfc app in product/pangu/system/app/NQNfcNci, so copy
 # that over every donor NQNfcNci copy before debloat removes the donor apps.
+# Without a base copy the donor NFC apps are kept (added to DEBLOAT_KEEP).
 nfc_from_base() {
     local rel="" d p removed=0
     if [[ -d $B_FS/product/pangu/system/app/NQNfcNci ]]; then
@@ -1438,11 +1439,9 @@ nfc_from_base() {
         if [[ -n $d ]]; then rel=${d#"$B_FS"/}; fi
     fi
     if [[ -z $rel ]]; then
-        if find "$P_FS" -type d -name NQNfcNci -print -quit 2>/dev/null | grep -q .; then
-            warn "NFC: base has no product/.../NQNfcNci (searched product/pangu/system/app and product/), donor NQNfcNci kept; donor XMNfcNci/Nfc_st are debloated"
-        else
-            warn "NFC: base has no product/.../NQNfcNci (searched product/pangu/system/app and product/), no base NFC app added"
-        fi
+        # no replacement: protect the donor NFC apps from the debloat list
+        DEBLOAT_KEEP="${DEBLOAT_KEEP:+$DEBLOAT_KEEP }XMNfcNci Nfc_st"
+        warn "NFC: base has no product/.../NQNfcNci (searched product/pangu/system/app and product/), donor NFC apps kept"
         return 0
     fi
     while IFS= read -r -d '' p; do
@@ -1981,7 +1980,7 @@ marble_tweaks_fix() {
             log "marble-tweaks: skipped (EXTRA_PROPS=${EXTRA_PROPS:-off}; the runtime tweaks follow the extra props switch)"
             return 0 ;;
     esac
-    if ! python3 "$SCRIPT_DIR/marble_tweaks_fix.py" "$B_FS" > "$logf" 2>&1; then
+    if ! python3 "$SCRIPT_DIR/marble_tweaks_fix.py" "$B_FS" "$P_FS" > "$logf" 2>&1; then
         cat "$logf" >&2
         die "marble-tweaks: cannot label/patch the vendor tree (do not flash this build)"
     fi

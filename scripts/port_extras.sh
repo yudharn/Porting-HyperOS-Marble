@@ -1322,12 +1322,33 @@ rom_branding() {
 #
 # MiuiVersionCard draws the title from drawable/xiaomi_os_logo* (vector XML, not a
 # string). The logo is replaced by a static RRO overlay (Settings.apk stays untouched,
-# platform signature stays). The version line is NOT touched: HyperOS 4 shows
-# ro.miui.cust_incremental as the OS version, so writing "By Yudharn" there replaced
-# the real version ("Versi OS: ByYudharn.D02").
+# platform signature stays). HyperOS 4 shows ro.miui.cust_incremental as the OS
+# version line: the optional rom_version suffix is APPENDED to it (never replaced, so
+# the real OS version stays visible). The old "By Yudharn" write there replaced the
+# real version ("Versi OS: ByYudharn.D02").
 ydos_branding() {
-    local src out logf apk dir line
+    local src out logf apk dir line ver f v n=0
     local logo_ok=0
+
+    ver=${ROM_VERSION:-}
+    if [[ -n $ver ]]; then
+        if [[ $ver =~ ^[A-Za-z0-9._-]+$ ]]; then
+            while IFS= read -r -d '' f; do
+                v=$(get_prop "$f" ro.miui.cust_incremental)
+                [[ -n $v && $v != *" ($ver)" ]] || continue
+                set_prop "$f" ro.miui.cust_incremental "$v ($ver)"
+                log "YDOS branding: rom_version '$ver' appended to ro.miui.cust_incremental in ${f#"$P_FS"/}"
+                n=$((n + 1))
+            done < <(find "$P_FS" -type f -name '*build.prop' -print0 2>/dev/null)
+            if [[ $n -gt 0 ]]; then
+                ok "YDOS branding: rom_version '$ver' appended to the OS version line ($n file(s))"
+            else
+                log "YDOS branding: rom_version '$ver' set, no ro.miui.cust_incremental in the ported build.props"
+            fi
+        else
+            warn "YDOS branding: rom_version '$ver' is not filename-safe (letters, digits, . _ - only), not appended to the OS version line"
+        fi
+    fi
 
     rm -f "$P_FS/product/overlay/YdosSettingsOverlay.apk"
     apk=""

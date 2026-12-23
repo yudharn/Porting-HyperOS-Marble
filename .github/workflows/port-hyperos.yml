@@ -116,7 +116,7 @@ on:
         default: ""
         type: string
       rom_version:
-        description: "Optional version suffix for the output zip/artifact name, e.g. v1 -> HyperYDOS-v1_..._port_<date>.zip. Empty = no suffix"
+        description: "Optional version suffix for the output zip/artifact name and the About phone OS version line, e.g. v1 -> HyperYDOS-v1_..._port_<date>.zip and \"4.0.100.1 (v1)\" on About phone. Empty = no suffix"
         required: false
         default: ""
         type: string
