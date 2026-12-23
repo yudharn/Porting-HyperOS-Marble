@@ -197,3 +197,4 @@ product/data-app/MiMediaEditor
 !com.xiaomi.calendar                         | Global Calendar
 !MiuiCalendarGlobal                          | Global Calendar
 !com.duokan.phone.remotecontroller           | IR Remote
+!MiRemote                                    | IR Remote APK folder
