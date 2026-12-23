@@ -36,6 +36,7 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
 - **Fingerprint props (from [BaSO4X/marble_rom_build](https://github.com/BaSO4X/marble_rom_build)):** the donor fingerprint-on-display flags, coordinates and target area are stripped from the ported donor `system`, `system_ext`, `product` and `mi_ext` build.props, so marble's stock vendor fingerprint settings win.
 - **Device files:** `device_features`, `displayconfig`, the device overlays and MiuiCamera are taken from marble, not the donor (the camera is then replaced by the `camera_apk_url` input, see **Gallery, Editor and Camera from URL** below). The camera's privileged-permission allowlist from marble is copied along with it, otherwise system_server can refuse to boot.
 - **More pieces from marble** (the same list [toraidl/hyperos_port](https://github.com/toraidl/hyperos_port) uses): the framework, MIUI framework, Settings, biometric and telephony overlays, which carry the brightness range, camera cutout, rounded corners and fingerprint sensor position, plus the face unlock app. MiSound is kept from the donor (it is not in the default `REPLACE_FROM_BASE` list; add `misound` to that env to use the base one again).
+- **1000NitsUnlock (marble panel fix, always on):** the two `mdss_dsi_m16t_*_dsc_vid_mi.xml` panel XMLs from `1000NitsUnlock-v0.2.zip` (bubyldian) are bundled under `devices/marble/vendor/etc/` and copied over the base vendor tree, instead of shipping a Magisk module. `scripts/nits_unlock_fix.py` verifies the modded brightness limits (`maxBrightnessEnable=0`, `PanelMaxDbv=4095`, `ManualMaxBl=8191`, `maxBL=8191`, `typicalBrightness=500`, `startBrightness=408`, `brightnessStep=1.5`) and ensures both files get the `vendor_configs_file` `fs_config`/SELinux labels, including the runtime `vendor_file_contexts`. No Magisk or KernelSU module is needed on the phone.
 - **Hardware video codecs (HWCodecFix v1.7, always on):** a cross-version port replaces the donor vendor with marble's stock vendor, so the framework requested the donor's `ro.media.xml_variant.codecs` / `codecs_performance` XML variant(s) (for example `_canoe_sku3`, `_anorak`) in `/vendor/etc`, while marble ships `_ukee`, and video playback fell back to the software codecs. The build resolves the effective runtime properties across the base vendor/odm and donor `system`, `system_ext`, `product` and `mi_ext`, reads the donor's original vendor/odm XML variant names and scans donor binaries for enforced `_xxx_skuN` strings, applies the same fix as `HWCodecFix-v1.7.zip` directly to the vendor image: `c2.qti` hardware decoders get `rank="1"`, `c2.android` software video decoders get `rank="512"`, and every discovered `media_codecs<variant>.xml` plus `media_codecs_performance<variant>.xml` is created with the right fs_config/SELinux labels. No Magisk module or KernelSU is needed; see **Hardware video codecs (HWCodecFix v1.7)** below.
 - **GPU stability (from [BaSO4X/marble_rom_build](https://github.com/BaSO4X/marble_rom_build)):** KGSL preemption is disabled in the vendor post-boot script (desktop Vulkan contexts hang in the preemption ring buffer) and the Vulkan pipeline-cache SELinux rule is added when the policy declares its types. `DISPLAY_FRAME_UNLOCK=true` additionally pins SurfaceFlinger at 120 Hz (smoother, more battery).
 - **Base overlay patches (from BaSO4X/marble_rom_build):** after the base overlays are copied/merged, `MiuiFrameworkResOverlay.apk` gets `green_mountain_eyecare_version=4` (HyperOS 4 eye-care) and `AospFrameworkResOverlay.apk` points its credential provider string/arrays at `com.miui.passwords` when that package is installed. The stale `devices/marble/product/overlay/` copies are not used (see **marble-specific files**).
@@ -75,6 +76,8 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
       `com.google.android.packageinstaller` → `product/priv-app/GooglePackageInstaller` (shared privapp allowlist)
     - **AppVault:** `com.miui.personalassistant` → `product/priv-app/MIUIPersonalAssistantPhoneOS2NoBeta`
       (native libs + privapp allowlist)
+    - **Screenshot (Kashi):** `com.miui.screenshot` → `product/app/MIUIScreenshot` (native libs; extracted
+      from the HyperOS Screenshot Mod v1.1 module zip)
   Duplicate copies of the same package are dropped, native libs are extracted next to each APK, and for
   privileged apps a privapp-permissions allowlist is generated (plus the supplied XMLs are copied in).
   Not tested on a device yet.
@@ -111,10 +114,10 @@ supplied uploads, donor ROM or partial reference filesystem and is not silently 
 | Fixed IR Remote | **Partial:** the IR app (`com.duokan.phone.remotecontroller`) is kept when the donor ships it, but the marble base vendor exposes only HIDL IR while Android 16+ waits for AIDL, and no IR bridge/policy is bundled (see **IR blaster and vibration**); `hasIrEmitter()` stays false. |
 | Fixed Theme reset issue | **Partial:** the bundled Kashi Theme Manager is always installed over the donor app; no separate theme-reset patch is bundled and that bug was not device-tested. |
 | Fixed fingerprint delay | **Not implemented:** marble biometric/fingerprint overlays are taken from the base, but no fingerprint-delay prop or tweak exists in the available files; not claimed as fixed. |
-| Screenshot (Kashi) | **Not bundled:** both donor and reference `MIUIScreenshot.apk` copies are truncated/corrupt (no valid central directory/EOCD), so the Kashi Screenshot app is not shipped; the donor screenshot app is left in place. |
+| Screenshot (Kashi) | **Implemented:** the Kashi HyperOS Screenshot mod v1.1 (`com.miui.screenshot`, from the `HyperOS_ScreenshotV1.1@kashis_cringey_stuffs` module) is bundled as a valid APK under `prebuilts/default_apps/screenshot/MIUIScreenshot.apk` and always installed over the donor screenshot app with its native libs; the earlier corrupt copies are no longer used. |
 | Stock App Vault (patched) | **Implemented:** the bundled Kashi AppVault (`com.miui.personalassistant`) is always installed to `product/priv-app/MIUIPersonalAssistantPhoneOS2NoBeta` with its privapp allowlist; the old donor `PersonalAssistant` folder is removed first. |
 | Added VoLTE status bar icon | **Not implemented:** no VoLTE icon prop/overlay patch is bundled; carrier/IMS behavior comes from the donor and base telephony config. |
-| Added Extra Dim & corner radius overlay | **Partial:** marble's existing display/framework overlays are copied from the base (brightness, cutout, rounded corners), but no additional Extra Dim or corner-radius overlay is bundled. |
+| Added Extra Dim & corner radius overlay | **Partial:** marble's existing display/framework overlays are copied from the base (brightness, cutout, rounded corners), but no additional Extra Dim or corner-radius overlay is bundled. Separately, the 1000NitsUnlock v0.2 marble panel XML patch is included in the vendor image (see **1000NitsUnlock** above), which is a brightness-limit unlock, not an Extra Dim overlay. |
 | Enhanced Keyboard + Gboard (with iOS emojis) | **Partial:** Morphe Gboard is installed as the system keyboard by default (and becomes the default IME once Chinese keyboards are debloated). The Kashi Enhanced Keyboard module and iOS emoji resources are **not bundled**. |
 
 ## What's inside the zip
@@ -534,6 +537,9 @@ devices/marble/vendor/bin/hw/                 vibrator-bridge (AIDL IVibrator/de
                                               ir-bridge (AIDL IConsumerIr/default service)
 devices/marble/vendor/etc/init/               vibrator-bridge.rc, ir-bridge.rc
 devices/marble/vendor/etc/vintf/manifest/     vibrator-bridge.xml, ir-bridge.xml
+devices/marble/vendor/etc/                    mdss_dsi_m16t_36_02_0a_dsc_vid_mi.xml,
+                                              mdss_dsi_m16t_36_0d_0b_dsc_vid_mi.xml
+                                              (1000NitsUnlock brightness patch)
 ```
 
 These are copied after the files taken straight from the base ROM, so when the same file exists in both places, the one in this folder wins. If there's anything else you want forced to the marble version, just drop it in here using the same folder structure as in the ROM.
@@ -586,7 +592,7 @@ scripts/provision_pai_overlay.py     builds the ProvisionPaiFix static RRO from 
 scripts/port_arch64.sh               64-bit-only donor fixes on top of the 64-32 marble vendor (ARCH64_FIX) + experimental 32-bit runtime overlay (ARCH64_RUNTIME)
 scripts/port_gms.sh                  copies Play Services / GSF / Play Store from the base when the donor has none
 scripts/port_chrome.sh               installs Chrome when the donor has no browser (checks the Trichrome version)
-scripts/port_apps.sh                 installs default YouTube / YouTube Music / MIUISystemUIPlugin + default system APKs (launcher HyperOS 3/4, Security Center, Theme Manager, Package Installer, AppVault), the HyperOS 4 default Gallery, and replaces Gallery / Editor / Camera from links
+scripts/port_apps.sh                 installs default YouTube / YouTube Music / MIUISystemUIPlugin + default system APKs (launcher HyperOS 3/4, Security Center, Theme Manager, Package Installer, AppVault, Screenshot), the HyperOS 4 default Gallery, and replaces Gallery / Editor / Camera from links
 scripts/framework_sigpatch.py        build-time APK signature bypass patcher for framework.jar, services.jar and miui-services.jar (v4.2ApkProtectionRemove recipes, no Java at runtime)
 scripts/jar_smali_patch.py           patches SystemServerImpl in miui-services.jar (xiaomi.eu donors)
 scripts/device_features_unlock.py    turns on/sets features in device_features/*.xml (also single-file mode for mi_ext cust features)
@@ -597,6 +603,7 @@ scripts/vibrator_bridge_fix.py       labels the bridge, adds IVibrator/default t
 scripts/ir_bridge.cpp                own vendor AIDL IConsumerIr/default service over the stock consumerir.qcom.so module
 scripts/build_ir_bridge.sh           builds devices/marble/vendor/bin/hw/ir-bridge with the Android NDK
 scripts/ir_bridge_fix.py             labels the IR bridge files and updates runtime vendor_file_contexts (issue #1)
+scripts/nits_unlock_fix.py           verifies and labels the 1000NitsUnlock marble vendor panel XMLs
 scripts/hw_codec_fix.py              HWCodecFix v1.7: ranks hardware codecs first, creates every discovered vendor codec XML variant(s) and labels them
 tests/test_arch64_sync.sh            regression test for the arch64 base/port config path matching
 tests/test_arch64_runtime.sh         regression test for the 32-bit runtime overlay (linker + libs as real files)
@@ -621,6 +628,7 @@ tests/test_cellbroadcast.sh           regression test for copying the cell broad
 tests/test_vendor_hal_note.sh         regression test for the AIDL-vs-HIDL warnings (IR, vibrator)
 tests/test_vibrator_bridge.sh         regression test for the vibrator bridge, VINTF fragment merge, labels, CIL rule and stale policy removal
 tests/test_ir_bridge.sh               regression test for the IR bridge files, labels and runtime file_contexts (issue #1)
+tests/test_nits_unlock.sh             regression test for the 1000NitsUnlock marble panel XMLs, value checks and labels
 tests/test_hw_codec_fix.sh            regression test for the HWCodecFix codec ranking, donor variant discovery, labels and fail-loud checks
 tests/test_cpulevel_preserve.sh       regression test for keeping the donor cpulevel/gpulevel props through prop_merge/props_effective
 tests/test_ydos_branding.sh           regression test for the always-on HyperYDOS logo overlay
@@ -646,7 +654,7 @@ AGENTS.md                            instructions for AI agents in forks: the YD
 LICENSE.txt                          MIT + the YDOS branding condition (forks must keep the brand)
 prebuilts/MIUISystemUIPlugin/HyperOS3-MIUISystemUIPlugin.apk   bundled HyperOS 3 MIUISystemUIPlugin (credit: @kashis_cringey_stuffs and Mebey)
 prebuilts/MIUISystemUIPlugin/HyperOS4-MIUISystemUIPlugin.apk   bundled HyperOS 4 MIUISystemUIPlugin (credit: @kashis_cringey_stuffs and Mebey)
-prebuilts/default_apps/              default system APKs (launcher HyperOS 3/4, Security Center, Theme Manager, Package Installer, AppVault), all from @kashis_cringey_stuffs modules
+prebuilts/default_apps/              default system APKs (launcher HyperOS 3/4, Security Center, Theme Manager, Package Installer, AppVault, Screenshot), all from @kashis_cringey_stuffs modules
 prebuilts/lunaris_dolby/             Lunaris Dolby Atmos APK + privapp/hiddenapi allowlists (LUNARIS_DOLBY=off|true, default off)
 prebuilts/vndk/                     com.android.vndk.v32 APEX fallback for VNDK_FALLBACK_DIR
 tools/                       native marble tools from BaSO4X/marble_rom_build (AC-4 OMX, Bluetooth Audio AIDL bridge)
@@ -661,7 +669,8 @@ devices/marble/                      marble-specific files
 - [sekaiacg/erofs-utils](https://github.com/sekaiacg/erofs-utils) for extract.erofs
 - xiaomi.eu for the marble base ROM
 - @kashis_cringey_stuffs and Mebey for the MIUISystemUIPlugin APKs (HyperOS 3 and HyperOS 4)
-- @kashis_cringey_stuffs for the HyperOS 3/4 Launcher, Security Center, Theme Manager, Package Installer, AppVault modules and the v4.2ApkProtectionRemove (framework signature bypass) recipes
+- @kashis_cringey_stuffs for the HyperOS 3/4 Launcher, Screenshot (HyperOS Screenshot Mod v1.1), Security Center, Theme Manager, Package Installer, AppVault modules and the v4.2ApkProtectionRemove (framework signature bypass) recipes
+- bubyldian for 1000NitsUnlock v0.2 (marble brightness slider unlock)
 - Lunaris for the Dolby Atmos app (`org.lunaris.dolby`), taken from the reference CraftyOS build
 - @Kamilek655 for the reference CraftyOS build (Lunaris Dolby, the vibrator AIDL bridge design and the per-app thermal comparison)
 - BlueGradientHorizon for the open-source vibrator AIDL bridge (`scripts/vibrator_bridge.cpp`, Apache-2.0)

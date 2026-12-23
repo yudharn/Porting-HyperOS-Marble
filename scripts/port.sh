@@ -1927,6 +1927,27 @@ micharge_bridge_fix() {
     ok "micharge-bridge: vendor AIDL IMiCharge/default service included"
 }
 
+# 1000NitsUnlock marble panel fix (devices/marble/vendor/etc): the module's
+# two mdss_dsi XMLs are copied over the base vendor tree by apply_device_files;
+# this verifies the modded brightness values and labels both files. See
+# scripts/nits_unlock_fix.py.
+nits_unlock_fix() {
+    local f logf="$WORK/nits_unlock.log" line
+    for f in "$DEVICE_FILES_DIR/vendor/etc/mdss_dsi_m16t_36_02_0a_dsc_vid_mi.xml" \
+             "$DEVICE_FILES_DIR/vendor/etc/mdss_dsi_m16t_36_0d_0b_dsc_vid_mi.xml"; do
+        if [[ ! -f $f ]]; then
+            log "nits-unlock: $(basename "$f") missing, skipped"
+            return 0
+        fi
+    done
+    if ! python3 "$SCRIPT_DIR/nits_unlock_fix.py" "$B_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "nits-unlock: cannot apply/label the marble panel XMLs (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "nits-unlock: 1000NitsUnlock marble panel XMLs installed"
+}
+
 # GPU stability (from BaSO4X/marble_rom_build): disable KGSL preemption in the
 # vendor post-boot script and allow graphicsengine to read the hwservicemanager
 # property (Vulkan pipeline cache). The optional frame-limit props are written
@@ -2692,6 +2713,7 @@ main() {
     vibrator_bridge_fix  # label devices/marble/vendor vibrator bridge + add its vendor CIL rule (issue #4)
     ir_bridge_fix  # label devices/marble/vendor IR AIDL service (issue #1)
     micharge_bridge_fix  # label devices/marble/vendor AIDL IMiCharge bridge
+    nits_unlock_fix  # 1000NitsUnlock marble panel XMLs + labels
     qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
     cust_feature_resolve_fix  # A17 donor: allow app domains to find HyperOSCustFeatureResolve
     gpu_stability_fix  # KGSL preemption off + Vulkan property rule (optional 120 Hz frame-limit props)

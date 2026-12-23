@@ -44,7 +44,9 @@ check "README marks Revived Installer as not bundled" \
     grep -qiE 'Revived Installer.*(not bundled|not installed|not included)' "$readme"
 check "README marks Joyose Peace as not bundled" \
     grep -qiE 'Joyose Peace.*(not bundled|not applied|not implemented|not included)' "$readme"
-check "README marks Kashi Screenshot as unavailable" \
-    grep -qiE 'Screenshot.*(not bundled|not shipped|corrupt|not included)' "$readme"
+check "README marks Kashi Screenshot as implemented" \
+    grep -qiE 'Screenshot.*(Implement|bundled|MiuiScreenshot\.apk|MIUIScreenshot\.apk)' "$readme"
+check "README documents the 1000NitsUnlock marble panel fix" \
+    grep -qiE '1000NitsUnlock' "$readme"
 
 exit "$fail"

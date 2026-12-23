@@ -225,6 +225,8 @@ check "GooglePackageInstaller installed" \
     grep -q "INSTALL package_installer_google|com.google.android.packageinstaller|.*/prebuilts/default_apps/package_installer/GooglePackageInstaller.apk|product/priv-app/GooglePackageInstaller" "$INSTALL_CALLS"
 check "AppVault installed" \
     grep -q "INSTALL appvault|com.miui.personalassistant|.*/prebuilts/default_apps/appvault/AppVault.apk|product/priv-app/MIUIPersonalAssistantPhoneOS2NoBeta" "$INSTALL_CALLS"
+check "Screenshot (Kashi) installed" \
+    grep -q "INSTALL screenshot|com.miui.screenshot|.*/prebuilts/default_apps/screenshot/MIUIScreenshot.apk|product/app/MIUIScreenshot" "$INSTALL_CALLS"
 check "Privapp XMLs installed for security/package installer/appvault" \
     grep -qc 'PRIVAPP_XML' "$INSTALL_CALLS"
 
@@ -268,6 +270,9 @@ check "prebuilts: MIUIThemeManager present" test -s "$repo/prebuilts/default_app
 check "prebuilts: MiuiPackageInstaller present" test -s "$repo/prebuilts/default_apps/package_installer/MiuiPackageInstaller.apk"
 check "prebuilts: GooglePackageInstaller present" test -s "$repo/prebuilts/default_apps/package_installer/GooglePackageInstaller.apk"
 check "prebuilts: AppVault present" test -s "$repo/prebuilts/default_apps/appvault/AppVault.apk"
+check "prebuilts: Kashi Screenshot APK present" test -s "$repo/prebuilts/default_apps/screenshot/MIUIScreenshot.apk"
+check "prebuilts: Kashi Screenshot APK is valid and com.miui.screenshot" \
+    test "$(python3 "$repo/scripts/apk_index.py" --apk "$repo/prebuilts/default_apps/screenshot/MIUIScreenshot.apk")" = "com.miui.screenshot"
 check "prebuilts: obsolete XdConfig.smali removed" test ! -e "$repo/prebuilts/default_apps/DisableApkSignatureVerification/XdConfig.smali"
 
 # prebuilts: permission XMLs present

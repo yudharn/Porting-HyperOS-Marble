@@ -5,6 +5,7 @@
 #
 #  Default (no workflow input/option):
 #    MIUISystemUIPlugin -> miui.systemui.plugin (HyperOS 3 or HyperOS 4 bundled APK, always installed)
+#    Screenshot (Kashi) -> com.miui.screenshot       (bundled APK, always installed)
 #    YOUTUBE_APK        -> com.google.android.youtube            (Morphe YouTube, always installed)
 #    YOUTUBE_MUSIC_APK  -> app.morphe.android.apps.youtube.music (Morphe YouTube Music, always installed)
 #    GALLERY_APK        -> com.miui.gallery     (empty = HyperOS 4 donors get GALLERY_OS4_APK, others keep the donor/base gallery)
@@ -243,6 +244,7 @@ systemui_plugin_install() {
 #   Theme Manager (com.android.thememanager) with libs
 #   Package Installer: MiuiPackageInstaller + GooglePackageInstaller with allowlist
 #   AppVault (com.miui.personalassistant) with libs + privapp allowlist
+#   Screenshot (com.miui.screenshot) with libs, Kashi HyperOS Screenshot mod
 # All APKs are bundled byte-for-byte under prebuilts/default_apps/ and installed
 # after debloat/devices, independently of APPS_FROM_URL. Missing files are skipped
 # with a warning; a missing launcher APK for the detected donor generation fails
@@ -359,6 +361,14 @@ default_apps_install() {
         install_privapp_xml "$pre/appvault/privapp_whitelist_com.miui.personalassistant.xml" product
     else
         warn "default_apps: AppVault APK missing ($src), skipped"
+    fi
+
+    # ---- Screenshot (Kashi HyperOS Screenshot mod) ----
+    src="$pre/screenshot/MIUIScreenshot.apk"
+    if [[ -s $src ]]; then
+        apps_install screenshot com.miui.screenshot "$src" product/app/MIUIScreenshot
+    else
+        warn "default_apps: Screenshot APK missing ($src), skipped"
     fi
 }
 

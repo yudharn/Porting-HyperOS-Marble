@@ -229,6 +229,10 @@ jobs:
         # Default-installed apps with no workflow input/toggle.
         run: bash tests/test_default_apps.sh
 
+      - name: 1000NitsUnlock marble panel fix regression test
+        # Bundled vendor panel XMLs, modded brightness value checks and labels.
+        run: bash tests/test_nits_unlock.sh
+
       - name: Framework signature bypass regression test
         # Build-time smali patches for framework.jar / services.jar /
         # miui-services.jar (v4.2ApkProtectionRemove @kashis_cringey_stuffs).
