@@ -1376,7 +1376,7 @@ ydos_branding() {
     else
         src="$WORK/ydos_overlay_src"; out="$WORK/YdosSettingsOverlay.apk"; logf="$WORK/ydos_overlay.log"
         rm -rf "$src" "$out"
-        if ! python3 "$SCRIPT_DIR/ydos_branding.py" --settings "$apk" --out "$src" > "$logf" 2>&1; then
+        if ! python3 "$SCRIPT_DIR/ydos_branding.py" --settings "$apk" --out "$src" --version "$ver" > "$logf" 2>&1; then
             while IFS= read -r line; do log "YDOS branding: $line"; done < "$logf"
             warn "YDOS branding: xiaomi_os_logo drawable not found in ${apk#"$P_FS"/} -> About phone logo NOT changed"
         else

@@ -292,6 +292,36 @@ check "unsafe rom_version: version line untouched" \
     test "$(get_prop "$work/j/p/product/etc/build.prop" ro.miui.cust_incremental)" = "OS4.0.27.0.XFRCNXM"
 check "unsafe rom_version: warns" grep -q 'not filename-safe' "$work/j.out"
 
+# L: rom_version is drawn as extra vector outlines next to HyperYDOS
+make_case "$work/l"
+ROM_VERSION=v9.9 ydos_branding > "$work/l.out" 2>&1
+logo="$WORK/ydos_overlay_src/res/drawable/xiaomi_os_logo.xml"
+check "version: overlay logo has four outlines" \
+    test "$(grep -c 'pathData=' "$logo")" -eq 4
+check "version: text path uses the accent color" \
+    test "$(grep -c 'fillColor="#FF2655FF"' "$logo")" -eq 3
+check "version: logged" grep -q 'VERSION v9.9' "$work/l.out"
+check "version: path stays inside the 500x71 viewport" python3 - "$logo" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+paths = re.findall(r'pathData="([^"]+)"', text)
+assert len(paths) == 4, len(paths)
+nums = [float(n) for n in re.findall(r'-?\d+(?:\.\d+)?', paths[3])]
+assert len(nums) >= 4 and len(nums) % 2 == 0, len(nums)
+for i in range(0, len(nums), 2):
+    x, y = nums[i], nums[i + 1]
+    assert 0 <= x <= 500, x
+    assert 0 <= y <= 71, y
+print("ok: version path inside the viewport")
+PY
+check "version: font lookup can be empty" python3 - "$repo" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "scripts"))
+import ydos_branding as y
+assert y.find_font(["/nonexistent/font.ttf"]) is None
+PY
+check "version: fontless lookup returns None" true
+
 # License: MIT plus the YDOS branding condition (forks must keep the brand)
 check "LICENSE keeps MIT" grep -q '^MIT License' "$repo/LICENSE.txt"
 check "LICENSE has the YDOS branding condition" \

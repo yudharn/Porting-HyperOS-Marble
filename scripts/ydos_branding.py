@@ -154,11 +154,254 @@ def fallback_colors(resdir, resname):
     return [c, c]
 
 
+# ---------------------------------------------------------------- version text
+# The rom_version suffix is drawn next to "HyperYDOS" as extra vector outlines:
+# the logo is a vector drawable, so the text has to become paths. A minimal
+# TrueType reader is enough (cmap + hmtx + glyf, quadratic outlines).
+FONT_CANDIDATES = [
+    os.path.join(HERE, "fonts", "DejaVuSans.ttf"),
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+]
+SAFE_VERSION = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def find_font(candidates=FONT_CANDIDATES):
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+class Font:
+    """Minimal TrueType reader: cmap (format 4/12), hmtx advances, glyf outlines."""
+
+    def __init__(self, path):
+        with open(path, "rb") as f:
+            self.data = f.read()
+        d = self.data
+        if len(d) < 12 or d[:4] not in (b"\x00\x01\x00\x00", b"true", b"OTTO"):
+            raise ValueError("not a TrueType font")
+        num = struct.unpack_from(">H", d, 4)[0]
+        self.tables = {}
+        for i in range(num):
+            tag, _check, off, length = struct.unpack_from(">4sIII", d, 12 + i * 16)
+            self.tables[tag.decode("latin1")] = (off, length)
+        for need in ("head", "maxp", "hhea", "hmtx", "loca", "glyf", "cmap"):
+            if need not in self.tables:
+                raise ValueError("font without %s table" % need)
+        head = self.tables["head"][0]
+        self.units_per_em = struct.unpack_from(">H", d, head + 18)[0]
+        self.index_to_loc = struct.unpack_from(">h", d, head + 50)[0]
+        self.num_glyphs = struct.unpack_from(">H", d, self.tables["maxp"][0] + 4)[0]
+        hhea = self.tables["hhea"][0]
+        self.num_hmetrics = struct.unpack_from(">H", d, hhea + 34)[0]
+        self.cmap4, self.cmap12 = self._cmap_subtables()
+
+    def _cmap_subtables(self):
+        d, off = self.data, self.tables["cmap"][0]
+        n = struct.unpack_from(">H", d, off + 2)[0]
+        fmt4 = fmt12 = None
+        for i in range(n):
+            _pid, _eid, sub = struct.unpack_from(">HHI", d, off + 4 + i * 8)
+            pos = off + sub
+            fmt = struct.unpack_from(">H", d, pos)[0]
+            if fmt == 4 and fmt4 is None:
+                fmt4 = pos
+            elif fmt == 12 and fmt12 is None:
+                fmt12 = pos
+        return fmt4, fmt12
+
+    def glyph_id(self, ch):
+        c = ord(ch)
+        d = self.data
+        if self.cmap4 is not None and c <= 0xFFFF:
+            pos = self.cmap4
+            seg = struct.unpack_from(">H", d, pos + 6)[0] // 2
+            end = pos + 14
+            start = end + seg * 2 + 2
+            delta = start + seg * 2
+            ro = delta + seg * 2
+            for i in range(seg):
+                end_c = struct.unpack_from(">H", d, end + i * 2)[0]
+                if c > end_c:
+                    continue
+                start_c = struct.unpack_from(">H", d, start + i * 2)[0]
+                if c < start_c:
+                    return None
+                id_delta = struct.unpack_from(">h", d, delta + i * 2)[0]
+                id_ro = struct.unpack_from(">H", d, ro + i * 2)[0]
+                if id_ro == 0:
+                    return (c + id_delta) & 0xFFFF
+                addr = ro + i * 2 + id_ro + 2 * (c - start_c)
+                gid = struct.unpack_from(">H", d, addr)[0]
+                return (gid + id_delta) & 0xFFFF if gid else None
+            return None
+        if self.cmap12 is not None:
+            pos = self.cmap12
+            groups = struct.unpack_from(">I", d, pos + 12)[0]
+            for i in range(groups):
+                s, e, g = struct.unpack_from(">III", d, pos + 16 + i * 12)
+                if s <= c <= e:
+                    return g + (c - s)
+        return None
+
+    def advance(self, gid):
+        if self.num_hmetrics == 0:
+            return 0
+        idx = min(gid, self.num_hmetrics - 1)
+        return struct.unpack_from(">H", self.data, self.tables["hmtx"][0] + idx * 4)[0]
+
+    def _glyph_range(self, gid):
+        d, loca = self.data, self.tables["loca"][0]
+        if self.index_to_loc == 0:
+            return (struct.unpack_from(">H", d, loca + gid * 2)[0] * 2,
+                    struct.unpack_from(">H", d, loca + gid * 2 + 2)[0] * 2)
+        return (struct.unpack_from(">I", d, loca + gid * 4)[0],
+                struct.unpack_from(">I", d, loca + gid * 4 + 4)[0])
+
+    def _contours(self, gid, depth=0):
+        """List of contours, each a list of (x, y, on_curve)."""
+        if depth > 4:
+            return []
+        d = self.data
+        start, end = self._glyph_range(gid)
+        if start == end:
+            return []
+        base = self.tables["glyf"][0] + start
+        nc = struct.unpack_from(">h", d, base)[0]
+        if nc < 0:
+            return self._composite(base, depth)
+        ends = struct.unpack_from(">%dH" % nc, d, base + 10) if nc else ()
+        npts = ends[-1] + 1 if nc else 0
+        pos = base + 10 + nc * 2
+        ilen = struct.unpack_from(">H", d, pos)[0]
+        pos += 2 + ilen
+        flags = []
+        while len(flags) < npts:
+            f = d[pos]
+            pos += 1
+            flags.append(f)
+            if f & 8:
+                flags += [f] * d[pos]
+                pos += 1
+        flags = flags[:npts]
+        xs, x = [], 0
+        for f in flags:
+            if f & 2:
+                dx = d[pos]
+                pos += 1
+                if not f & 16:
+                    dx = -dx
+            elif f & 16:
+                dx = 0
+            else:
+                dx = struct.unpack_from(">h", d, pos)[0]
+                pos += 2
+            x += dx
+            xs.append(x)
+        ys, y = [], 0
+        for f in flags:
+            if f & 4:
+                dy = d[pos]
+                pos += 1
+                if not f & 32:
+                    dy = -dy
+            elif f & 32:
+                dy = 0
+            else:
+                dy = struct.unpack_from(">h", d, pos)[0]
+                pos += 2
+            y += dy
+            ys.append(y)
+        out, first = [], 0
+        for e in ends:
+            out.append([(xs[i], ys[i], bool(flags[i] & 1)) for i in range(first, e + 1)])
+            first = e + 1
+        return out
+
+    def _composite(self, base, depth):
+        d, pos, contours = self.data, base + 10, []
+        while True:
+            flags, gid = struct.unpack_from(">HH", d, pos)
+            pos += 4
+            if flags & 1:
+                a1, a2 = struct.unpack_from(">hh", d, pos)
+                pos += 4
+            else:
+                a1, a2 = struct.unpack_from(">bb", d, pos)
+                pos += 2
+            if flags & 8:
+                pos += 2
+            elif flags & 0x40:
+                pos += 4
+            elif flags & 0x80:
+                pos += 8
+            dx, dy = (a1, a2) if flags & 2 else (0, 0)
+            for c in self._contours(gid, depth + 1):
+                contours.append([(x + dx, y + dy, on) for x, y, on in c])
+            if not flags & 0x20:
+                return contours
+
+    def glyph_path(self, gid, scale, x0, baseline):
+        def pt(p):
+            return (x0 + p[0] * scale, baseline - p[1] * scale)
+
+        out = []
+        for contour in self._contours(gid):
+            n = len(contour)
+            if not n:
+                continue
+            if contour[0][2]:
+                start, idx = contour[0], 0
+            elif contour[-1][2]:
+                start, idx = contour[-1], n - 1
+            else:
+                start = ((contour[0][0] + contour[-1][0]) / 2.0,
+                         (contour[0][1] + contour[-1][1]) / 2.0, True)
+                idx = 0
+            out.append("M %.2f %.2f" % pt(start))
+            prev = None
+            for j in range(1, n + 1):
+                p = contour[(idx + j) % n]
+                if p[2]:
+                    if prev is not None:
+                        out.append("Q %.2f %.2f %.2f %.2f" % (pt(prev) + pt(p)))
+                        prev = None
+                    else:
+                        out.append("L %.2f %.2f" % pt(p))
+                else:
+                    if prev is not None:
+                        mid = ((prev[0] + p[0]) / 2.0, (prev[1] + p[1]) / 2.0, True)
+                        out.append("Q %.2f %.2f %.2f %.2f" % (pt(prev) + pt(mid)))
+                    prev = p
+            out.append("Z")
+        return " ".join(out)
+
+
+def text_path(font, text, size, x, baseline):
+    """SVG path data for text and the total advance width."""
+    scale = size / font.units_per_em
+    parts, cx = [], x
+    for ch in text:
+        gid = font.glyph_id(ch)
+        if gid is None:
+            continue
+        path = font.glyph_path(gid, scale, cx, baseline)
+        if path:
+            parts.append(path)
+        cx += font.advance(gid) * scale
+    return " ".join(parts), cx - x
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--settings", required=True, help="ported Settings.apk")
     ap.add_argument("--out", required=True, help="overlay source directory")
+    ap.add_argument("--version", default="",
+                    help="optional ROM version suffix drawn next to the logo")
     a = ap.parse_args()
+    version = SAFE_VERSION.sub("", a.version or "")[:20]
 
     try:
         with open(LOGO, encoding="utf-8") as f:
@@ -179,6 +422,21 @@ def main():
     if len(FILL.findall(logo)) != 3:
         print("ERROR: %s must have three fillColor attributes" % LOGO)
         return 1
+
+    ver_path, ver_w = "", 0.0
+    if version:
+        font_path = find_font()
+        if not font_path:
+            print("WARN no font found for the version text, skipped")
+        else:
+            try:
+                font = Font(font_path)
+                ver_path, ver_w = text_path(font, version, 20.0, 392, 42)
+                if ver_w > 104:
+                    ver_path, ver_w = text_path(font, version, 20.0 * 104.0 / ver_w, 392, 42)
+                print("VERSION %s drawn next to the logo (%.0f units wide)" % (version, ver_w))
+            except (OSError, ValueError, struct.error) as e:
+                print("WARN cannot render the version text: %s" % e)
 
     try:
         with zipfile.ZipFile(a.settings) as z:
@@ -214,6 +472,11 @@ def main():
         # the accent color of the "YDOS" word
         it = iter([colors[0], colors[1], colors[1]])
         colored = FILL.sub(lambda m: m.group(1) + next(it) + m.group(2), logo)
+        if ver_path:
+            colored = colored.replace(
+                "</vector>",
+                '    <path\n        android:fillColor="%s"\n'
+                '        android:pathData="%s" />\n</vector>' % (colors[1], ver_path))
         d = os.path.join(a.out, "res", resdir)
         os.makedirs(d, exist_ok=True)
         # an XML vector replaces the resource regardless of the target's source format
