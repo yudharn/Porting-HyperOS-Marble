@@ -553,7 +553,6 @@ devices/marble/vendor/etc/init/               vibrator-bridge.rc, ir-bridge.rc,
 devices/marble/vendor/etc/                    marble-tweaks.sh, marble-tweaks-pm.sh (device runtime tweaks),
                                               thermal-*.conf, thermal-engine.conf, thermal-map.conf,
                                               thermald-devices.conf (thermal config set)
-devices/marble/vendor/etc/dolby/              dax-default.xml (replaces the base Dolby config)
 devices/marble/vendor/etc/vintf/manifest/     vibrator-bridge.xml, ir-bridge.xml, micharge-bridge.xml
 devices/marble/vendor/etc/                    mdss_dsi_m16t_36_02_0a_dsc_vid_mi.xml,
                                               mdss_dsi_m16t_36_0d_0b_dsc_vid_mi.xml
