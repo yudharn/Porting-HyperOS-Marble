@@ -36,8 +36,6 @@ The shell-level findings from the same repository are integrated in the port:
   `MiuiFrameworkResOverlay.apk` gets the HyperOS 4 eye-care version (4), and
   `AospFrameworkResOverlay.apk` points its credential provider at
   `com.miui.passwords` when that package is installed.
-- `debloat_packages.txt`: the donor NFC apps (`XMNfcNci`, `Nfc_st`) are removed
-  by default; delete or keep (`!`) those two lines if NFC is needed.
 
 `bluetooth_audio_fix` and `ac4_compat_fix` run automatically when the
 toolchain is available (`NATIVE_MARBLE_TOOLS=auto`): the port workflow installs

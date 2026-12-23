@@ -135,8 +135,6 @@ LinkToWindows
 MiMover                                    | Mi Mover
 MiService                                  | Services & Feedback
 MiuiBugReport
-XMNfcNci                                   | NFC (Xiaomi NCI app; removal breaks NFC)
-Nfc_st                                     | NFC service/stub (removal breaks NFC)
 MiuiCompass
 MiGalleryLockscreen                        | Wallpaper Carousel
 MiuiScanner
