@@ -1980,11 +1980,12 @@ qspm_fix() {
 # A17 donor: HyperOSCustFeatureResolve lives in system_server and is labelled
 # hyperos_cust_feature_resolve_service in system_ext, but the donor policy only
 # grants find to untrusted_app_all. Platform/vendor app domains get SELinux
-# find denials and an NPE fallback on every call; see
-# scripts/cust_feature_resolve_fix.py.
+# find denials and an NPE fallback on every call. Only domains declared in the
+# base/port policy CIL are patched so a different donor cannot make the policy
+# fail to compile; see scripts/cust_feature_resolve_fix.py.
 cust_feature_resolve_fix() {
     local logf="$WORK/cust_feature_resolve_fix.log" line
-    if ! python3 "$SCRIPT_DIR/cust_feature_resolve_fix.py" "$P_FS" > "$logf" 2>&1; then
+    if ! python3 "$SCRIPT_DIR/cust_feature_resolve_fix.py" "$B_FS" "$P_FS" > "$logf" 2>&1; then
         cat "$logf" >&2
         die "cust-feature-fix: cannot patch system_ext sepolicy (do not flash this build)"
     fi
