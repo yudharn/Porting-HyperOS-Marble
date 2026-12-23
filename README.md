@@ -537,9 +537,13 @@ devices/marble/product/etc/displayconfig/     display & brightness config
 devices/marble/vendor/bin/hw/                 vibrator-bridge (AIDL IVibrator/default bridge),
                                               ir-bridge (AIDL IConsumerIr/default service),
                                               micharge-bridge (AIDL IMiCharge/default bridge)
+devices/marble/vendor/bin/                    thermal-engine-v2, mi_thermald (thermal config set)
 devices/marble/vendor/etc/init/               vibrator-bridge.rc, ir-bridge.rc,
                                               micharge-bridge.rc, marble-tweaks.rc
-devices/marble/vendor/etc/                    marble-tweaks.sh, marble-tweaks-pm.sh (device runtime tweaks)
+devices/marble/vendor/etc/                    marble-tweaks.sh, marble-tweaks-pm.sh (device runtime tweaks),
+                                              thermal-*.conf, thermal-engine.conf, thermal-map.conf,
+                                              thermald-devices.conf (thermal config set)
+devices/marble/vendor/etc/dolby/              dax-default.xml (replaces the base Dolby config)
 devices/marble/vendor/etc/vintf/manifest/     vibrator-bridge.xml, ir-bridge.xml, micharge-bridge.xml
 devices/marble/vendor/etc/                    mdss_dsi_m16t_36_02_0a_dsc_vid_mi.xml,
                                               mdss_dsi_m16t_36_0d_0b_dsc_vid_mi.xml
@@ -683,6 +687,7 @@ devices/marble/                      marble-specific files
 - Lunaris for the Dolby Atmos app (`org.lunaris.dolby`), taken from the reference CraftyOS build
 - @Kamilek655 for the reference CraftyOS build (Lunaris Dolby, the vibrator AIDL bridge design and the per-app thermal comparison)
 - BlueGradientHorizon for the open-source vibrator AIDL bridge (`scripts/vibrator_bridge.cpp`, Apache-2.0)
+- @ModuleArchives for the thermal/audio config set (`Thermal.zip`, TweakSystem&Audio v2.0)
 - Morphe (morphe.software) for the patched Gboard, YouTube and YouTube Music builds
 - TECHMUKUL for the modded global Gallery APK used by HyperOS 4 donors (`Gallery-5.4.2.10-0907-global-TECHMUKUL.apk`)
 - Pzqqt for the Melt kernel for marble, the base of the Melt-Rebase boot image
