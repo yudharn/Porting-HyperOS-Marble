@@ -855,7 +855,7 @@ hide_ai_key() {
         if grep -qE '<bool[[:space:]]+name="input_shortcut_support_ai_key"[[:space:]]*>false</bool>' "$f"; then
             ok "ai key: input_shortcut_support_ai_key=false in ${f#"$P_FS"/} (marble has no AI key)"
         else
-            warn "ai key: ${f#"$P_FS"/} still does not set input_shortcut_support_ai_key=false (the element may use another type), left as is"
+            log "ai key: ${f#"$P_FS"/} still does not set input_shortcut_support_ai_key=false (the element may use another type), left as is"
         fi
     done < <(find "$P_FS" -type f -path '*/cust_features/device_features.xml' -print0 2>/dev/null)
     if [[ $found -eq 0 ]]; then log "ai key: the donor has no cust_features/device_features.xml, nothing to hide"; fi
@@ -953,7 +953,7 @@ cellbroadcast_from_base() {
     python3 "$SCRIPT_DIR/apk_index.py" "$B_FS" > "$bid" 2>/dev/null || true
     rel=$(awk -F'\t' -v p="$pkg" '$1 == p {print $2; exit}' "$bid")
     if [[ -z $rel ]]; then
-        warn "cellbroadcast: the donor has no $pkg and the base ROM has none either -> emergency alerts will not work"
+        log "cellbroadcast: the donor has no $pkg and the base ROM has none either -> emergency alerts will not work"
         return 0
     fi
     rm -rf "${P_FS:?}/$rel"

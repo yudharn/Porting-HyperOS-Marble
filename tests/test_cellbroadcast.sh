@@ -131,7 +131,8 @@ check "disabled: logged" grep -q 'disabled' "$work/d.out"
 make_tree "$work/e" 0 1 0
 CELLBROADCAST_FROM_BASE=auto cellbroadcast_from_base >"$work/e.out" 2>&1
 check "base without receiver: nothing copied" test ! -d "$P_FS/system/priv-app/CellBroadcastApp"
-check "base without receiver: warns" grep -q 'base ROM has none' "$work/e.out"
+check "base without receiver: reports" grep -q 'base ROM has none' "$work/e.out"
+check "base without receiver: no warning annotation" bash -c "! grep -q '^WARN' '$work/e.out'"
 
 # F: the donor has its own receiver under another package name -> no duplicate copy
 make_tree "$work/f" 0 1 1

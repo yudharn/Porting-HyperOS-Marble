@@ -1584,7 +1584,7 @@ add_gboard() {
     pkg=$(python3 "$SCRIPT_DIR/apk_index.py" --apk "$src")
     [[ -n $pkg ]] || die "GBOARD_APK is not a valid APK (AndroidManifest unreadable)"
     if [[ $pkg != "$GBOARD_PACKAGE" ]]; then
-        warn "Gboard: APK package '$pkg', not $GBOARD_PACKAGE (installing anyway)"
+        log "Gboard: APK package '$pkg', not $GBOARD_PACKAGE (installing anyway)"
     fi
     GBOARD_PKG_REAL=$pkg
     # drop any other copy of this package so PackageManager sees a single Gboard

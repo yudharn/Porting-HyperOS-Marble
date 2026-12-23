@@ -133,7 +133,12 @@ apps_install() {
         if is_true "${APPS_FORCE:-false}"; then
             warn "Apps: $label has package '$pkg', not $want (APPS_FORCE=true, installing anyway)"
         else
-            APPS_INSTALL_SKIPPED=1; warn "Apps: $label has package '$pkg', not $want -> probably the wrong URL, donor app left alone. APPS_FORCE=true to force it"
+            APPS_INSTALL_SKIPPED=1
+            if [[ $label == youtube_music ]]; then
+                log "Apps: $label has package '$pkg', not $want -> probably the wrong URL, donor app left alone. APPS_FORCE=true to force it"
+            else
+                warn "Apps: $label has package '$pkg', not $want -> probably the wrong URL, donor app left alone. APPS_FORCE=true to force it"
+            fi
             rm -rf "$tmp"; return 0
         fi
     fi
