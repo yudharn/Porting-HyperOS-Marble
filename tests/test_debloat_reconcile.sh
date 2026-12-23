@@ -6,9 +6,10 @@
 # Calendar, IR Remote, Play Store, and the apps main keeps (Gemini, Maps,
 # Photos, Gmail, YouTube, YouTube Music). TalkBack, Mi Share, Joyose, Google TV
 # and Mi Home were explicitly requested for removal, so they must be gone even
-# though older lists kept them. The old donor AppVault folder is removed before
-# the bundled patched AppVault is installed by default_apps_install
-# (covered by tests/test_default_apps.sh).
+# though older lists kept them. The donor NFC apps must stay, since NFC is not
+# removed. The old donor AppVault folder is removed before the bundled patched
+# AppVault is installed by default_apps_install (covered by
+# tests/test_default_apps.sh).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -16,6 +17,7 @@ trap 'rm -rf "$work"' EXIT
 
 fail=0
 check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then echo "ok: $d"; else echo "FAIL: $d"; fail=1; fi; }
+absent() { ! grep -qxF "$1" "$2"; }
 
 log()  { printf 'LOG %s\n' "$*"; }
 ok()   { printf 'OK %s\n' "$*"; }
@@ -40,6 +42,9 @@ debloat_tokens | grep '^!' | sort -u > "$work/keep_tokens"
 for pkg in com.google.android.videos com.xiaomi.smarthome com.google.android.marvin.talkback \
            com.miui.mishare.connectivity MiShare com.xiaomi.joyose; do
     check "removed by request: $pkg" grep -qxF "$pkg" "$work/remove_tokens"
+done
+for nfc in XMNfcNci Nfc_st; do
+    check "not removed: $nfc" absent "$nfc" "$work/remove_tokens"
 done
 for keep in com.google.android.accessibility.switchaccess \
             SwitchAccess com.miui.gallery \
@@ -93,6 +98,8 @@ apps = {
     "product/app/Joyose/Joyose.apk": "com.xiaomi.joyose",
     "product/app/Videos/Videos.apk": "com.google.android.videos",
     "product/app/MiHome/MiHome.apk": "com.xiaomi.smarthome",
+    "product/pangu/system/app/XMNfcNci/XMNfcNci.apk": "com.example.xmnfcnci",
+    "product/pangu/system/app/Nfc_st/Nfc_st.apk": "com.example.nfcst",
     "product/data-app/MIUINotes/MIUINotes.apk": "com.miui.notes",
     "product/app/MiuiCompass/MiuiCompass.apk": "com.miui.compass",
 }
@@ -116,6 +123,8 @@ check "Play Store kept" test -f "$P_FS/product/priv-app/Phonesky/Phonesky.apk"
 check "donor Joyose removed by request" test ! -e "$P_FS/product/app/Joyose/Joyose.apk"
 check "Google TV removed by request" test ! -e "$P_FS/product/app/Videos/Videos.apk"
 check "Mi Home removed by request" test ! -e "$P_FS/product/app/MiHome/MiHome.apk"
+check "donor XMNfcNci NFC app kept" test -f "$P_FS/product/pangu/system/app/XMNfcNci/XMNfcNci.apk"
+check "donor Nfc_st NFC app kept" test -f "$P_FS/product/pangu/system/app/Nfc_st/Nfc_st.apk"
 check "old donor AppVault removed before patched install" test ! -e "$P_FS/product/priv-app/PersonalAssistant"
 check "unwanted Notes still debloated" test ! -e "$P_FS/product/data-app/MIUINotes"
 check "unwanted Compass still debloated" test ! -e "$P_FS/product/app/MiuiCompass"
