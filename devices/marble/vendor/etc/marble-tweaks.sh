@@ -21,10 +21,17 @@ if [ -f "$sconfig" ]; then
 fi
 
 # I/O scheduler: mq-deadline on every block device that offers it.
+# The write can fail transiently (EBUSY), so retry a few times; a device
+# that keeps rejecting it is reported through the exit status.
 for queue in "$root"/block/*/queue/scheduler; do
     [ -f "$queue" ] || continue
     grep -q mq-deadline "$queue" 2>/dev/null || continue
-    echo mq-deadline > "$queue" 2>/dev/null || rc=1
+    written=0
+    for _try in 1 2 3; do
+        if echo mq-deadline > "$queue" 2>/dev/null; then written=1; break; fi
+        sleep 1
+    done
+    [ "$written" = 1 ] || rc=1
 done
 
 exit $rc
