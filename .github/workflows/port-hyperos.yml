@@ -76,7 +76,7 @@ on:
       extra_props:
         description: "Extra props and device runtime tweaks: off = nothing | true = safe subset (150 props) + runtime tweaks | all = every Prop.txt prop except logging (268) + runtime tweaks."
         required: false
-        default: "off"
+        default: "all"
         type: choice
         options:
           - "off"
@@ -93,7 +93,7 @@ on:
       boot_img:
         description: "true = Melt-Rebase boot.img (kernel 5.10.276, needed for Android 17 donors) | false = stock marble kernel from the base (safest first flash)."
         required: false
-        default: false
+        default: true
         type: boolean
       camera_apk_url:
         description: "MiuiCamera APK URL. Empty = keep the camera from the base/donor"
@@ -113,7 +113,7 @@ on:
       fit_fallback_erofs:
         description: "If super does not fit: true = rebuild the biggest EXT4 partitions as EROFS automatically | false = fail with a clear message"
         required: false
-        default: false
+        default: true
         type: boolean
       disable_encryption:
         description: "Disable fileencryption/metadata_encryption in fstab"
