@@ -313,7 +313,6 @@ jobs:
           IORAPD: ${{ inputs.iorapd }}
           MATERIAL_PROPS: ${{ inputs.material_props }}
           EXTRA_PROPS: ${{ inputs.extra_props }}
-          GPU_DRIVER: ${{ inputs.gpu_driver }}
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
           CAMERA_APK: ${{ inputs.camera_apk_url }}
           GALLERY_APK: ${{ inputs.gallery_apk_url }}
