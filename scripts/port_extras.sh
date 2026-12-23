@@ -1407,6 +1407,59 @@ ydos_branding() {
     ok "YDOS branding: verified (product/overlay/YdosSettingsOverlay.apk)"
 }
 
+# ------------------------------------------------------------------ PowerKeeper FPS limits
+# FPS Limitations Patcher v4.0 (@kashis_cringey_stuffs, public domain),
+# PowerKeeper part only: the build-time dex patch in
+# scripts/powerkeeper_fps_fix.py removes the refresh-rate caps, the thermal
+# display cap, the battery-saver CPU cap and the exported cloud-test handler.
+# Joyose is not patched (it is debloated). auto = patch when PowerKeeper is in
+# the port and java + smali are available, true = fail when it cannot patch,
+# false = skip.
+POWERKEEPER_FPS_FIX=${POWERKEEPER_FPS_FIX:-auto}
+powerkeeper_fps_fix() {
+    local mode=${POWERKEEPER_FPS_FIX,,} apk bj sj api work logf line res
+    case $mode in
+        ""|auto) mode=auto ;;
+        true|1|yes) mode=true ;;
+        false|0|no|off) log "powerkeeper FPS patch: disabled (POWERKEEPER_FPS_FIX=$POWERKEEPER_FPS_FIX)"; return 0 ;;
+        *) warn "powerkeeper FPS patch: POWERKEEPER_FPS_FIX '$POWERKEEPER_FPS_FIX' unknown (auto|true|false), using auto"; mode=auto ;;
+    esac
+    apk=$(find "$P_FS" -type f \( -path '*/priv-app/PowerKeeper/*.apk' -o -path '*/app/PowerKeeper/*.apk' \) 2>/dev/null | head -n1 || true)
+    if [[ -z $apk ]]; then
+        if [[ $mode == true ]]; then die "powerkeeper FPS patch: PowerKeeper.apk not found in the port"; fi
+        log "powerkeeper FPS patch: PowerKeeper.apk not in the port, skipped"; return 0
+    fi
+    bj="$TOOLS_DIR/bin/apktool/baksmali-3.0.5.jar"
+    sj="$TOOLS_DIR/bin/apktool/smali-3.0.5.jar"
+    if ! command -v java >/dev/null || [[ ! -f $bj || ! -f $sj ]]; then
+        if [[ $mode == true ]]; then die "powerkeeper FPS patch: java / baksmali / smali not available in $TOOLS_DIR/bin/apktool/"; fi
+        warn "powerkeeper FPS patch: java / smali not available -> PowerKeeper NOT patched"; return 0
+    fi
+    api=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
+    work="$WORK/powerkeeper_fps"; logf="$WORK/powerkeeper_fps.log"
+    if ! python3 "$SCRIPT_DIR/powerkeeper_fps_fix.py" --apk "$apk" --baksmali "$bj" --smali "$sj" \
+            --api "${api:-34}" --work "$work" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        if [[ $mode == true ]]; then die "powerkeeper FPS patch: dex patch failed"; fi
+        warn "powerkeeper FPS patch: dex patch failed, PowerKeeper left unchanged"; return 0
+    fi
+    while IFS= read -r line; do log "powerkeeper FPS patch: $line"; done < "$logf"
+    res=$(sed -n 's/^RESULT //p' "$logf" | tail -n1)
+    case $res in
+        patched*)
+            apk_sign "$apk"
+            # pre-optimized artifacts were built from the old dex
+            find "$(dirname "$apk")" -type f \( -name '*.odex' -o -name '*.vdex' -o -name '*.oat' \) -delete 2>/dev/null || true
+            ok "powerkeeper FPS patch: PowerKeeper FPS/refresh caps removed (${apk#"$P_FS"/}, re-signed)" ;;
+        notfound*)
+            if [[ $mode == true ]]; then die "powerkeeper FPS patch: no matching PowerKeeper class/method (version not supported)"; fi
+            warn "powerkeeper FPS patch: no matching PowerKeeper class/method, PowerKeeper left unchanged" ;;
+        *)
+            if [[ $mode == true ]]; then die "powerkeeper FPS patch: unexpected result '${res:-none}'"; fi
+            warn "powerkeeper FPS patch: unexpected result '${res:-none}', PowerKeeper left unchanged" ;;
+    esac
+}
+
 # ------------------------------------------------------------------ Framework signature bypass (build-time)
 # Applies the v4.2ApkProtectionRemove smali recipes (from the
 # @kashis_cringey_stuffs Magisk module) to the ported ROM's framework.jar,

@@ -62,6 +62,7 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
   sideloaded system apps. Fails loudly if the toolchain (java + baksmali/smali 3.0.5) is missing
   or a target class/method is not found. Controlled by `FRAMEWORK_SIGPATCH=auto|true|false`
   (default `auto`, skipped with a warning when java/smali are unavailable).
+- **PowerKeeper FPS limits (build-time):** the PowerKeeper part of Kashi's FPS Limitations Patcher v4.0 (@kashis_cringey_stuffs, public domain) is applied by `scripts/powerkeeper_fps_fix.py`: the APK dex is baksmali'd, the refresh-rate cap methods (`DisplayFrameSetting.setScreenEffect*`), the video dynamic-refresh handler, the thermal display cap and the exported cloud-test handler are remade by exact method signature, the battery-saver CPU cap path is redirected, and the dex is rebuilt and re-signed with the build test key. `POWERKEEPER_FPS_FIX` = `auto` (default) / `true` (fail if it cannot patch) / `false`. Joyose is not patched (it is debloated). Re-signing relies on the framework signature bypass above, which is on by default.
 - **Default system APKs (always installed, no workflow input/toggle):** the following APKs are bundled
   byte-for-byte under `prebuilts/default_apps/` and installed into the ported ROM after debloat/`devices/`,
   independently of `APPS_FROM_URL`. The launcher is chosen by the donor HyperOS major version (same
@@ -607,6 +608,7 @@ scripts/ir_bridge.cpp                own vendor AIDL IConsumerIr/default service
 scripts/build_ir_bridge.sh           builds devices/marble/vendor/bin/hw/ir-bridge with the Android NDK
 scripts/ir_bridge_fix.py             labels the IR bridge files and updates runtime vendor_file_contexts (issue #1)
 scripts/nits_unlock_fix.py           verifies and labels the 1000NitsUnlock marble vendor panel XMLs
+scripts/powerkeeper_fps_fix.py       applies the PowerKeeper part of FPS Limitations Patcher v4.0 to the ported APK (dex patch)
 scripts/marble_tweaks_fix.py         labels the device runtime tweak script/rc, adds the marble_tweaks SELinux domain/rules and drops stale precompiled policies
 scripts/hw_codec_fix.py              HWCodecFix v1.7: ranks hardware codecs first, creates every discovered vendor codec XML variant(s) and labels them
 tests/test_arch64_sync.sh            regression test for the arch64 base/port config path matching
@@ -635,6 +637,7 @@ tests/test_ir_bridge.sh               regression test for the IR bridge files, l
 tests/test_nits_unlock.sh             regression test for the 1000NitsUnlock marble panel XMLs, value checks and labels
 tests/test_nfc_from_base.sh           regression test for copying the base NQNfcNci NFC app before donor NFC debloat
 tests/test_marble_tweaks.sh           regression test for the device runtime tweak scripts, init rc services, labels, SELinux CIL rules and stale policy removal
+tests/test_powerkeeper_fps.sh         regression test for the PowerKeeper FPS patch specs, idempotence and marker gating
 tests/test_hw_codec_fix.sh            regression test for the HWCodecFix codec ranking, donor variant discovery, labels and fail-loud checks
 tests/test_cpulevel_preserve.sh       regression test for keeping the donor cpulevel/gpulevel props through prop_merge/props_effective
 tests/test_ydos_branding.sh           regression test for the always-on HyperYDOS logo overlay

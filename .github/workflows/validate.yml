@@ -248,6 +248,12 @@ jobs:
         # miui-services.jar (v4.2ApkProtectionRemove @kashis_cringey_stuffs).
         run: bash tests/test_framework_sigpatch.sh
 
+      - name: PowerKeeper FPS patch regression test
+        # The PowerKeeper part of FPS Limitations Patcher v4.0 is applied at
+        # build time: signature-matched smali remakes, path/debuggable edits,
+        # idempotence and missing-version handling.
+        run: bash tests/test_powerkeeper_fps.sh
+
       - name: Settings APK logo patch regression test
         # Zip-level About phone logo swap (no apktool rebuild) used by the
         # Patch Settings APK for YDOS workflow.
