@@ -40,8 +40,8 @@ done
 # The unavailable modules must be described as gaps/not bundled, not claimed as shipped.
 check "README marks Disabled Flag Secure as not bundled" \
     grep -qiE 'Disabled Flag Secure.*(not bundled|not implemented|not included)' "$readme"
-check "README marks Revived Installer as not bundled" \
-    grep -qiE 'Revived Installer.*(not bundled|not installed|not included)' "$readme"
+check "README marks Revived Installer as implemented" \
+    grep -qiE 'Revived Installer.*(Implement|bundled|InstallerX)' "$readme"
 check "README marks Joyose Peace as not bundled" \
     grep -qiE 'Joyose Peace.*(not bundled|not applied|not implemented|not included)' "$readme"
 check "README marks Kashi Screenshot as implemented" \

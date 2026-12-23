@@ -247,7 +247,8 @@ systemui_plugin_install() {
 #   XiaomiEUExt (OS3) or HyperLauncherExt (OS4) + KashiMiuiHomeOverlay fallback
 #   Security Center (com.miui.securitycenter) with libs + privapp allowlist
 #   Theme Manager (com.android.thememanager) with libs
-#   Package Installer: MiuiPackageInstaller + GooglePackageInstaller with allowlist
+#   Package Installer: InstallerX Revived (latest) + GooglePackageInstaller
+#   (privileged allowlists generated from each APK)
 #   AppVault (com.miui.personalassistant) with libs + privapp allowlist
 #   Screenshot (com.miui.screenshot) with libs, Kashi HyperOS Screenshot mod
 # All APKs are bundled byte-for-byte under prebuilts/default_apps/ and installed
@@ -345,11 +346,11 @@ default_apps_install() {
     fi
 
     # ---- Package Installer: Miui + Google ----
-    src="$pre/package_installer/MiuiPackageInstaller.apk"
+    src="$pre/package_installer/InstallerX-Revived.apk"
     if [[ -s $src ]]; then
-        apps_install package_installer_miui com.miui.packageinstaller "$src" product/priv-app/MiuiPackageInstaller
+        apps_install package_installer_revived com.rosan.installer.x.revived "$src" product/priv-app/InstallerXRevived
     else
-        warn "default_apps: MiuiPackageInstaller APK missing ($src), skipped"
+        warn "default_apps: InstallerX-Revived APK missing ($src), skipped"
     fi
     src="$pre/package_installer/GooglePackageInstaller.apk"
     if [[ -s $src ]]; then
@@ -357,7 +358,6 @@ default_apps_install() {
     else
         warn "default_apps: GooglePackageInstaller APK missing ($src), skipped"
     fi
-    install_privapp_xml "$pre/package_installer/privapp_whitelist_kashi.miuipkginstaller.xml" product
 
     # ---- AppVault ----
     src="$pre/appvault/AppVault.apk"

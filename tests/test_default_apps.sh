@@ -219,8 +219,8 @@ check "Theme Manager installed" \
     grep -q "INSTALL theme_manager|com.android.thememanager|.*/prebuilts/default_apps/theme/MIUIThemeManager.apk|product/app/MIUIThemeManager" "$INSTALL_CALLS"
 check "Theme Manager gets a privileged permission allowlist (android.uid.theme)" \
     grep -q "ALLOWLIST .*/prebuilts/default_apps/theme/MIUIThemeManager.apk|com.android.thememanager|product/app/MIUIThemeManager" "$INSTALL_CALLS"
-check "MiuiPackageInstaller installed" \
-    grep -q "INSTALL package_installer_miui|com.miui.packageinstaller|.*/prebuilts/default_apps/package_installer/MiuiPackageInstaller.apk|product/priv-app/MiuiPackageInstaller" "$INSTALL_CALLS"
+check "InstallerX Revived installed" \
+    grep -q "INSTALL package_installer_revived|com.rosan.installer.x.revived|.*/prebuilts/default_apps/package_installer/InstallerX-Revived.apk|product/priv-app/InstallerXRevived" "$INSTALL_CALLS"
 check "GooglePackageInstaller installed" \
     grep -q "INSTALL package_installer_google|com.google.android.packageinstaller|.*/prebuilts/default_apps/package_installer/GooglePackageInstaller.apk|product/priv-app/GooglePackageInstaller" "$INSTALL_CALLS"
 check "AppVault installed" \
@@ -267,7 +267,9 @@ check "prebuilts: KashiMiuiHomeOverlay (OS3) present" test -s "$repo/prebuilts/d
 check "prebuilts: KashiMiuiHomeOverlay (OS4) present" test -s "$repo/prebuilts/default_apps/launcher/hyperos4/KashiMiuiHomeOverlay.apk"
 check "prebuilts: MIUISecurityCenter present" test -s "$repo/prebuilts/default_apps/security/MIUISecurityCenter.apk"
 check "prebuilts: MIUIThemeManager present" test -s "$repo/prebuilts/default_apps/theme/MIUIThemeManager.apk"
-check "prebuilts: MiuiPackageInstaller present" test -s "$repo/prebuilts/default_apps/package_installer/MiuiPackageInstaller.apk"
+check "prebuilts: InstallerX-Revived present" test -s "$repo/prebuilts/default_apps/package_installer/InstallerX-Revived.apk"
+check "prebuilts: InstallerX-Revived is com.rosan.installer.x.revived" \
+    test "$(python3 "$repo/scripts/apk_index.py" --apk "$repo/prebuilts/default_apps/package_installer/InstallerX-Revived.apk")" = "com.rosan.installer.x.revived"
 check "prebuilts: GooglePackageInstaller present" test -s "$repo/prebuilts/default_apps/package_installer/GooglePackageInstaller.apk"
 check "prebuilts: AppVault present" test -s "$repo/prebuilts/default_apps/appvault/AppVault.apk"
 check "prebuilts: Kashi Screenshot APK present" test -s "$repo/prebuilts/default_apps/screenshot/MIUIScreenshot.apk"
@@ -280,7 +282,6 @@ check "prebuilts: launcher perms XML (OS3)" test -s "$repo/prebuilts/default_app
 check "prebuilts: launcher perms XML (OS4 mod)" test -s "$repo/prebuilts/default_apps/launcher/hyperos4/privapp-permissions-com.miui.home-mod.xml"
 check "prebuilts: launcher perms XML (OS4 ext)" test -s "$repo/prebuilts/default_apps/launcher/hyperos4/privapp-permissions-com.miui.home.kashi.ext.xml"
 check "prebuilts: security privapp allowlist" test -s "$repo/prebuilts/default_apps/security/privapp_whitelist_com.miui.securitycenter.xml"
-check "prebuilts: package installer privapp allowlist" test -s "$repo/prebuilts/default_apps/package_installer/privapp_whitelist_kashi.miuipkginstaller.xml"
 check "prebuilts: appvault privapp allowlist" test -s "$repo/prebuilts/default_apps/appvault/privapp_whitelist_com.miui.personalassistant.xml"
 
 exit "$fail"

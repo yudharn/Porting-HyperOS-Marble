@@ -75,8 +75,9 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
       on HyperOS 3, or `com.miui.home.kashi.ext` → `product/priv-app/HyperLauncherExt` on HyperOS 4)
     - **Security Center:** `com.miui.securitycenter` → `product/priv-app/MIUISecurityCenter` (native libs + privapp allowlist)
     - **Theme Manager:** `com.android.thememanager` → `product/app/MIUIThemeManager` (native libs)
-    - **Package Installer:** `com.miui.packageinstaller` → `product/priv-app/MiuiPackageInstaller` and
-      `com.google.android.packageinstaller` → `product/priv-app/GooglePackageInstaller` (shared privapp allowlist)
+    - **Package Installer:** `com.rosan.installer.x.revived` (InstallerX Revived, latest release) →
+      `product/priv-app/InstallerXRevived` and `com.google.android.packageinstaller` →
+      `product/priv-app/GooglePackageInstaller` (privileged allowlists generated from each APK)
     - **AppVault:** `com.miui.personalassistant` → `product/priv-app/MIUIPersonalAssistantPhoneOS2NoBeta`
       (native libs + privapp allowlist)
     - **Screenshot (Kashi):** `com.miui.screenshot` → `product/app/MIUIScreenshot` (native libs; extracted
@@ -107,7 +108,7 @@ supplied uploads, donor ROM or partial reference filesystem and is not silently 
 | Debloated useless China apps | **Implemented:** the default `debloat_packages.txt` removes the China/telemetry apps; requested features below have explicit keep entries. |
 | Restored Accessibility functionality | **Partial:** Switch Access (`com.google.android.accessibility.switchaccess` / `SwitchAccess`), `MIUIAccessibility` and `com.miui.accessibility` are protected/kept. TalkBack (`com.google.android.marvin.talkback`) is debloated by explicit request. |
 | Added Corepatch & Disabled Flag Secure | **Partial:** the Corepatch equivalent is the build-time `v4.2ApkProtectionRemove` framework signature bypass (below). `Disabled Flag Secure` is **not bundled**; no smali/binary artifact exists in the available uploads, so apps that set `FLAG_SECURE` still block screenshots. |
-| Added Revived Installer (XAPK support) | `Revived Installer` is **not bundled**: no InstallerX Revived APK is present in the supplied files. The bundled Kashi HyperOS package installer (MIUI + Google, with privapp allowlist) is always installed instead. Build-time URL app slots can unpack `.apkm`/`.apks`/`.xapk` bundles with `scripts/apk_bundle.py`, but that is not an on-device XAPK-capable installer UI. |
+| Added Revived Installer (XAPK support) | **Implemented:** the latest InstallerX Revived release (`com.rosan.installer.x.revived`) is installed as a privileged app in `product/priv-app/InstallerXRevived` with a generated privapp allowlist, next to Google's package installer. XAPK/APKS bundles can be opened with it; the donor's stock MIUI installer stays installed as the system fallback. Build-time URL app slots can unpack `.apkm`/`.apks`/`.xapk` bundles with `scripts/apk_bundle.py`, but that is not an on-device XAPK-capable installer UI. |
 | Added Joyose Peace | `Joyose Peace` is **not bundled/applied**: no patch artifact exists. `com.xiaomi.joyose` is debloated by explicit request. |
 | Added Google Play Store | **Implemented when the donor lacks it:** `GMS_FROM_BASE=auto` copies Play Services, GSF and Play Store (`com.android.vending`) from the base ROM, and `com.android.vending` is protected from debloat. |
 | Added Gallery + Global Calendar | **Implemented:** donor Gallery (`com.miui.gallery` / `HyperGalleryPluginCn`) and Global Calendar (`com.xiaomi.calendar` / `MiuiCalendarGlobal`) are kept/protected; HyperOS 4 donors get the project's modded global Gallery by default, and `gallery_apk_url` can still override it. |
