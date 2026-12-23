@@ -1973,7 +1973,7 @@ marble_tweaks_fix() {
     local rc="$DEVICE_FILES_DIR/vendor/etc/init/marble-tweaks.rc" logf="$WORK/marble_tweaks.log" line
     [[ -f $rc ]] || return 0
     case ${EXTRA_PROPS:-off} in
-        [Tt][Rr][Uu][Ee]|[Oo][Nn]|1|[Yy][Ee][Ss]) ;;
+        [Tt][Rr][Uu][Ee]|[Oo][Nn]|1|[Yy][Ee][Ss]|[Aa][Ll][Ll]) ;;
         *)
             rm -f "$B_FS/vendor/etc/init/marble-tweaks.rc" \
                   "$B_FS/vendor/etc/marble-tweaks.sh" \

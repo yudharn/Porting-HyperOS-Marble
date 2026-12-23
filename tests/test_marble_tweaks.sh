@@ -206,4 +206,9 @@ check "on: helper applied the domain" grep -qx '(type marble_tweaks)' \
 check "on: stale policy removed" test ! -e "$gate/odm/etc/selinux/precompiled_sepolicy"
 check "on: logged as included" grep -q 'marble-tweaks: runtime tweaks included' "$work/gate-on.out"
 
+B_FS="$gate" EXTRA_PROPS=all marble_tweaks_fix > "$work/gate-all.out" 2>&1
+check "all: rc kept" test -f "$gate/vendor/etc/init/marble-tweaks.rc"
+check "all: scripts kept" test -f "$gate/vendor/etc/marble-tweaks.sh"
+check "all: logged as included" grep -q 'marble-tweaks: runtime tweaks included' "$work/gate-all.out"
+
 exit "$fail"

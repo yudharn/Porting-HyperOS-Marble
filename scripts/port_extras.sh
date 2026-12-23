@@ -739,7 +739,8 @@ material_props() {
 # HAL / input boost, audio HIFI/offload/capabilities, media feature flags,
 # Bluetooth A2DP/codec/profile capabilities, lightweight UX/clipboard/IME/touch
 # props, and the haptics flags. Off by default; EXTRA_PROPS=true (or the
-# workflow input extra_props) applies the whole subset.
+# workflow input extra_props) applies the whole subset, EXTRA_PROPS=all also
+# applies every remaining Prop.txt prop except the logging/telemetry ones.
 # Two render props are included on explicit request: debug.hwui.renderer=skiagl
 # and debug.renderengine.backend=skiaglthreaded (Prop.txt ships the Vulkan
 # values instead; the SkiaGL ones are a rendering trade-off the requester picked).
@@ -760,7 +761,8 @@ extra_props() {
     case $mode in
         ""|off|false|0|no) log "extra props: disabled (EXTRA_PROPS=${EXTRA_PROPS:-off})"; return 0 ;;
         true|on|1|yes) ;;
-        *) warn "extra props: EXTRA_PROPS '$EXTRA_PROPS' unknown (off|true), keeping off"; return 0 ;;
+        all) ;;
+        *) warn "extra props: EXTRA_PROPS '$EXTRA_PROPS' unknown (off|true|all), keeping off"; return 0 ;;
     esac
     if [[ ! -f $pp ]]; then warn "extra props: $pp does not exist, skipped"; return 0; fi
     if [[ ! -f $vb ]]; then warn "extra props: $vb does not exist, vendor props will be skipped"; vendor_ok=0; fi
@@ -927,6 +929,129 @@ extra_props() {
         "debug.hwui.renderer=skiagl"
         "debug.renderengine.backend=skiaglthreaded"
     )
+    local props_all=(
+        # only with EXTRA_PROPS=all: every remaining Prop.txt prop, except
+        # logging/telemetry props
+        "persist.bluetooth.disableabsvol=true"
+        "ro.vendor.video_box.version=2"
+        "ro.com.google.ime.theme_dir="
+        "ro.com.google.ime.theme_file="
+        "debug.config.media.video.frc.support=true"
+        "debug.config.media.video.aie.support=true"
+        "debug.config.media.video.ais.support=true"
+        "ro.config.hw_quickpoweron=true"
+        "persist.sys.mi_shadow_supported=true"
+        "persist.sys.support_view_smoothcorner=true"
+        "persist.sys.support_window_smoothcorner=true"
+        "ro.miui.backdrop_sampling_enabled=true"
+        "enable_blurs_on_windows=1"
+        "persist.sys.add_blurnoise_supported=true"
+        "persist.sys.background_blur_status_default=true"
+        "persist.sys.background_blur_supported=true"
+        "persist.sys.sf.disable_blurs=0"
+        "ro.launcher.blur.appLaunch=1"
+        "ro.miui.has_blur=1"
+        "ro.miui.has_real_blur=1"
+        "ro.sf.blurs_are_caro=0"
+        "sf.blurs_are_expensive=1"
+        "ro.sf.blurs_are_expensive=1"
+        "ro.surface_flinger.supports_background_blur=1"
+        "persist.sys.sf_charge_anim_supported=true"
+        "ro.fb.mode=1"
+        "debug.enabletriplebuffer=1"
+        "persist.sys.enabletriplebuffer=1"
+        "debug.qc.hardware=true"
+        "com.qc.hardware=true"
+        "persist.service.pcsync.enable=0"
+        "debug.hwui.empty_window=false"
+        "debug.hwui.fps_limit=120"
+        "ro.config.enable.hw_accel=true"
+        "debug.hwui.render_dirty_regions=false"
+        "debug.hwui.fps_divisor=1"
+        "debug.hwui.force_hw_accel=true"
+        "debug.hwui.render_thread=true"
+        "ro.hwui.render_thread=true"
+        "ro.zygote.disable_gl_preload=false"
+        "debug.hwui.disable_vsync=true"
+        "debug.hwui.skip_eglmanager_telemetry=1"
+        "debug.sf.hw=1"
+        "debug.sf.disable_client_composition_cache=1"
+        "debug.sf.drop_missed_frames=1"
+        "debug.sf.auto_latch_unsignaled=1"
+        "debug.sf.use_frame_rate_priority=1"
+        "debug.sf.enable_egl_image_tracker=0"
+        "debug.sf.enable_gl_backpressure=0"
+        "debug.sf.enable_hwc_vds=0"
+        "debug.sf.enable_transaction_tracing=false"
+        "debug.sf.set_binder_thread_rt=1"
+        "debug.sf.treat_170m_as_sRGB=1"
+        "debug.sf.early.app.duration=15000000"
+        "debug.sf.early.sf.duration=15000000"
+        "debug.sf.late.app.duration=15000000"
+        "debug.sf.late.sf.duration=15000000"
+        "vendor.debug.sf.dynamic_duration.switch=1"
+        "vendor.debug.sf.dynamic_duration.app.decouple=15000000"
+        "vendor.debug.sf.dynamic_duration.sf.decouple=15000000"
+        "vendor.debug.sf.fbthint=1"
+        "vendor.debug.sf.validate_separate=1"
+        "persist.sys.stability.miui_fbo_enable=1"
+        "persist.sys.hdr_dimmer_support=true"
+        "persist.sys.hdr_dimmer_for_video_support=true"
+        "ro.surface_flinger.has_HDR_display=true"
+        "vendor.display.enable_hdr10_gpu_target=1"
+        "persist.sys.hdr_enabled=true"
+        "persist.vendor.sys.hdr.enabled=true"
+        "ro.vendor.display.hdr.enabled=true"
+        "ro.vendor.display.hdr10.enabled=true"
+        "ro.vendor.display.hdr10plus.enabled=true"
+        "media.mediadrm.hdr=true"
+        "media.mediacodec.hdr=true"
+        "media.stagefright.hdr=true"
+        "ro.vendor.display.hlg.enabled=true"
+        "ro.vendor.media.hdr.vivid=true"
+        "persist.vendor.media.hdr.vivid=true"
+        "debug.config.media.video.dolby_vision_suports=true"
+        "ro.hardware.display.dolby_vision=1"
+        "ro.media.dolby_vision.support=true"
+        "ro.media.dolby_vision.enable=true"
+        "ro.media.dolbyvision.support=true"
+        "ro.media.dolby_vision=true"
+        "ro.system.media.dolby_vision=true"
+        "ro.system.feature.dolby_vision=true"
+        "ro.media.dolbyvision.property=true"
+        "ro.vendor.media.dolby_vision=true"
+        "ro.vendor.media.support.dolby_vision=true"
+        "ro.vendor.media.dolby_vision_hw=true"
+        "vendor.media.video.dolby_vision.enable=true"
+        "vendor.media.dolby_vision.support=true"
+        "persist.vendor.media.dolby_vision=true"
+        "persist.vendor.media.dolby_vision.enabled=1"
+        "persist.dolbyvision.force=1"
+        "persist.video.hdr.dolbyvision=true"
+        "ro.video.dolbyvision.force=true"
+        "ro.vendor.display.dolby_vision=true"
+        "ro.vendor.media.video.dolby_vision=true"
+        "vendor.display.enable_dolbyvision=1"
+        "persist.vendor.dolbyvision.enable=true"
+        "media.mediadrm.dv=true"
+        "media.mediacodec.dv=true"
+        "ro.vendor.display.dv.enabled=true"
+        "ro.video.dolby_vision_omx=true"
+        "persist.sys.usb.config=mtp"
+        "dalvik.vm.checkjni=false"
+        "ro.kernel.checkjni=0"
+        "persist.sys.strictmode.disable=true"
+        "persist.sys.report_anr=false"
+        "persist.vendor.bluetooth.prefferedrole=master"
+        "persist.vendor.btstack.enable.lpa=false"
+        "persist.vendor.qcom.bluetooth.a2dp_mcast_test.enabled=false"
+        "persist.vendor.qcom.bluetooth.twsp_state.enabled=false"
+        "vendor.bluetooth.ldac.abr=false"
+        "vendor.btstack.absolute_volume=false"
+        "persist.vendor.btstack.absolute_volume=false"
+        "persist.vendor.btstack.absvolfeature=false"
+    )
+    if [[ $mode == all ]]; then props+=( "${props_all[@]}" ); fi
     for kv in "${props[@]}"; do
         k=${kv%%=*}; v=${kv#*=}
         case $k in
@@ -942,7 +1067,11 @@ extra_props() {
         n=$((n + 1))
     done
     ok "extra props: $n applied (EXTRA_PROPS=$EXTRA_PROPS)"
-    log "extra props: not included (not recommended or risky in issue #9 or Prop.txt): privapp=log, debug.* (except the requested SkiaGL render props), logging/telemetry, thermal limit, density, hibernate/fast poweron, dpps, display/HDR/blur/GPU/UI tuning, ubwc, safemedia bypass, absolute-volume overrides, surface_flinger timers, empty Gboard themes, branding"
+    if [[ $mode == all ]]; then
+        log "extra props: all mode: every Prop.txt prop applied except logging/telemetry props and keys whose existing value is preserved"
+    else
+        log "extra props: not included (not recommended or risky in issue #9 or Prop.txt): privapp=log, debug.* (except the requested SkiaGL render props), logging/telemetry, thermal limit, density, hibernate/fast poweron, dpps, display/HDR/blur/GPU/UI tuning, ubwc, safemedia bypass, absolute-volume overrides, surface_flinger timers, empty Gboard themes, branding"
+    fi
 }
 
 # ------------------------------------------------------------------ AI key entry (issue #6)

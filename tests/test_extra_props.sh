@@ -79,7 +79,7 @@ cp "$work/no/product/etc/build.prop" "$work/no.before.product"
 P_FS="$work/no" B_FS="$work/no/base" EXTRA_PROPS=off extra_props >"$work/no.out" 2>&1
 check "off: product untouched" cmp -s "$work/no.before.product" "$work/no/product/etc/build.prop"
 P_FS="$work/no" B_FS="$work/no/base" EXTRA_PROPS=bogus extra_props >"$work/bogus.out" 2>&1
-check "unknown value: warns and stays off" grep -q 'unknown (off|true)' "$work/bogus.out"
+check "unknown value: warns and stays off" grep -q 'unknown (off|true|all)' "$work/bogus.out"
 check "unknown value: product untouched" cmp -s "$work/no.before.product" "$work/no/product/etc/build.prop"
 
 # C: true -> the safe subset lands in its partition, conflicts on kept keys corrected
@@ -143,5 +143,28 @@ P_FS="$work/nov" B_FS="$work/nov/base" EXTRA_PROPS=true extra_props >"$work/nov.
 check "no vendor build.prop: warns" grep -q 'does not exist' "$work/nov.out"
 check "no vendor build.prop: product prop still applied" test "$(get_prop "$work/nov/product/etc/build.prop" sys.haptic.media)" = true
 check "no vendor build.prop: vendor prop skipped" bash -c "! grep -q 'vendor.audio.offload.buffer.size.kb' '$work/nov/product/etc/build.prop'"
+
+# F: all -> the safe subset plus every remaining Prop.txt prop, except logging
+make_tree "$work/all"
+P_FS="$work/all" B_FS="$work/all/base" EXTRA_PROPS=all extra_props >"$work/all.out" 2>&1
+ap="$work/all/product/etc/build.prop"; av="$work/all/base/vendor/build.prop"
+check "all: SurfaceFlinger debug prop applied" test "$(get_prop "$ap" debug.sf.hw)" = 1
+check "all: HDR display prop applied" test "$(get_prop "$ap" ro.surface_flinger.has_HDR_display)" = true
+check "all: Dolby Vision prop applied" test "$(get_prop "$ap" ro.media.dolby_vision)" = true
+check "all: blur prop applied" test "$(get_prop "$ap" persist.sys.background_blur_supported)" = true
+check "all: absolute volume prop applied" test "$(get_prop "$ap" persist.bluetooth.disableabsvol)" = true
+check "all: USB config prop applied" test "$(get_prop "$ap" persist.sys.usb.config)" = mtp
+check "all: checkjni prop applied" test "$(get_prop "$ap" dalvik.vm.checkjni)" = false
+check "all: vendor debug prop applied" test "$(get_prop "$av" vendor.debug.sf.fbthint)" = 1
+check "all: vendor video box prop applied" test "$(get_prop "$av" ro.vendor.video_box.version)" = 2
+check "all: SkiaGL renderer still wins over the Prop.txt Vulkan value" test "$(get_prop "$ap" debug.hwui.renderer)" = skiagl
+check "all: SkiaGL backend still wins" test "$(get_prop "$ap" debug.renderengine.backend)" = skiaglthreaded
+check "all: existing surround boost preserved" test "$(get_prop "$av" ro.vendor.audio.speaker.surround.boost)" = 110
+check "all: logging prop still absent (product)" bash -c "! grep -q '^ro.miui.log_level=' '$ap'"
+check "all: offline log prop still absent" bash -c "! grep -q '^persist.sys.offlinelog.logcat=' '$ap'"
+check "all: profiler prop still absent" bash -c "! grep -q '^profiler.force_disable_ulog=' '$ap'"
+check "all: nocheckin prop still absent" bash -c "! grep -q '^ro.config.nocheckin=' '$ap'"
+check "all: count logged" grep -q 'extra props: 268 applied' "$work/all.out"
+check "all: mode described in the log" grep -q 'all mode' "$work/all.out"
 
 exit "$fail"
