@@ -223,6 +223,8 @@ check "InstallerX Revived installed" \
     grep -q "INSTALL package_installer_revived|com.rosan.installer.x.revived|.*/prebuilts/default_apps/package_installer/InstallerX-Revived.apk|product/priv-app/InstallerXRevived" "$INSTALL_CALLS"
 check "GooglePackageInstaller installed" \
     grep -q "INSTALL package_installer_google|com.google.android.packageinstaller|.*/prebuilts/default_apps/package_installer/GooglePackageInstaller.apk|product/priv-app/GooglePackageInstaller" "$INSTALL_CALLS"
+check "global Weather installed over the debloated CN folder" \
+    grep -q "INSTALL weather|com.miui.weather2|https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/Weather_G-18.0.1.6-R.apk|product/priv-app/Weather" "$INSTALL_CALLS"
 check "AppVault installed" \
     grep -q "INSTALL appvault|com.miui.personalassistant|.*/prebuilts/default_apps/appvault/AppVault.apk|product/priv-app/MIUIPersonalAssistantPhoneOS2NoBeta" "$INSTALL_CALLS"
 check "Screenshot (Kashi) installed" \

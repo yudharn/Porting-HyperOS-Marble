@@ -249,6 +249,8 @@ systemui_plugin_install() {
 #   Theme Manager (com.android.thememanager) with libs
 #   Package Installer: InstallerX Revived (latest) + GooglePackageInstaller
 #   (privileged allowlists generated from each APK)
+#   Weather: global com.miui.weather2 APK from its release URL, replacing the
+#   debloated CN Weather folder
 #   AppVault (com.miui.personalassistant) with libs + privapp allowlist
 #   Screenshot (com.miui.screenshot) with libs, Kashi HyperOS Screenshot mod
 # All APKs are bundled byte-for-byte under prebuilts/default_apps/ and installed
@@ -357,6 +359,14 @@ default_apps_install() {
         apps_install package_installer_google com.google.android.packageinstaller "$src" product/priv-app/GooglePackageInstaller
     else
         warn "default_apps: GooglePackageInstaller APK missing ($src), skipped"
+    fi
+
+    # ---- Weather (global APK; the CN product/priv-app/Weather is debloated) ----
+    src=${WEATHER_APK_URL:-https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/Weather_G-18.0.1.6-R.apk}
+    if [[ -n $src ]]; then
+        apps_install weather com.miui.weather2 "$src" product/priv-app/Weather
+    else
+        warn "default_apps: WEATHER_APK_URL empty, global Weather skipped"
     fi
 
     # ---- AppVault ----
