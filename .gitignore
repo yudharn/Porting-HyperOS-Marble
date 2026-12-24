@@ -3,6 +3,7 @@
 /out/
 *.zip
 *.zip.sha256
+!prebuilts/bootanimation/bootanimation.zip
 
 # python
 __pycache__/

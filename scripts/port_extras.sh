@@ -20,7 +20,7 @@
 #    drop_rear_screen           drop the donor rear-screen payload, issue #7
 #    drop_autoinstall_packages  drop Play Auto Install (PAI/VPA) stubs and configs (android.autoinstalls.config.*)
 #    cellbroadcast_from_base    donor without the cell broadcast receiver -> take the base one, issue #8
-#    files_from_base            bootanimation, VoiceTrigger (base A15), light props (HyperOS-Port-Python)
+#    files_from_base            bootanimation (prebuilts/bootanimation), VoiceTrigger (base A15), light props (HyperOS-Port-Python)
 #    rom_branding               "by xiaomi.eu" / "by %s" in About phone -> "by $ROM_AUTHOR" (RRO overlay)
 #    ydos_branding              always-on "HyperYDOS" About phone logo (RRO)
 #    framework_sigpatch_install  build-time APK signature bypass patch for framework.jar/services.jar/miui-services.jar
@@ -1206,14 +1206,27 @@ cellbroadcast_from_base() {
 
 # ------------------------------------------------------------------ from base (HyperOS-Port-Python)
 # replacements.json + props.py toraidl/HyperOS-Port-Python:
-# - bootanimation.zip from the base
+# - bootanimation.zip from prebuilts/bootanimation (repo), or BOOT_ANIM override; base copy as last resort
 # - VoiceTrigger from the base if base Android < 16 and the donor is HyperOS 3+ (donor VoiceTrigger crashes on A15)
 # - drop ro.miui.density.primaryscale (UI scale of the donor screen)
 # - ro.miui.cust_erofs=0 if the base does not set it (marble cust is not erofs)
 files_from_base() {
-    local b p d bver pver f n=0
-    b="$B_FS/product/media/bootanimation.zip"; p="$P_FS/product/media/bootanimation.zip"
-    if [[ -f $b ]]; then mkdir -p "$(dirname "$p")"; cp -f "$b" "$p"; ok "bootanimation.zip from the base"; fi
+    local b p src n=0
+    p="$P_FS/product/media/bootanimation.zip"
+    src=${BOOT_ANIM:-}
+    [[ -n $src ]] || src="$(dirname "$SCRIPT_DIR")/prebuilts/bootanimation/bootanimation.zip"
+    if [[ $src =~ ^https?:// ]]; then
+        src=$(fetch "$src" "$WORK" bootanimation.zip)
+    fi
+    if [[ -f $src ]]; then
+        mkdir -p "$(dirname "$p")"; cp -f "$src" "$p"
+        ok "bootanimation.zip from $src"
+    elif [[ -f "$B_FS/product/media/bootanimation.zip" ]]; then
+        mkdir -p "$(dirname "$p")"; cp -f "$B_FS/product/media/bootanimation.zip" "$p"
+        ok "bootanimation.zip from the base"
+    else
+        log "bootanimation.zip not found (no $src and no base copy)"
+    fi
 
     bver=$(get_prop "$B_FS/product/etc/build.prop" ro.product.build.version.release); bver=${bver%%.*}
     pver=$(cat "$P_FS/mi_ext/etc/build.prop" "$P_FS/product/etc/build.prop" "$P_FS/system/system/build.prop" 2>/dev/null \

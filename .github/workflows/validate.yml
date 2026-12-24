@@ -214,6 +214,12 @@ jobs:
         # drawables; the OS version line is left untouched.
         run: bash tests/test_ydos_branding.sh
 
+      - name: Bootanimation regression test
+        # bootanimation.zip is bundled in prebuilts/bootanimation (copied to
+        # product/media by files_from_base); BOOT_ANIM overrides it, the
+        # base ROM copy is the fallback.
+        run: bash tests/test_bootanimation.sh
+
       - name: Debloat keep/remove reconciliation regression test
         # Requested features (Accessibility, Mi Share, Gallery, Global Calendar,
         # IR Remote, Play Store, donor Joyose, patched AppVault) must not be
