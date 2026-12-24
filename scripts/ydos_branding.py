@@ -11,7 +11,10 @@ Settings.apk is not modified, so its platform signature stays intact.
 
 The logo has three outlines: "Hyper", "YDOS" and the small centered
 "By Yudharn" subtitle. The first two take the target's two colors, the subtitle
-reuses the second (accent) color.
+reuses the second (accent) color. The whole logo and the version suffix (when
+--version is given) are scaled by SCALE (1.5): the vector size attributes and
+every path coordinate are multiplied by SCALE, and the version text size,
+x and baseline follow the same factor.
 
   ydos_branding.py --settings Settings.apk --out OVERLAY_SRC
 """
@@ -26,6 +29,35 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOGO = os.path.join(HERE, "ydos_logo.xml")
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
+# The whole About phone logo (Hyper / YDOS / By Yudharn) and the version
+# suffix are scaled by this factor: the vector size attributes and every
+# pathData number are multiplied by SCALE, and the version text size,
+# x and baseline are scaled the same way.
+SCALE = 1.5
+
+_NUM = re.compile(r"-?\d+(?:\.\d+)?")
+
+def scale_number(tok, k):
+    v = float(tok) * k
+    out = "%.2f" % v
+    if "." in out:
+        out = out.rstrip("0").rstrip(".")
+    return out
+
+def scale_svg_numbers(s, k):
+    return _NUM.sub(lambda m: scale_number(m.group(0), k), s)
+
+def scale_logo_xml(text, k):
+    """Scale a vector drawable XML: root size attributes and pathData numbers."""
+    def attr(m):
+        return m.group(1) + scale_number(m.group(2), k) + m.group(3)
+    text = re.sub(r'(android:width=")([0-9.]+)(dp")', attr, text)
+    text = re.sub(r'(android:height=")([0-9.]+)(dp")', attr, text)
+    text = re.sub(r'(android:viewportWidth=")([0-9.]+)(")', attr, text)
+    text = re.sub(r'(android:viewportHeight=")([0-9.]+)(")', attr, text)
+    return re.sub(r'(android:pathData=")([^"]*)(")',
+                   lambda m: m.group(1) + scale_svg_numbers(m.group(2), k) + m.group(3),
+                   text)
 # drawable/xiaomi_os_logo.xml, drawable-night-v8/xiaomi_os_logo_new_lite.xml, ...
 ENTRY = re.compile(r"^res/(drawable[^/]*)/(xiaomi_os_logo[^/]*)\.(?:xml|png|webp)$")
 TARGET = "com.android.settings"
@@ -409,6 +441,8 @@ def main():
     except OSError as e:
         print("ERROR: cannot read %s: %s" % (LOGO, e))
         return 1
+    # the logo (and the version text below) is scaled by SCALE
+    logo = scale_logo_xml(logo, SCALE)
     try:
         root = ET.fromstring(logo)
     except ET.ParseError as e:
@@ -431,9 +465,14 @@ def main():
         else:
             try:
                 font = Font(font_path)
-                ver_path, ver_w = text_path(font, version, 20.0, 392, 42)
-                if ver_w > 104:
-                    ver_path, ver_w = text_path(font, version, 20.0 * 104.0 / ver_w, 392, 42)
+                # scale the version text the same way as the logo (SCALE)
+                ver_x, ver_base = 392 * SCALE, 42 * SCALE
+                ver_max_w = 104 * SCALE
+                ver_path, ver_w = text_path(font, version, 20.0 * SCALE, ver_x, ver_base)
+                if ver_w > ver_max_w:
+                    ver_path, ver_w = text_path(font, version,
+                                                 20.0 * SCALE * (ver_max_w / ver_w),
+                                                 ver_x, ver_base)
                 print("VERSION %s drawn next to the logo (%.0f units wide)" % (version, ver_w))
             except (OSError, ValueError, struct.error) as e:
                 print("WARN cannot render the version text: %s" % e)

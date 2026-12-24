@@ -164,10 +164,13 @@ check "overlay logo has three outlines (Hyper, YDOS, By Yudharn)" \
     test "$(grep -c 'pathData=' "$src/res/drawable/xiaomi_os_logo.xml")" -eq 3
 check "overlay logo subtitle reuses the accent color" \
     bash -c "test \$(grep -c 'fillColor=\"#FF2655FF\"' '$src/res/drawable/xiaomi_os_logo.xml') -eq 2"
-check "overlay logo pathData is the YDOS outline" \
+check "overlay logo pathData is the scaled YDOS outline" \
     python3 - "$repo/scripts/ydos_logo.xml" "$src/res/drawable/xiaomi_os_logo.xml" <<'PY'
 import re, sys
-want = re.search(r'pathData="([^"]+)"', open(sys.argv[1]).read()).group(1)
+sys.path.insert(0, sys.argv[1].rsplit("/", 1)[0])
+import ydos_branding as y
+want = re.search(r'pathData="([^"]+)"',
+                  y.scale_logo_xml(open(sys.argv[1]).read(), y.SCALE)).group(1)
 got = re.findall(r'pathData="([^"]+)"', open(sys.argv[2]).read())
 assert got and got[0] == want, (len(want), got[:1])
 PY
@@ -301,17 +304,21 @@ check "version: overlay logo has four outlines" \
 check "version: text path uses the accent color" \
     test "$(grep -c 'fillColor="#FF2655FF"' "$logo")" -eq 3
 check "version: logged" grep -q 'VERSION v9.9' "$work/l.out"
-check "version: path stays inside the 500x71 viewport" python3 - "$logo" <<'PY'
+check "version: path stays inside the scaled viewport" python3 - "$logo" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
 paths = re.findall(r'pathData="([^"]+)"', text)
 assert len(paths) == 4, len(paths)
+m = re.search(r'android:viewportWidth="(\d+)"', text)
+w = float(m.group(1))
+m = re.search(r'android:viewportHeight="(\d+(?:\.\d+)?)"', text)
+h = float(m.group(1))
 nums = [float(n) for n in re.findall(r'-?\d+(?:\.\d+)?', paths[3])]
 assert len(nums) >= 4 and len(nums) % 2 == 0, len(nums)
 for i in range(0, len(nums), 2):
     x, y = nums[i], nums[i + 1]
-    assert 0 <= x <= 500, x
-    assert 0 <= y <= 71, y
+    assert 0 <= x <= w, (x, w)
+    assert 0 <= y <= h, (y, h)
 print("ok: version path inside the viewport")
 PY
 check "version: font lookup can be empty" python3 - "$repo" <<'PY'
