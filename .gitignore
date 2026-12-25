@@ -4,6 +4,7 @@
 *.zip
 *.zip.sha256
 !prebuilts/bootanimation/bootanimation.zip
+!prebuilts/kernel66/boot.zip
 
 # python
 __pycache__/

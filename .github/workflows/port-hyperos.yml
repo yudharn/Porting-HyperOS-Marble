@@ -3,7 +3,7 @@ name: Port HyperOS -> marble (Recovery)
 # Quick-port HyperOS from a donor device to the POCO F5 (marble).
 # Base (firmware, vendor_boot, dtbo, vendor, odm, vendor_dlkm) = xiaomi.eu marble zip
 # Port (system, system_ext, product, mi_ext)                   = donor HyperOS full OTA ROM
-# boot.img = the boot_img boolean (true = Melt-Rebase 5.10.276 from its release URL, false = stock base kernel); recovery.img is not included.
+# boot.img = the boot_img boolean (true = Melt-Rebase 5.10.276 from its release URL, false = Linux 6.6 from prebuilts/kernel66 when present, else stock base kernel); recovery.img is not included.
 # Output: recovery flashable zip (OrangeFox). With INSTALLER=base the layout matches the xiaomi.eu zip:
 #   META-INF/ (installer, flash only, no wipe) + images/*.img + images/super.img (single raw unless SUPER_SINGLE=false)
 
@@ -91,9 +91,9 @@ on:
           - "off"
           - "true"
       boot_img:
-        description: "true = Melt-Rebase boot.img (kernel 5.10.276, needed for Android 17 donors) | false = stock marble kernel from the base (safest first flash)."
+        description: "true = Melt-Rebase boot.img (kernel 5.10.276) | false = bundled Linux 6.6 kernel when prebuilts/kernel66 exists (the default; boot_img=true uses the base 5.10 modules instead), otherwise the stock marble kernel from the base."
         required: false
-        default: true
+        default: false
         type: boolean
       gpu_driver:
         description: "Apply the bundled Adreno GPU driver (V837.0.9 full) over the marble vendor tree. Unchecked = keep the base GPU driver."
@@ -194,6 +194,7 @@ env:
   TOOLKIT_REPO: toraidl/hyperos_port
   TOOLKIT_SHA: 523b0f6378e77e9e93ba6e15a064f45b26274eab
   SPLIT_SIZE: 1900M
+  KERNEL66: auto              # auto = apply prebuilts/kernel66 when boot.zip is present and no custom boot_img (true = require it, false = off)
 
 jobs:
   port:

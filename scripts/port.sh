@@ -3,6 +3,7 @@
 #  port.sh - Quick-port HyperOS from a donor device to marble (POCO F5)
 #
 #  Concept: firmware + boot/vendor_boot/dtbo + vendor/odm/vendor_dlkm from the BASE
+#  (optional prebuilts/kernel66 overlays Linux 6.6 boot/vendor_boot/dtbo + vendor/vendor_dlkm)
 #  (marble ROM, e.g. xiaomi.eu), system/system_ext/product/mi_ext from the PORT (donor).
 #  Output: recovery flashable zip (META-INF/ + images/), for OrangeFox/TWRP.
 #  INSTALLER=base: META-INF from the base zip; super = single images/super.img (SUPER_SINGLE=false: .0..N like the base).
@@ -86,6 +87,9 @@ FIXED_TS=1230768000
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 VNDK_FALLBACK_DIR=${VNDK_FALLBACK_DIR:-$SCRIPT_DIR/../prebuilts/vndk}  # prebuilt com.android.vndk.vNN APEXes when the base lacks one
 DEVICE_FILES_DIR=${DEVICE_FILES_DIR:-$SCRIPT_DIR/../devices/$TARGET_DEVICE}
+KERNEL66=${KERNEL66:-auto}                # auto = use prebuilts/kernel66 when present | true | false
+KERNEL66_DIR=${KERNEL66_DIR:-$SCRIPT_DIR/../prebuilts/kernel66}
+KERNEL66_ON=false
 DEBLOAT_PACKAGES_FILE=${DEBLOAT_PACKAGES_FILE:-$SCRIPT_DIR/../debloat_packages.txt}
 BIN="$TOOLS_DIR/bin/Linux/x86_64"
 PYBIN="$TOOLS_DIR/bin"
@@ -1056,6 +1060,68 @@ launcher_home_fix() {
     [[ $n -gt 0 ]] || log "launcher: $key is already $pkg"
 }
 
+# ------------------------------------------------------------------ kernel 6.6 (BaSO4X/marble_rom_build)
+# The prebuilt Linux 6.6 kernel needs its matching boot.img, vendor_boot.img,
+# dtbo.img, vendor and vendor_dlkm trees; the stock 5.10 modules cannot load.
+# kernel66_fix.py deletes the stock modules, overlays the 6.6 trees and merges
+# the SELinux/fs config entries (all vendor_dlkm modules must be vendor_file).
+kernel66_resolve() {
+    case ${KERNEL66,,} in
+        auto)
+            # boot_img=true selects the Melt-Rebase 5.10 kernel with the base
+            # 5.10 modules; only use the bundled 6.6 kernel when it is not set.
+            if [[ -z ${BOOT_IMG:-} && -f $KERNEL66_DIR/boot.zip ]]; then KERNEL66_ON=true; else KERNEL66_ON=false; fi ;;
+        true|1|yes|on)
+            if [[ -n ${BOOT_IMG:-} ]]; then
+                die "kernel66: KERNEL66=$KERNEL66 cannot be combined with BOOT_IMG/boot_img=true (that selects a 5.10 kernel, incompatible with the bundled 6.6 modules). Set boot_img=false or KERNEL66=false"
+            fi
+            [[ -f $KERNEL66_DIR/boot.zip ]] || die "kernel66: KERNEL66=$KERNEL66 but $KERNEL66_DIR/boot.zip is missing"
+            KERNEL66_ON=true ;;
+        false|0|no|off) KERNEL66_ON=false ;;
+        *) die "KERNEL66=${KERNEL66} is invalid (auto, true or false)" ;;
+    esac
+}
+
+kernel66_replace_images() {
+    is_true "${KERNEL66_ON:-false}" || return 0
+    local dir=$KERNEL66_DIR img="$WORK/kernel66_boot.img" p src dst bsz nsz
+    [[ -f $dir/boot.zip ]] || die "kernel66: $dir/boot.zip missing"
+    if ! unzip -p "$dir/boot.zip" boot.img > "$img" || [[ ! -s $img ]]; then
+        die "kernel66: cannot extract boot.img from $dir/boot.zip"
+    fi
+    [[ $(head -c 8 "$img") == "ANDROID!" ]] || die "kernel66: boot.img from boot.zip is not an Android boot image"
+    for p in boot vendor_boot dtbo; do
+        if [[ $p == boot ]]; then src=$img; else src="$dir/$p.img"; fi
+        [[ -f $src ]] || die "kernel66: $src missing"
+        case $p in
+            vendor_boot) [[ $(head -c 8 "$src") == "VNDRBOOT" ]] || die "kernel66: $src is not an Android vendor_boot image" ;;
+            dtbo) [[ $(head -c 4 "$src" | od -An -tx1 | tr -d ' \n') == d7b7ab1e ]] || die "kernel66: $src is not a DTBO image" ;;
+        esac
+        dst="$B_IMG/$p.img"
+        if [[ -f $dst ]]; then
+            bsz=$(stat -c%s "$dst"); nsz=$(stat -c%s "$src")
+            [[ $nsz -le $bsz ]] || die "kernel66: $p.img ($nsz bytes) is larger than the base partition image ($bsz bytes)"
+        fi
+    done
+    cp -f "$img" "$B_IMG/boot.img"
+    cp -f "$dir/vendor_boot.img" "$B_IMG/vendor_boot.img"
+    cp -f "$dir/dtbo.img" "$B_IMG/dtbo.img"
+    rm -f "$img"
+    ok "kernel66: boot.img (Linux 6.6), vendor_boot.img and dtbo.img replaced"
+}
+
+kernel66_apply() {
+    is_true "${KERNEL66_ON:-false}" || return 0
+    local logf="$WORK/kernel66.log" line
+    [[ -d $B_FS/vendor_dlkm ]] || die "kernel66: $B_FS/vendor_dlkm was not extracted (the base must ship vendor_dlkm)"
+    if ! python3 "$SCRIPT_DIR/kernel66_fix.py" "$B_FS" "$KERNEL66_DIR" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "kernel66: cannot apply the Linux 6.6 vendor/vendor_dlkm overlay (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "kernel66: Linux 6.6 vendor/vendor_dlkm overlay applied"
+}
+
 # Android 17 (API 37) framework uses epoll_pwait2, which the Linux kernel only
 # provides from 5.11 on. The marble stock kernel is 5.10.236: RenderThread's
 # poll() fails with EINVAL/"Function not implemented" and the boot hangs at the
@@ -1065,6 +1131,10 @@ kernel_note() {
     local sdk
     sdk=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
     [[ ${sdk:-0} -ge 37 ]] || return 0
+    if is_true "${KERNEL66_ON:-false}"; then
+        log "kernel: Android $sdk donor, the bundled Linux 6.6 kernel provides epoll_pwait2"
+        return 0
+    fi
     if [[ -n $BOOT_IMG ]]; then
         log "kernel: Android $sdk donor, BOOT_IMG is set -> it must provide epoll_pwait2 (a 5.10 kernel with the backport, e.g. Glow-Kernel 5.10.265, is enough)"
     else
@@ -2637,6 +2707,7 @@ main() {
     mkdir -p "$WORK/dl" "$OUT"
     WORK=$(readlink -f "$WORK"); OUT=$(readlink -f "$OUT")
     : > "$WORK/base.env"
+    kernel66_resolve
     build_fstab_flags
 
     B_IMG="$WORK/base/images"; P_IMG="$WORK/port/images"
@@ -2645,9 +2716,9 @@ main() {
     mkdir -p "$OUT_IMG_TMP"
 
     # base partitions extracted then rebuilt: vendor & odm always (patched),
-    # vendor_dlkm only if EXT4 is requested (otherwise used as-is from the base)
+    # vendor_dlkm if EXT4 is requested or when kernel66 overlays its 6.6 modules
     BASE_REBUILD="vendor odm"
-    if in_list vendor_dlkm "$EXT4_PARTITIONS"; then BASE_REBUILD+=" vendor_dlkm"; fi
+    if in_list vendor_dlkm "$EXT4_PARTITIONS" || is_true "${KERNEL66_ON:-false}"; then BASE_REBUILD+=" vendor_dlkm"; fi
     for p in $EXT4_PARTITIONS; do
         if ! in_list "$p" "$PORT_PARTITIONS $BASE_REBUILD"; then
             die "ext4_partitions: '$p' unknown. Choices: $PORT_PARTITIONS $BASE_REBUILD"
@@ -2710,8 +2781,8 @@ main() {
             die "the base ROM did not produce $p.img (super not found/unreadable). Use the xiaomi.eu marble recovery zip, a fastboot .tgz ROM, or an OTA zip (payload.bin). See the 'ROM contents' list above."
         fi
     done
-    if in_list vendor_dlkm "$EXT4_PARTITIONS" && [[ ! -f $B_IMG/vendor_dlkm.img ]]; then
-        die "ext4_partitions includes vendor_dlkm but the base ROM has no vendor_dlkm.img"
+    if { in_list vendor_dlkm "$EXT4_PARTITIONS" || is_true "${KERNEL66_ON:-false}"; } && [[ ! -f $B_IMG/vendor_dlkm.img ]]; then
+        die "the base ROM has no vendor_dlkm.img (required by EXT4_PARTITIONS or kernel66)"
     fi
     # INSTALLER=base needs META-INF from the base zip: check now, not after a 20 minute build
     if [[ $INSTALLER == base && ! -d $WORK/base_META-INF ]]; then
@@ -2745,6 +2816,10 @@ main() {
         [[ -f $P_IMG/$p.img ]] || continue
         log "extract port $p"; extract_img "$P_IMG/$p.img" "$P_FS"; rm -f "$P_IMG/$p.img"
     done
+    if is_true "${KERNEL66_ON:-false}"; then
+        kernel66_replace_images
+        kernel66_apply
+    fi
     dfree
     group_end
 
@@ -2791,7 +2866,7 @@ main() {
     sync_security_patch  # vendor security patch date = the donor system one
     props_effective
     iorapd_fix    # A17 donor: persist.sys.stability.PrereadEnable=false (no /dev/iorap_dev on 5.10)
-    kernel_note   # A17 donor: epoll_pwait2 is not in the stock 5.10 kernel (BOOT_IMG)
+    kernel_note   # A17 donor: epoll_pwait2 is provided by the 6.6 kernel, or needs BOOT_IMG on 5.10
     apk_stub_note    # 0-byte APK placeholders (PackageManager logs 'Failed to parse')
     if is_true "$OVERLAY_FIX"; then fix_overlays "$donor" "$base_dev"; fi
     report_app_sizes
@@ -2955,7 +3030,7 @@ main() {
         echo "disable_encryption=$DISABLE_ENCRYPTION"; echo "rw_mount=$RW_MOUNT"; echo "mount_rw=$MOUNT_RW"
         echo "disable_avb=$DISABLE_AVB"; echo "debug_adb=$DEBUG_ADB"
         echo "super_size=$SUPER_SIZE"; echo "super_format=$RECOVERY_SUPER"
-        echo "boot_img=${BOOT_IMG:-base}"; echo "installer=$mode"
+        echo "boot_img=${BOOT_IMG:-base}"; echo "kernel66=$KERNEL66_ON"; echo "installer=$mode"
         echo "anti_ver=${ANTI_VER:-unknown}"; echo "build_date=$stamp"
     } > "$pkg/META-INF/port_info.txt"
     ls -la "$pkg/images"

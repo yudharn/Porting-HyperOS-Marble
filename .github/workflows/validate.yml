@@ -278,6 +278,11 @@ jobs:
         # backport, selected by the boot_img boolean.
         run: bash tests/test_boot_img.sh
 
+      - name: kernel66 prebuilt Linux 6.6 port regression test
+        # BaSO4X kernel-6.6 assets: boot/vendor_boot/dtbo replacement,
+        # vendor/vendor_dlkm overlay, delete manifest and SELinux config merge.
+        run: bash tests/test_kernel66.sh
+
       - name: MiSound donor regression test
         # MiSound is kept from the donor (not replaced with the base one).
         run: bash tests/test_misound_donor.sh

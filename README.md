@@ -27,7 +27,7 @@ The output is a zip you can install straight from OrangeFox. Its contents and la
 
 In short, the ported ROM is put together from two ROMs:
 
-- **Base (marble):** the xiaomi.eu marble ROM. Everything tied to the hardware comes from here: firmware, `vendor`, `odm`, `vendor_dlkm`, `vendor_boot`, `dtbo`.
+- **Base (marble):** the xiaomi.eu marble ROM. Everything tied to the hardware comes from here: firmware, `vendor`, `odm`, `vendor_dlkm`, `vendor_boot`, `dtbo` (the bundled Linux 6.6 kernel/modules from `prebuilts/kernel66` are overlaid on top when enabled).
 - **Donor:** HyperOS from another phone, e.g. the REDMI K90 (annibale) on Android 17. The UI and the system come from here: `system`, `system_ext`, `product`, `mi_ext`.
 
 After merging them, `scripts/port.sh` patches the parts that usually stop a port from booting:
@@ -65,7 +65,7 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
   (default `auto`, skipped with a warning when java/smali are unavailable).
 - **PowerKeeper FPS limits (build-time):** the PowerKeeper part of Kashi's FPS Limitations Patcher v4.0 (@kashis_cringey_stuffs, public domain) is applied by `scripts/powerkeeper_fps_fix.py`: the APK dex is baksmali'd, the refresh-rate cap methods (`DisplayFrameSetting.setScreenEffect*`), the video dynamic-refresh handler, the thermal display cap and the exported cloud-test handler are remade by exact method signature, the battery-saver CPU cap path is redirected, and the dex is rebuilt and re-signed with the build test key. `POWERKEEPER_FPS_FIX` = `auto` (default) / `true` (fail if it cannot patch) / `false`. Joyose is not patched (it is debloated). Re-signing relies on the framework signature bypass above, which is on by default.
 - **UI extras (build-time):** `Radius.apk` (static RRO targeting `android`, 25dp rounded popup corners) and the `framework-res` MIUI theme file that removes the navigation bar space are overlaid from `devices/marble/product/`.
-- **Adreno GPU driver (build-time):** the V837.0.9 full Adreno driver set is overlaid onto the marble vendor tree by `apply_device_files()` (`devices/marble/vendor/lib`, `lib64`, `firmware`, `etc/permissions`). `scripts/gpu_driver_fix.py` follows BaSO4X/marble_rom_build: it appends `fs_config`/`file_contexts` entries for every shipped driver file (libraries `same_process_hal_file` 0755, firmware `system_file` 0644, permission XMLs `vendor_configs_file` 0644) plus the runtime `vendor_file_contexts` patterns, and never changes entries the base already has. `GPU_DRIVER` (workflow input `gpu_driver`, default true) gates it: with false nothing is copied or labeled.
+- **Adreno GPU driver (build-time):** the bundled Adreno driver set (from [BaSO4X/marble_rom_build](https://github.com/BaSO4X/marble_rom_build) kernel-6.6, with OpenCL/dmabufheap libraries, Vulkan/dEQP tuning XMLs and firmware for a660/a730/a740v3/gen71100) is overlaid onto the marble vendor tree by `gpu_driver_fix()` (`devices/marble/gpu_driver/vendor/lib`, `lib64`, `firmware`, `etc/permissions`). `scripts/gpu_driver_fix.py` follows BaSO4X/marble_rom_build: it appends `fs_config`/`file_contexts` entries for every shipped driver file (libraries `same_process_hal_file` 0755, firmware `system_file` 0644, permission XMLs `vendor_configs_file` 0644) plus the runtime `vendor_file_contexts` patterns, and never changes entries the base already has. `GPU_DRIVER` (workflow input `gpu_driver`, default true) gates it: with false nothing is copied or labeled.
 - **Default system APKs (always installed, no workflow input/toggle):** the following APKs are bundled
   byte-for-byte under `prebuilts/default_apps/` and installed into the ported ROM after debloat/`devices/`,
   independently of `APPS_FROM_URL`. The launcher is chosen by the donor HyperOS major version (same
@@ -95,7 +95,7 @@ After merging them, `scripts/port.sh` patches the parts that usually stop a port
 - **Gallery, Editor and Camera from URL:** the camera is replaced by default (`camera_apk_url`) and HyperOS 4 donors get the project's modded global Gallery by default (`Gallery-5.4.2.10-0907-global-TECHMUKUL.apk`, `GALLERY_OS4_APK`); HyperOS 3 and older donors keep the donor Gallery. `gallery_apk_url` still overrides the Gallery for any donor, and `MEDIAEDITOR_APK_URL` is empty (the editor URL lives in workflow `env:` because the dispatch form is capped at 25 inputs), so the Editor (removed by debloat) is not reinstalled. Fill those settings to replace the apps too (`APPS_FROM_URL`). The app folder is found by package name and replaced completely, the native libs are extracted next to the APK, and for privileged apps a permission allowlist is generated from the APK, so a newer version can't crash system_server on boot. This runs after debloat and after the `devices/` files, so it wins over both (and over the camera taken from marble). If the package inside the APK isn't the expected one, the donor app is left alone; the HyperOS 4 default Gallery fails the build instead of silently keeping the donor Gallery.
 - **device_features unlock:** a few extra features are switched on in `marble.xml` and `marblein.xml` (smart FPS at the highest refresh rate, default eye-care mode, AOD fullscreen/always-on). The `unlock_features` input was removed from the workflow; set `UNLOCK_FEATURES` in the environment when running the script directly to change the list, or `none` to turn it off (empty = the defaults).
 - **Debloat:** unneeded apps are removed based on `debloat_packages.txt` (see **After installing, keep in mind**).
-- **boot.img:** `boot_img` is `false` by default, so the stock marble kernel from the base ROM is kept: the safest choice for a first flash. Set it to `true` to use the Melt-Rebase kernel **5.10.276** rebuilt by Yudharn (`https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/boot.img`), which backports `epoll_pwait2` (needed by Android 17 donors). `BOOT_IMG` also still accepts a URL/path to any other boot.img. The build checks that a custom boot.img still has a ramdisk (marble has no init_boot, so first-stage init lives there) and that the kernel is the same 5.10 series as the base. The modules in `vendor_boot` and `vendor_dlkm` are built for the base kernel, so if only the sublevel differs (for example 5.10.236 vs 5.10.270) the build just prints a warning. If the screen or touch is dead after boot, look for `disagrees about version` or `version magic` in `dmesg`.
+- **boot.img and Linux 6.6:** when `prebuilts/kernel66` is present (as on this branch), the build uses the matching Linux **6.6.165** `boot.img`, `vendor_boot.img`, `dtbo.img`, `vendor` and `vendor_dlkm` modules from there, following [BaSO4X/marble_rom_build](https://github.com/BaSO4X/marble_rom_build) (`kernel-6.6`). `kernel66_fix.py` deletes the stock 5.10 modules listed in `delete-manifest.txt`, overlays the 6.6 `vendor`/`vendor_dlkm` trees, and merges their `fs_config`/`file_contexts` entries (all 6.6 `vendor_dlkm` modules are labelled `vendor_file`, including `qca_cld3_qca6490.ko`, plus the bundled GPU driver labels). `KERNEL66=auto` (default) enables it when `boot.zip` exists and no custom `BOOT_IMG` is set; `KERNEL66=false` turns it off. `boot_img` still defaults to `false`; set `boot_img` to `true` to use the Melt-Rebase kernel **5.10.276** rebuilt by Yudharn (`https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/boot.img`), which backports `epoll_pwait2` (needed by Android 17 donors). `boot_img=true` disables `KERNEL66=auto` and keeps the base 5.10 modules, because the 6.6 modules do not load on 5.10; combining `KERNEL66=true` with `BOOT_IMG`/`boot_img=true` is rejected for the same reason. `BOOT_IMG` also accepts a URL/path to any other boot.img. The build checks that a custom boot.img still has a ramdisk (marble has no init_boot, so first-stage init lives there) and that the kernel is the same series as the base, so if only the sublevel differs (for example 5.10.236 vs 5.10.270) it just prints a warning. If the screen or touch is dead after boot, look for `disagrees about version` or `version magic` in `dmesg`.
 
 ### Requested features and current status
 
@@ -130,9 +130,9 @@ supplied uploads, donor ROM or partial reference filesystem and is not silently 
 ```
 META-INF/                 installer (from xiaomi.eu with INSTALLER=base, generated by the script with INSTALLER=ours)
 images/abl.img ... xbl_ramdump.img   marble firmware
-images/boot.img           kernel (Melt-Rebase 5.10.276 from its release URL if boot_img is true, stock marble otherwise)
-images/vendor_boot.img    patched (fstab)
-images/dtbo.img
+images/boot.img           kernel (prebuilts/kernel66 Linux 6.6.165 by default when present; Melt-Rebase 5.10.276 if boot_img is true; stock marble otherwise)
+images/vendor_boot.img    kernel66 vendor_boot.img if enabled, then patched (fstab)
+images/dtbo.img           kernel66 dtbo.img if enabled, otherwise from the base
 images/vbmeta.img, vbmeta_system.img
 images/cust.img
 images/super.img          the whole super partition as one raw image
@@ -161,8 +161,8 @@ A few things are done this way on purpose:
 | `iorapd` | `persist.sys.stability.PrereadEnable` in the donor product props. `auto` (default) forces it to `false` for Android 17 donors because `iorapd` needs `/dev/iorap_dev`, which the marble 5.10 kernel does not provide (otherwise it crash-loops every ~5 s). `keep` keeps the donor value, `off` forces `false` for any donor |
 | `material_props` | HyperOS 4 **Advanced textures** / **Visual style** props (`persist.sys.background_blur_*`, `bionic_material`). `auto` (default) sets them for Android 16+ donors when the base vendor supports background blur, `true` always, `false` off |
 | `extra_props` | optional extra props from issue #9 (safe subset of the reference CraftyOS RC1.0 list and reviewed safe props from `Prop.txt`): `off` keeps them out, `true` applies the safe subset (scheduler/minfree, perf HAL/input boost, audio HIFI/offload/capabilities, media feature flags, Bluetooth A2DP/codec/profile capabilities, lightweight UX/clipboard/IME/touch props, haptics) and enables the runtime tweaks (thermal profile, I/O scheduler, package disable); `all` additionally applies every remaining `Prop.txt` prop except logging/telemetry (255 total; experimental; the workflow form defaults to `all`, `port.sh` itself to `off`). Props marked not recommended or risky (debug.* except the two requested SkiaGL render props, the requested render/sf props, logging/telemetry, thermal limit, density, display/HDR/blur/GPU/UI tuning, security/privapp, absolute-volume overrides, empty Gboard themes) are never added |
-| `gpu_driver` | `true` (default) applies the bundled Adreno GPU driver (V837.0.9 full) over the marble vendor tree; `false` keeps the base driver |
-| `boot_img` | `true` = use the Melt-Rebase boot.img from its release URL (kernel 5.10.276, rebuilt by Yudharn, `epoll_pwait2` backported). `false` = stock marble kernel from the base ROM (safest for a first flash). The workflow form defaults to `true`, `port.sh` itself to `false`. `BOOT_IMG` can still be set to another boot.img URL/path via the environment |
+| `gpu_driver` | `true` (default) applies the bundled Adreno GPU driver (from BaSO4X/marble_rom_build kernel-6.6) over the marble vendor tree; `false` keeps the base driver |
+| `boot_img` | `true` = use the Melt-Rebase boot.img from its release URL (kernel 5.10.276, rebuilt by Yudharn, `epoll_pwait2` backported) and keep the base 5.10 modules (`KERNEL66=auto` turns off). `false` (default) = use the bundled Linux 6.6 kernel from `prebuilts/kernel66` when present, otherwise the stock marble kernel from the base ROM. `BOOT_IMG` can still be set to another boot.img URL/path via the environment |
 | `camera_apk_url` | `MiuiCamera` APK to install. The default replaces the donor camera with a working one. Empty = keep the camera from the base/donor |
 | `gallery_apk_url` | `MiuiGallery` APK to install. Empty = HyperOS 4 donors use the project's default Gallery (`GALLERY_OS4_APK`), older donors keep the donor Gallery |
 | `rom_version` | optional suffix for the output zip/artifact name and the About phone OS version line: empty = no suffix, `v1` = `HyperYDOS-v1_..._port_<date>.zip` and `4.0.100.1 (v1)` on About phone |
@@ -206,6 +206,8 @@ These live in the `env:` block of `.github/workflows/port-hyperos.yml` (the defa
 | `CHROME_APK` | link to `com.android.chrome.apkm` | where Chrome comes from. Empty = try the base ROM. Needs a Trichrome version that matches the donor |
 | `CHROME_FROM_BASE` | `true` | when `CHROME_APK` is empty, copy Chrome from the base ROM if it has one |
 | `APPS_FROM_URL` | `true` | install default YouTube/YouTube Music and replace Gallery, Editor and Camera with the URLs from the inputs above. `false` turns these URL installs off (Gboard, MIUISystemUIPlugin and the default system APKs are separate and always installed) |
+| `BOOT_IMG` | empty | extra boot.img URL/path (environment only; `true`/`bundled` = the Melt-Rebase kernel above, `false`/empty = none). Cannot be combined with `KERNEL66=true` |
+| `KERNEL66` | `auto` | `auto` applies the bundled Linux 6.6 kernel from `prebuilts/kernel66` when `boot.zip` exists and no `BOOT_IMG` is set; `false` disables the kernel66 overlay and `true` requires its assets. Env only (the workflow sets `auto`) |
 | `PORT_PARTITIONS` | `system system_ext product mi_ext` | partitions taken from the donor. Keep `mi_ext`: when it is missing from the list the base `mi_ext` is kept as-is, and on a cross-version port it shadows the ported product at runtime (stale priv-apps, 0-byte stubs, overlayfs mounts). The build warns when `mi_ext` is not in the list |
 | `ARCH64_FIX` | `auto` | `auto` applies the 64-bit guide only when the donor is detected 64-bit-only (no `armeabi-v7a` in the abilist and/or empty `system/lib`). `true` forces it, `false` turns it off |
 | `ARCH64_COPY_LIB` | `auto` | `auto` copies the base `system/lib` + `system_ext/lib` 32-bit libs only where the donor has none. `true` overwrites everything, `false` copies nothing |
@@ -233,7 +235,7 @@ Yes. The script isn't tied to Android 17. All the checks (VINTF, VNDK, linker) a
 
 ### Android 17 donors and the kernel (`epoll_pwait2`)
 
-An Android 17 (API 37) donor's framework calls `epoll_pwait2`, which Linux only provides from 5.11 on. The marble stock kernel is 5.10.236, so RenderThread logs `Poll failed ... Function not implemented` and the boot hangs after the launcher. Set `boot_img` to `true` (Melt-Rebase 5.10.276 - a local copy of this build was verified to contain `__arm64_sys_epoll_pwait2`) or point `BOOT_IMG` at a kernel that provides the syscall. Glow-Kernel v5.3 (5.10.265) is confirmed working by the issue reporter: Qualcomm's 5.10 tree backports the syscall, so a 5.10 kernel can still be enough. The version alone does not tell (5.10.236 and 5.10.265 are the same series), so the build only prints the requirement and does not block a stock kernel. With an Android 16 donor or older, the stock kernel is fine.
+An Android 17 (API 37) donor's framework calls `epoll_pwait2`, which Linux only provides from 5.11 on. The marble stock kernel is 5.10.236, so RenderThread logs `Poll failed ... Function not implemented` and the boot hangs after the launcher. When `prebuilts/kernel66` is present, the default Linux 6.6.165 kernel already provides `epoll_pwait2`, so no extra change is needed. Without the bundled kernel, set `boot_img` to `true` (Melt-Rebase 5.10.276 - a local copy of this build was verified to contain `__arm64_sys_epoll_pwait2`) or point `BOOT_IMG` at a kernel that provides the syscall. Glow-Kernel v5.3 (5.10.265) is confirmed working by the issue reporter: Qualcomm's 5.10 tree backports the syscall, so a 5.10 kernel can still be enough. The version alone does not tell (5.10.236 and 5.10.265 are the same series), so the build only prints the requirement and does not block a stock kernel. With an Android 16 donor or older, the stock kernel is fine.
 
 ### Android 17 donors and `iorapd`
 
@@ -544,10 +546,9 @@ devices/marble/product/etc/displayconfig/     display & brightness config
 devices/marble/vendor/bin/hw/                 vibrator-bridge (AIDL IVibrator/default bridge),
                                               ir-bridge (AIDL IConsumerIr/default service),
                                               micharge-bridge (AIDL IMiCharge/default bridge)
-devices/marble/gpu_driver/vendor/lib/, lib64/ Adreno GPU driver (EGL/GLES/Vulkan/OpenCL/LLVM libs,
-                                              V837.0.9 full set from adrenolaboratory)
-devices/marble/gpu_driver/vendor/firmware/     a660_sqe.fw (GPU firmware)
-devices/marble/gpu_driver/vendor/etc/permissions/  GPU Vulkan/GLES feature permission XMLs
+devices/marble/gpu_driver/vendor/lib/, lib64/ Adreno GPU driver (EGL/GLES/Vulkan/OpenCL/LLVM/dmabufheap libs)
+devices/marble/gpu_driver/vendor/firmware/     GPU firmware (a660_sqe.fw, a730_sqe.fw, a740v3_sqe.fw, gen71100_sqe.fw)
+devices/marble/gpu_driver/vendor/etc/permissions/  GPU Vulkan/GLES/dEQP tuning permission XMLs
 devices/marble/product/overlay/               Radius.apk (static RRO: 25dp rounded popup corners)
 devices/marble/product/media/theme/default/   framework-res theme file (removes the nav bar space)
 devices/marble/vendor/etc/init/               vibrator-bridge.rc, ir-bridge.rc,
@@ -683,6 +684,7 @@ prebuilts/MIUISystemUIPlugin/HyperOS3-MIUISystemUIPlugin.apk   bundled HyperOS 3
 prebuilts/MIUISystemUIPlugin/HyperOS4-MIUISystemUIPlugin.apk   bundled HyperOS 4 MIUISystemUIPlugin (credit: @kashis_cringey_stuffs and Mebey)
 prebuilts/default_apps/              default system APKs (launcher HyperOS 3/4, Security Center, Theme Manager, Package Installer, AppVault, Screenshot), all from @kashis_cringey_stuffs modules
 prebuilts/bootanimation/             bootanimation.zip (boot animation, from the Builder release bootanimation.1.zip; copied to product/media by files_from_base)
+prebuilts/kernel66/                  prebuilt Linux 6.6.165-4k-marble-r1 kernel (boot.zip), vendor_boot.img, dtbo.img, delete-manifest.txt, vendor/ + vendor_dlkm/ trees and their fs_config/file_contexts overlays, from BaSO4X/marble_rom_build kernel-6.6
 prebuilts/lunaris_dolby/             Lunaris Dolby Atmos APK + privapp/hiddenapi allowlists (LUNARIS_DOLBY=off|true, default off)
 prebuilts/vndk/                     com.android.vndk.v32 APEX fallback for VNDK_FALLBACK_DIR
 tools/                       native marble tools from BaSO4X/marble_rom_build (AC-4 OMX, Bluetooth Audio AIDL bridge)
@@ -693,7 +695,7 @@ devices/marble/                      marble-specific files
 
 - [toraidl/hyperos_port](https://github.com/toraidl/hyperos_port) and [toraidl/HyperOS-Port-Python](https://github.com/toraidl/HyperOS-Port-Python), the porting toolkit and references used here
 - Project_MINT and @jopvan1 for the aarch64 64-bit porting guide that `scripts/port_arch64.sh` follows (Reguit n fix by Project_MINT, original by @jopvan1)
-- [BaSO4X/marble_rom_build](https://github.com/BaSO4X/marble_rom_build) for the native marble tools under `tools/` (AC-4 OMX compatibility, Bluetooth Audio AIDL bridge) and the GPU/VNDK/device-feature, FOD-prop and base-overlay findings integrated here
+- [BaSO4X/marble_rom_build](https://github.com/BaSO4X/marble_rom_build) for the native marble tools under `tools/` (AC-4 OMX compatibility, Bluetooth Audio AIDL bridge), the prebuilt Linux 6.6 kernel/modules (`prebuilts/kernel66`, branch `kernel-6.6`) and the GPU/VNDK/device-feature, FOD-prop and base-overlay findings integrated here
 - [sekaiacg/erofs-utils](https://github.com/sekaiacg/erofs-utils) for extract.erofs
 - xiaomi.eu for the marble base ROM
 - @kashis_cringey_stuffs and Mebey for the MIUISystemUIPlugin APKs (HyperOS 3 and HyperOS 4)
