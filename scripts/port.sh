@@ -1100,7 +1100,7 @@ kernel66_replace_images() {
             dtbo) [[ $(head -c 4 "$src" | od -An -tx1 | tr -d ' \n') == d7b7ab1e ]] || die "kernel66: $src is not a DTBO image" ;;
         esac
         dst="$B_IMG/$p.img"
-        if [[ -f $dst ]]; then
+        if [[ -f $dst && $p != dtbo ]]; then
             bsz=$(stat -c%s "$dst"); nsz=$(stat -c%s "$src")
             [[ $nsz -le $bsz ]] || die "kernel66: $p.img ($nsz bytes) is larger than the base partition image ($bsz bytes)"
         fi
