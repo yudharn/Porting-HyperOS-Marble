@@ -283,6 +283,11 @@ jobs:
         # vendor/vendor_dlkm overlay, delete manifest and SELinux config merge.
         run: bash tests/test_kernel66.sh
 
+      - name: META-INF installer regression test
+        # BaSO4X-style baso4x installer option, English/Yudharn branding,
+        # root super.img.zst + bin/zstd layout and safe installer sanitizer.
+        run: bash tests/test_installer.sh
+
       - name: MiSound donor regression test
         # MiSound is kept from the donor (not replaced with the base one).
         run: bash tests/test_misound_donor.sh

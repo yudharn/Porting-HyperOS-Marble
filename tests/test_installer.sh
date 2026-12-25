@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# Regression tests for the recovery META-INF installer:
+# the baso4x option follows BaSO4X/marble_rom_build's shell update-binary flow
+# (English ui_print, A/B firmware loop, root super.img.zst + bin/zstd, cust
+# flash) with Yudharn branding and no upstream author credits.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fail=0
+check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then echo "ok: $d"; else echo "FAIL: $d"; fail=1; fi; }
+
+tmpl="$repo/scripts/update-binary-baso4x.in"
+check "installer template exists and is ASCII English with Yudharn branding" \
+    python3 - "$tmpl" <<'PY'
+import sys
+raw = open(sys.argv[1], "rb").read()
+assert all(b < 128 for b in raw), "non-ASCII text in installer template"
+s = raw.decode("ascii")
+assert "#!/sbin/bash" in s
+for needle in (
+    "Script by Yudharn",
+    "ROM by @ROM_AUTHOR@",
+    "Starting flash",
+    "Flashing $partition partition",
+    "Flashing super partition",
+    "Flash complete",
+    'package_extract_zstd "super.img.zst"',
+    "bin/zstd",
+    "@AB_IMAGES@",
+    "@NONAB_IMAGES@",
+):
+    assert needle in s, needle
+for banned in ("BaSO4X", "Flashh", "rm -rf /data", "rm -rf /data/cache"):
+    assert banned not in s, banned
+PY
+
+check "port.sh defaults to baso4x + zst and offers the mode" \
+    python3 - "$repo/scripts/port.sh" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+assert "INSTALLER=${INSTALLER:-baso4x}" in s
+assert "RECOVERY_SUPER=${RECOVERY_SUPER:-zst}" in s
+assert "baso4x) echo baso4x ;;" in s
+assert 'o "$pkg/super.img.zst"' in s, "compressed super must be at zip root for baso4x"
+assert 'cp "$TOOLS_DIR/bin/flash/zstd" "$dir/bin/zstd"' in s
+assert 'update-binary-baso4x.in' in s
+PY
+
+check "workflow exposes baso4x in the installer option and <=25 inputs" \
+    python3 - "$repo/.github/workflows/port-hyperos.yml" <<'PY'
+import re, sys
+s = open(sys.argv[1], encoding="utf-8").read()
+block = s.split("  workflow_dispatch:", 1)[1].split("\npermissions:", 1)[0]
+names = re.findall(r"^      ([A-Za-z0-9_-]+):\s*$", block, re.M)
+assert len(names) <= 25, len(names)
+inst = block.split("      installer:", 1)[1].split("      arch64_runtime:", 1)[0]
+assert re.search(r"^\s+default: \"baso4x\"", inst, re.M), inst
+assert re.search(r"^\s+- baso4x\s*$", inst, re.M)
+assert re.search(r"^\s+- base\s*$", inst, re.M)
+assert re.search(r"^\s+- ours\s*$", inst, re.M)
+assert re.search(r"^\s+RECOVERY_SUPER:\s*zst\b", s, re.M)
+assert not re.search(r"^\s+RECOVERY_SUPER:\s*raw\b", s, re.M)
+PY
+
+check "README documents the baso4x installer option with Yudharn branding" \
+    python3 - "$repo/README.md" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+assert "`baso4x`" in s
+assert "Yudharn" in s
+assert "update-binary-baso4x.in" in s
+assert "updater-script" not in s.split("What's inside the zip", 1)[1].split("## Building", 1)[0]
+PY
+
+# Build a tiny package fixture through the real write_recovery_pkg().
+eval "$(sed -n '/^write_recovery_pkg()/,/^}/p' "$repo/scripts/port.sh")"
+# shellcheck disable=SC2317
+log() { :; }
+# shellcheck disable=SC2317
+ok() { :; }
+# shellcheck disable=SC2317
+die() { printf 'DIE %s\n' "$*" >&2; exit 1; }
+# shellcheck disable=SC2317
+in_list() { local x=$1 i; shift; for i in "$@"; do [[ $i == "$x" ]] && return 0; done; return 1; }
+
+mkdir -p "$work/tools/bin/flash"
+printf '#!/bin/sh\necho fake arm64 zstd\n' > "$work/tools/bin/flash/zstd"
+chmod 0755 "$work/tools/bin/flash/zstd"
+
+make_pkg() { # dir mode
+    local dir=$1 mode=$2 p
+    rm -rf "$dir"
+    mkdir -p "$dir/images"
+    for p in abl boot cust dtbo vbmeta vendor_boot; do
+        printf 'IMG-%s\n' "$p" > "$dir/images/$p.img"
+    done
+    if [[ $mode == zst ]]; then
+        printf 'ZSTD-SUPER\n' > "$dir/super.img.zst"
+    else
+        printf 'RAW-SUPER\n' > "$dir/images/super.img"
+    fi
+}
+
+build_pkg() { # dir mode version [style] [author]
+    TARGET_DEVICE=marble
+    SCRIPT_DIR="$repo/scripts"
+    TOOLS_DIR="$work/tools"
+    RECOVERY_SUPER=$2
+    SUPER_SIZE=9663676416
+    ANTI_VER=5
+    RECOVERY_IMG=""
+    ROM_AUTHOR=${5-Yudharn}
+    write_recovery_pkg "$1" "$3" "${4:-ours}"
+}
+
+pkg="$work/pkg-baso4x"
+make_pkg "$pkg" zst
+check "write_recovery_pkg (baso4x, zst) builds the META-INF installer" \
+    build_pkg "$pkg" zst "OS4.0.100.1.XPICNXM" baso4x
+ub="$pkg/META-INF/com/google/android/update-binary"
+check "generated update-binary is executable shell" \
+    bash -c "test -x '$ub' && bash -n '$ub'"
+check "baso4x zip has no updater-script" \
+    test ! -e "$pkg/META-INF/com/google/android/updater-script"
+check "generated update-binary substitutes every placeholder" \
+    bash -c "! grep -q '@[A-Z_]*@' '$ub'"
+check "generated update-binary has Yudharn branding and English messages" \
+    bash -c "grep -q 'Script by Yudharn' '$ub' && grep -q 'ROM by Yudharn' '$ub' && grep -q 'Starting flash' '$ub' && grep -q 'Flash complete' '$ub'"
+check "generated update-binary has no upstream author credits or Chinese text" \
+    python3 - "$ub" <<'PY'
+import sys
+s = open(sys.argv[1], "rb").read()
+assert all(b < 128 for b in s), "non-ASCII text in generated installer"
+for banned in (b"BaSO4X", b"Flashh"):
+    assert banned not in s, banned
+PY
+check "generated update-binary flashes the discovered A/B images" \
+    bash -c "grep -q 'for partition in abl boot vendor_boot dtbo vbmeta; do' '$ub'"
+check "generated update-binary flashes cust as non-AB" \
+    bash -c "grep -q 'for partition in cust; do' '$ub'"
+check "baso4x zst mode ships arm64 zstd at bin/zstd (not META-INF/zstd)" \
+    bash -c "test -x '$pkg/bin/zstd' && cmp -s '$pkg/bin/zstd' '$work/tools/bin/flash/zstd' && test ! -e '$pkg/META-INF/zstd'"
+check "baso4x zst mode keeps super.img.zst at the zip root" \
+    bash -c "test -f '$pkg/super.img.zst' && test ! -e '$pkg/images/super.img'"
+check "generated installer passes the data-wipe sanitizer with zero changes" \
+    python3 - "$repo/scripts/installer_sanitize.py" "$pkg/META-INF" <<'PY'
+import subprocess, sys
+out = subprocess.check_output([sys.executable, sys.argv[1], sys.argv[2]], text=True)
+assert out.strip().endswith("RESULT 0 0"), out
+PY
+
+pkg_empty="$work/pkg-empty-author"
+make_pkg "$pkg_empty" zst
+check "empty ROM_AUTHOR still keeps Yudharn branding in the installer" \
+    build_pkg "$pkg_empty" zst "OS4.0.100.1.XPICNXM" baso4x ""
+check "empty ROM_AUTHOR generated banner falls back to Yudharn" \
+    bash -c "grep -q 'ROM by Yudharn' '$pkg_empty/META-INF/com/google/android/update-binary'"
+
+pkg_raw="$work/pkg-baso4x-raw"
+make_pkg "$pkg_raw" raw
+check "baso4x raw mode still builds a valid installer" \
+    build_pkg "$pkg_raw" raw "OS4.0.100.1.XPICNXM" baso4x
+ub_raw="$pkg_raw/META-INF/com/google/android/update-binary"
+check "baso4x raw installer is shell and has no bin/zstd dependency" \
+    bash -c "bash -n '$ub_raw' && test ! -e '$pkg_raw/bin/zstd' && grep -q 'package_extract_file \"images/super.img\"' '$ub_raw'"
+
+pkg_ours="$work/pkg-ours"
+make_pkg "$pkg_ours" zst
+check "legacy ours mode still keeps its updater-script and META-INF/zstd" \
+    build_pkg "$pkg_ours" zst "OS4.0.100.1.XPICNXM" ours
+check "legacy ours zip layout unchanged" \
+    bash -c "test -f '$pkg_ours/META-INF/com/google/android/updater-script' && test -x '$pkg_ours/META-INF/zstd' && test ! -e '$pkg_ours/bin/zstd'"
+
+# sanitizer: bootloader lock/unlock + data/internal-storage/cache wipes are neutralized
+check "installer_sanitize neutralizes bootloader lock and data/storage/cache wipes" \
+    python3 - "$repo/scripts/installer_sanitize.py" "$work/badmeta" <<'PY'
+import os, subprocess, sys
+meta = os.path.join(sys.argv[2], "META-INF")
+d = os.path.join(meta, "com", "google", "android")
+os.makedirs(d, exist_ok=True)
+shell = """#!/sbin/sh
+rm -rf /data/cache/
+rm -rf /sdcard/
+rm -rf /data/media/0/
+fastboot flashing lock
+fastboot oem unlock
+dd if=/dev/zero of=/dev/block/bootdevice/by-name/userdata bs=1M
+mke2fs /dev/block/bootdevice/by-name/cache
+"""
+edify = """format("userdata");
+wipe_cache();
+delete_recursive("/sdcard/DCIM");
+package_extract_file("images/userdata.img", "/dev/block/bootdevice/by-name/userdata");
+run_program("/sbin/fastboot", "flashing", "lock");
+"""
+with open(os.path.join(d, "update-binary"), "w") as f:
+    f.write(shell)
+with open(os.path.join(d, "updater-script"), "w") as f:
+    f.write(edify)
+out = subprocess.check_output([sys.executable, sys.argv[1], meta], text=True)
+assert out.strip().endswith("RESULT 12 0"), out
+sh = open(os.path.join(d, "update-binary")).read()
+ed = open(os.path.join(d, "updater-script")).read()
+for bad in ("rm -rf /data", "rm -rf /sdcard", "fastboot", "mke2fs", "dd if="):
+    assert bad not in sh, (bad, sh)
+for bad in ("format(", "wipe_cache(", "delete_recursive(", "package_extract_file(", "run_program("):
+    assert bad not in ed, (bad, ed)
+assert "ifelse(true, \"\", \"\")" in ed
+for out in (sh, ed):
+    low = out.lower()
+    assert "bootloader lock" not in low and "wipe step skipped" not in low, out
+    assert "data/storage wipe" not in low, out
+PY
+
+check "validate workflow runs test_installer.sh" \
+    grep -q 'bash tests/test_installer.sh' "$repo/.github/workflows/validate.yml"
+
+exit "$fail"

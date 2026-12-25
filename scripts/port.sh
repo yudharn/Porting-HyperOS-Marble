@@ -7,6 +7,8 @@
 #  (marble ROM, e.g. xiaomi.eu), system/system_ext/product/mi_ext from the PORT (donor).
 #  Output: recovery flashable zip (META-INF/ + images/), for OrangeFox/TWRP.
 #  INSTALLER=base: META-INF from the base zip; super = single images/super.img (SUPER_SINGLE=false: .0..N like the base).
+#  INSTALLER=baso4x: BaSO4X-style shell update-binary, English messages, Yudharn
+#  branding, bin/zstd + super.img.zst (zst) at the zip root; flash only.
 #
 #  Every partition can be EXT4 via EXT4_PARTITIONS (including product, mi_ext,
 #  vendor_dlkm). RW_MOUNT=true builds them writable (no shared blocks, free space)
@@ -50,8 +52,8 @@ LINKER_CHECK=${LINKER_CHECK:-true}         # report vendor/odm ELF linker depend
 VINTF_COMPAT=${VINTF_COMPAT:-true}         # vendor FCM level unknown to the donor framework -> copy the matrix from the base system
 PROP_MERGE=${PROP_MERGE:-true}             # copy device-specific props from the base product/etc/build.prop
 OVERLAY_FIX=${OVERLAY_FIX:-true}           # drop donor-specific overlays, copy marble-specific overlays
-INSTALLER=${INSTALLER:-auto}                # auto | base (META-INF from the base ROM, e.g. xiaomi.eu) | ours
-RECOVERY_SUPER=${RECOVERY_SUPER:-raw}      # INSTALLER=ours only: raw = images/super.img | zst = images/super.img.zst
+INSTALLER=${INSTALLER:-baso4x}              # auto | base (META-INF from the base ROM, e.g. xiaomi.eu) | ours | baso4x (BaSO4X-style generated installer)
+RECOVERY_SUPER=${RECOVERY_SUPER:-zst}      # generated installers: raw = images/super.img | zst = compressed (baso4x: root super.img.zst + bin/zstd; ours: images/super.img.zst + META-INF/zstd)
 SUPER_SINGLE=${SUPER_SINGLE:-true}         # INSTALLER=base: true = single images/super.img (raw) | false = super.img.0..N like the base zip
 RECOVERY_IMG=${RECOVERY_IMG:-}              # optional: URL/path of a custom recovery.img (OrangeFox etc.)
 BOOT_IMG=${BOOT_IMG:-}                      # optional: boot.img URL/path, "true"/"bundled" = the Melt-Rebase release URL. false/empty = base boot.img
@@ -2429,11 +2431,13 @@ boot_compat() { # base.img custom.img
 }
 
 # ------------------------------------------------------------------ installer base (xiaomi.eu)
-installer_mode() { # -> base | ours
+installer_mode() { # -> base | ours | baso4x
     case $INSTALLER in
         base) [[ -d $WORK/base_META-INF ]] || die "INSTALLER=base but the base ROM has no META-INF"; echo base ;;
         ours) echo ours ;;
-        *)    if [[ -d $WORK/base_META-INF ]]; then echo base; else echo ours; fi ;;
+        baso4x) echo baso4x ;;
+        auto) if [[ -d $WORK/base_META-INF ]]; then echo base; else echo ours; fi ;;
+        *) die "INSTALLER must be auto, base, ours or baso4x, not '$INSTALLER'" ;;
     esac
 }
 
@@ -2551,8 +2555,9 @@ PY
     done
 }
 
-# guarantee: META-INF only flashes. Format / wipe / data-wipe commands are neutralized,
-# the build fails if any remain.
+# guarantee: META-INF only flashes. Format / wipe / data / internal-storage wipes
+# and bootloader lock/unlock commands are neutralized; cache stays intact.
+# The build fails if any remain.
 installer_no_wipe() { # pkg
     local pkg=$1 res fixed left line
     python3 "$SCRIPT_DIR/installer_sanitize.py" "$pkg/META-INF" > "$WORK/installer_sanitize.log"
@@ -2561,12 +2566,12 @@ installer_no_wipe() { # pkg
     done < "$WORK/installer_sanitize.log"
     res=$(sed -n 's/^RESULT //p' "$WORK/installer_sanitize.log" | tail -n1)
     fixed=${res%% *}; left=${res##* }
-    if [[ ! ${fixed:-x} =~ ^[0-9]+$ || ! ${left:-x} =~ ^[0-9]+$ ]]; then die "installer: data-wipe check failed to run"; fi
-    if (( left > 0 )); then die "installer: $left data wipe/format commands remain in META-INF (see LEFT above)"; fi
+    if [[ ! ${fixed:-x} =~ ^[0-9]+$ || ! ${left:-x} =~ ^[0-9]+$ ]]; then die "installer: safety check failed to run"; fi
+    if (( left > 0 )); then die "installer: $left unsafe data-wipe/format/bootloader-lock commands remain in META-INF (see LEFT above)"; fi
     if (( fixed > 0 )); then
-        ok "installer: $fixed data wipe/format commands neutralized -> the zip only flashes, data untouched"
+        ok "installer: $fixed unsafe data-wipe/format/bootloader-lock commands neutralized -> the zip only flashes, data and bootloader untouched"
     else
-        ok "installer: no format/wipe/data-wipe commands -> the zip only flashes, data untouched"
+        ok "installer: no format/wipe/data-wipe/bootloader-lock commands -> the zip only flashes, data and bootloader untouched"
     fi
 }
 
@@ -2650,14 +2655,20 @@ apply_base_installer() { # pkg
 }
 
 # ------------------------------------------------------------------ recovery zip
-# write_recovery_pkg <pkg_dir> <port_ver>
-#   zip contents: META-INF/com/google/android/{update-binary,updater-script}
-#            images/*.img (+ super.img / super.img.zst), META-INF/zstd (zst mode)
+# write_recovery_pkg <pkg_dir> <port_ver> [style]
+#   baso4x zip: META-INF/com/google/android/update-binary (no updater-script),
+#               images/*.img, root super.img.zst (zst) + bin/zstd
+#   ours zip:   META-INF/com/google/android/{update-binary,updater-script},
+#               images/*.img (+ images/super.img or images/super.img.zst),
+#               META-INF/zstd (zst mode)
 write_recovery_pkg() {
-    local dir=$1 ver=$2 f p ab=() nonab="cust rescue persist" late="boot init_boot vendor_boot dtbo recovery vbmeta_system vbmeta" ub
+    local dir=$1 ver=$2 style=${3:-${INSTALLER:-ours}} f p
+    local ab=() nonab="cust rescue persist" late="boot init_boot vendor_boot dtbo recovery vbmeta_system vbmeta" ub tmpl
+    [[ $style == baso4x || $style == ours ]] || die "write_recovery_pkg: unknown installer style '$style'"
     for f in "$dir"/images/*.img; do
         p=$(basename "$f" .img)
-        if [[ $p == super ]] || in_list "$p" "$late $nonab"; then continue; fi
+        # shellcheck disable=SC2086  # in_list word-splits its list arguments
+        if [[ $p == super ]] || in_list "$p" $late $nonab; then continue; fi
         ab+=("$p")
     done
     for p in $late; do
@@ -2671,8 +2682,27 @@ write_recovery_pkg() {
     local flash_rec=false
     if [[ -n $RECOVERY_IMG ]]; then flash_rec=true; fi
 
+    if [[ $style == baso4x ]]; then
+        if [[ $RECOVERY_SUPER == zst ]]; then
+            if [[ ! -f $dir/super.img.zst && -f $dir/images/super.img.zst ]]; then
+                mv -f "$dir/images/super.img.zst" "$dir/super.img.zst"
+            fi
+            [[ -f $dir/super.img.zst ]] || die "baso4x zst installer requires super.img.zst at the zip root"
+        else
+            [[ -f $dir/images/super.img ]] || die "baso4x raw installer requires images/super.img"
+        fi
+    fi
+
     mkdir -p "$dir/META-INF/com/google/android"
     ub="$dir/META-INF/com/google/android/update-binary"
+    if [[ $style == baso4x ]]; then
+        tmpl="$SCRIPT_DIR/update-binary-baso4x.in"
+        rm -f "$dir/META-INF/com/google/android/updater-script"
+    else
+        tmpl="$SCRIPT_DIR/update-binary.in"
+    fi
+    local author=${ROM_AUTHOR:-Yudharn}
+    author=${author//[\"|\\]/}
     sed -e "s|@TARGET_DEVICE@|$TARGET_DEVICE|g" \
         -e "s|@PORT_VERSION@|$ver|g" \
         -e "s|@ANTI_VER@|${ANTI_VER:-}|g" \
@@ -2681,18 +2711,27 @@ write_recovery_pkg() {
         -e "s|@FLASH_RECOVERY@|$flash_rec|g" \
         -e "s|@AB_IMAGES@|${ab[*]}|g" \
         -e "s|@NONAB_IMAGES@|$nonab_found|g" \
-        -e "s|@ROM_AUTHOR@|${ROM_AUTHOR//[\"|\\]/}|g" \
-        "$SCRIPT_DIR/update-binary.in" > "$ub"
+        -e "s|@ROM_AUTHOR@|$author|g" \
+        "$tmpl" > "$ub"
     if grep -q '@[A-Z_]*@' "$ub"; then die "update-binary placeholder not filled in"; fi
     chmod 0755 "$ub"
-    echo '# dummy - installation is handled by update-binary (shell)' \
-        > "$dir/META-INF/com/google/android/updater-script"
+    if [[ $style == ours ]]; then
+        echo '# dummy - installation is handled by update-binary (shell)' \
+            > "$dir/META-INF/com/google/android/updater-script"
+    fi
 
     if [[ $RECOVERY_SUPER == zst ]]; then
         [[ -f $TOOLS_DIR/bin/flash/zstd ]] || die "zstd arm64 (bin/flash/zstd) missing from the toolkit"
-        cp "$TOOLS_DIR/bin/flash/zstd" "$dir/META-INF/zstd"
-        chmod 0755 "$dir/META-INF/zstd"
+        if [[ $style == baso4x ]]; then
+            mkdir -p "$dir/bin"
+            cp "$TOOLS_DIR/bin/flash/zstd" "$dir/bin/zstd"
+            chmod 0755 "$dir/bin/zstd"
+        else
+            cp "$TOOLS_DIR/bin/flash/zstd" "$dir/META-INF/zstd"
+            chmod 0755 "$dir/META-INF/zstd"
+        fi
     fi
+    log "installer: $style"
     log "slot A+B : ${ab[*]}"
     log "non-AB   : ${nonab_found:-(none)}"
     log "recovery : $( [[ $flash_rec == true ]] && echo "replaced (RECOVERY_IMG)" || echo "not flashed (phone recovery kept)")"
@@ -2784,9 +2823,14 @@ main() {
     if { in_list vendor_dlkm "$EXT4_PARTITIONS" || is_true "${KERNEL66_ON:-false}"; } && [[ ! -f $B_IMG/vendor_dlkm.img ]]; then
         die "the base ROM has no vendor_dlkm.img (required by EXT4_PARTITIONS or kernel66)"
     fi
-    # INSTALLER=base needs META-INF from the base zip: check now, not after a 20 minute build
+    # reject unknown installer mode early, and check INSTALLER=base's META-INF now,
+    # not after a 20 minute build
+    case $INSTALLER in
+        auto|base|ours|baso4x) ;;
+        *) die "INSTALLER must be auto, base, ours or baso4x, not '$INSTALLER'" ;;
+    esac
     if [[ $INSTALLER == base && ! -d $WORK/base_META-INF ]]; then
-        die "INSTALLER=base but the base ROM has no META-INF (fastboot .tgz / OTA payload has no recovery installer). Use the xiaomi.eu marble zip, or set INSTALLER: ours in the workflow"
+        die "INSTALLER=base but the base ROM has no META-INF (fastboot .tgz / OTA payload has no recovery installer). Use the xiaomi.eu marble zip, or set INSTALLER: baso4x or ours in the workflow"
     fi
 
     # ---------------- 2. PORT
@@ -3015,10 +3059,15 @@ main() {
         installer_branding "$pkg" "$port_ver"
     else
         if [[ $RECOVERY_SUPER == zst ]]; then
-            log "compress super.img -> super.img.zst"
-            zstd -q -T0 -"${ZSTD_LEVEL:-3}" --rm "$pkg/images/super.img" -o "$pkg/images/super.img.zst"
+            if [[ $mode == baso4x ]]; then
+                log "compress super.img -> super.img.zst (zip root)"
+                zstd -q -T0 -"${ZSTD_LEVEL:-3}" --rm "$pkg/images/super.img" -o "$pkg/super.img.zst"
+            else
+                log "compress super.img -> super.img.zst"
+                zstd -q -T0 -"${ZSTD_LEVEL:-3}" --rm "$pkg/images/super.img" -o "$pkg/images/super.img.zst"
+            fi
         fi
-        write_recovery_pkg "$pkg" "$port_ver"
+        write_recovery_pkg "$pkg" "$port_ver" "$mode"
     fi
     installer_no_wipe "$pkg"
     local stamp name

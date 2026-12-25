@@ -1,34 +1,45 @@
 #!/usr/bin/env python3
 """
 installer_sanitize.py - make sure META-INF only FLASHES: every command that
-wipes / formats data (userdata, metadata, cache, /data) is neutralized.
+wipes/formats data or internal storage, clears cache, or locks/unlocks the
+bootloader is neutralized.
 
   installer_sanitize.py <META-INF dir>
 
-- updater-script (edify): format(), wipe_cache(), wipe_block_device(),
-  delete()/delete_recursive() and run_program() calls that touch data
-  -> replaced with ui_print(...) (the expression stays valid inside ifelse / ||).
-- shell scripts (text update-binary, *.sh): lines that wipe / format data
-  -> replaced with ':' (no-op, the if/then syntax stays valid).
+- updater-script (edify): format(), wipe_cache(), wipe_data(),
+  wipe_block_device(), delete()/delete_recursive(), package_extract_file() and
+  run_program() calls that touch data/internal storage/cache, plus bootloader
+  lock/unlock commands -> replaced with a silent no-op ifelse(true, "", "")
+  (valid inside ifelse / ||, prints nothing in recovery).
+- shell scripts (text update-binary, *.sh): lines that wipe / format data or
+  internal storage, clear cache, or lock/unlock the bootloader -> replaced with
+  ':' (no-op, prints nothing and keeps the if/then syntax valid).
 - update-binary ELF (edify interpreter) is not changed: it only runs updater-script.
+The cache partition/directories are left intact (cache wipes are neutralized).
 Output: one line per change + "RESULT <neutralized> <left>".
-Exit 0; <left> > 0 means data-wipe commands remain (the caller must fail).
+Exit 0; <left> > 0 means unsafe commands remain (the caller must fail).
 """
 import os
 import re
 import sys
 
-DATA_RE = re.compile(r'userdata|by-name/metadata|by-name/cache|"/data\b|/data/|"/metadata|"/cache\b', re.I)
+DATA_RE = re.compile(
+    r'userdata|by-name/metadata|by-name/cache|"/data\b|/data/|"/metadata|"/cache\b'
+    r'|/sdcard\b|/data/media\b|/storage/emulated|/mnt/media_rw|internal storage',
+    re.I)
+LOCK_RE = re.compile(
+    r'\bfastboot\b[^;#\n]*\b(?:lock|unlock)(?:_critical)?\b', re.I)
 SH_WIPE_RE = re.compile(
     r'\btwrp\s+(wipe|format)\b|\bmke2fs\b|\bmake_f2fs\b|\bmkfs\.|\bblkdiscard\b|\bsgdisk\b'
-    r'|\brm\s+-[a-z]*r[a-z]*\s+[^;#]*(/data|/metadata|/cache)\b'
-    r'|\bdd\b[^;#]*of=[^;#]*(userdata|metadata)'
+    r'|\brm\s+-[a-z]*r[a-z]*\s+[^;#]*(/data|/metadata|/cache|/sdcard|/storage/emulated|/mnt/media_rw)\b'
+    r'|\bdd\b[^;#]*of=[^;#]*(userdata|metadata|cache|sdcard)'
+    r'|\bfastboot\b[^;#]*\b(?:erase|format|wipe)\b[^;#]*(userdata|metadata|cache|sdcard|internal)'
     r'|--wipe[_-]data|\brecovery\b[^;#]*--wipe', re.I)
 ALWAYS = ("format", "wipe_cache", "wipe_data")
 IF_DATA = ("wipe_block_device", "delete", "delete_recursive", "run_program", "set_metadata_recursive",
-           "mount", "unmount")
+           "package_extract_file", "mount", "unmount")
 RISKY_CMD = re.compile(r'\b(rm|mke2fs|make_f2fs|mkfs|blkdiscard|dd|wipe|format|erase|twrp)\b', re.I)
-MSG = 'ui_print("- data wipe step skipped (data stays safe)")'
+MSG = 'ifelse(true, "", "")'  # silent no-op: nothing is printed in recovery
 
 
 def string_spans(s):
@@ -106,6 +117,8 @@ def call_end(s, i):
 
 
 def dangerous_edify(name, text):
+    if LOCK_RE.search(text):
+        return True
     if name in ALWAYS:
         return True
     if name in ("mount", "unmount"):
@@ -152,9 +165,9 @@ def sanitize_shell(s):
     out, done = [], []
     for line in s.split("\n"):
         code = shell_code(line)
-        if code.strip() and SH_WIPE_RE.search(code):
+        if code.strip() and (LOCK_RE.search(code) or SH_WIPE_RE.search(code)):
             indent = line[:len(line) - len(line.lstrip())]
-            out.append(indent + ": # data wipe step skipped (data stays safe)")
+            out.append(indent + ":")
             done.append(line.strip()[:160])
         else:
             out.append(line)

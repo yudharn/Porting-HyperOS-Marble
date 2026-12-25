@@ -1,0 +1,82 @@
+#!/sbin/bash
+# =============================================================================
+#  update-binary - HyperYDOS @PORT_VERSION@ port for @TARGET_DEVICE@
+#  Shell installer: bin/zstd + super.img.zst at the zip root.
+#  English messages, Yudharn branding. Flash only: no lock/unlock or storage wipes.
+#  Generated automatically by port.sh.
+# =============================================================================
+OUTFD=/proc/self/fd/$2
+ZIPFILE="$3"
+ZIPNAME=${ZIPFILE##*/}
+SUPER_FORMAT="@SUPER_FORMAT@"
+FLASH_RECOVERY="@FLASH_RECOVERY@"
+
+ui_print() {
+    echo -e "ui_print $1\nui_print" > "$OUTFD"
+}
+
+abort() {
+    ui_print "! $1"
+    ui_print "! Flash aborted."
+    exit 1
+}
+
+package_extract_file() {
+    unzip -p "$ZIPFILE" "$1" > "$2"
+}
+
+package_extract_zstd() {
+    unzip -p "$ZIPFILE" "$1" | /tmp/bin/zstd -k -d > "$2"
+}
+
+PartitionFilePath=/dev/block/bootdevice/by-name/
+[ -d "$PartitionFilePath" ] || PartitionFilePath=/dev/block/by-name/
+[ -d "$PartitionFilePath" ] || abort "by-name folder not found"
+
+if [ "$SUPER_FORMAT" = "zst" ]; then
+    [ -d /tmp ] && rm -rf /tmp
+    mkdir -p /tmp
+    unzip "$ZIPFILE" bin/zstd -d /tmp >/dev/null 2>&1
+    chmod -R 0755 /tmp
+    [ -x /tmp/bin/zstd ] || abort "zstd cannot be extracted from bin/zstd"
+fi
+
+ui_print " "
+ui_print "$ZIPNAME"
+ui_print "HyperYDOS @PORT_VERSION@ port for @TARGET_DEVICE@"
+ui_print "Script by Yudharn"
+ui_print "ROM by @ROM_AUTHOR@"
+ui_print "Starting flash"
+ui_print " "
+
+flash_partition() {
+    local partition=$1
+    ui_print "Flashing $partition partition"
+    package_extract_file "images/$partition.img" "${PartitionFilePath}/${partition}_a"
+    package_extract_file "images/$partition.img" "${PartitionFilePath}/${partition}_b"
+}
+
+for partition in @AB_IMAGES@; do
+    if [ "$partition" = "recovery" ] && [ "$FLASH_RECOVERY" != "true" ]; then
+        ui_print "Skipping recovery partition (custom recovery kept)"
+        continue
+    fi
+    flash_partition "$partition"
+done
+
+ui_print "Flashing super partition"
+if [ "$SUPER_FORMAT" = "zst" ]; then
+    package_extract_zstd "super.img.zst" "${PartitionFilePath}/super"
+else
+    package_extract_file "images/super.img" "${PartitionFilePath}/super"
+fi
+
+for partition in @NONAB_IMAGES@; do
+    ui_print "Flashing $partition partition"
+    package_extract_file "images/$partition.img" "${PartitionFilePath}/$partition"
+done
+
+ui_print " "
+ui_print "Flash complete"
+ui_print "Reboot to system"
+exit 0
