@@ -2034,6 +2034,19 @@ micharge_bridge_fix() {
     ok "micharge-bridge: vendor AIDL IMiCharge/default service included"
 }
 
+# Label the bundled vendor libraries (devices/marble/vendor/lib64, e.g. the
+# libvideoservice*.so files from BaSO4X/marble_rom_build) copied by
+# apply_device_files; see scripts/vendor_lib_fix.py.
+vendor_lib_fix() {
+    local logf="$WORK/vendor_lib.log" line
+    if ! python3 "$SCRIPT_DIR/vendor_lib_fix.py" "$B_FS" "$DEVICE_FILES_DIR" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "vendor-lib: cannot label the bundled vendor libraries (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "vendor-lib: bundled vendor libraries labeled (same_process_hal_file)"
+}
+
 # Label the marble runtime tweak scripts/rc (devices/marble/vendor/etc) and add
 # the marble_tweaks vendor domain with its narrow sysfs/toolbox rules; the
 # package-disable service runs in the shell domain. Part of the EXTRA_PROPS
@@ -2121,6 +2134,20 @@ gpu_stability_fix() {
     fi
     while IFS= read -r line; do log "$line"; done < "$logf"
     ok "gpu-fix: KGSL preemption disabled and Vulkan property rule applied"
+}
+
+# BaSO4X/marble_rom_build parity: keep MGLRU, remove the duplicate
+# swapon_all, add the TurboSched property rules and refresh the system_ext
+# sepolicy hash. Runs after gpu_stability_fix so the hash includes its rule.
+# See scripts/marble_parity_fix.py.
+marble_parity_fix() {
+    local logf="$WORK/marble_parity.log" line
+    if ! python3 "$SCRIPT_DIR/marble_parity_fix.py" "$B_FS" "$P_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "parity-fix: cannot apply the MGLRU/swapon/TurboSched parity fixes (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "parity-fix: MGLRU kept, swapon_all disabled, TurboSched rules + sepolicy hash updated"
 }
 
 # A17 donor: GMS runs in its own gmscore_app domain, which the base vendor
@@ -2555,6 +2582,15 @@ PY
     done
 }
 
+# drop recovery.img from the package when RECOVERY_IMG is empty (keep phone recovery)
+drop_recovery_when_unset() { # pkg
+    local pkg=$1
+    if [[ -z $RECOVERY_IMG ]]; then
+        rm -f "$pkg/images/recovery.img"
+        log "recovery.img not included (the phone recovery is not overwritten)"
+    fi
+}
+
 # guarantee: META-INF only flashes. Format / wipe / data / internal-storage wipes
 # and bootloader lock/unlock commands are neutralized; cache stays intact.
 # The build fails if any remain.
@@ -2923,10 +2959,12 @@ main() {
     micharge_bridge_fix  # label devices/marble/vendor AIDL IMiCharge bridge
     marble_tweaks_fix  # label devices/marble/vendor runtime tweaks + marble_tweaks SELinux domain
     gpu_driver_fix  # label the Adreno GPU driver files (BaSO4X method)
+    vendor_lib_fix  # label bundled vendor libs (libvideoservice*.so) copied by apply_device_files
     nits_unlock_fix  # 1000NitsUnlock marble panel XMLs + labels
     qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
     cust_feature_resolve_fix  # A17 donor: allow app domains to find HyperOSCustFeatureResolve
     gpu_stability_fix  # KGSL preemption off + Vulkan property rule (optional 120 Hz frame-limit props)
+    marble_parity_fix  # BaSO4X parity: keep MGLRU, drop swapon_all, TurboSched rules + sepolicy hash
     hw_codec_fix  # HWCodecFix v1.7: patch vendor codec XMLs + create the requested variant XML(s)
     bluetooth_audio_fix  # BT Audio AIDL bridge + LHDC v5 (needs NDK, Rust, 7z)
     ac4_compat_fix  # Dolby AC-4 OMX compatibility (needs NDK)
@@ -3046,10 +3084,7 @@ main() {
         ok "recovery.img replaced: $(basename "$RECOVERY_IMG")"
     fi
     if [[ -n $BOOT_IMG ]]; then replace_boot "$pkg/images/boot.img"; fi
-    if [[ -z $RECOVERY_IMG ]]; then
-        rm -f "$pkg/images/recovery.img"
-        log "recovery.img not included (the phone recovery is not overwritten)"
-    fi
+    drop_recovery_when_unset "$pkg"
     if [[ $mode == base ]]; then
         if ! is_true "$SUPER_SINGLE"; then match_super_layout "$pkg"; fi
         rm -rf "$pkg/META-INF"; cp -a "$WORK/base_META-INF" "$pkg/META-INF"

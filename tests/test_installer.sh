@@ -137,8 +137,37 @@ for banned in (b"BaSO4X", b"Flashh"):
 PY
 check "generated update-binary flashes the discovered A/B images" \
     bash -c "grep -q 'for partition in abl boot vendor_boot dtbo vbmeta; do' '$ub'"
+check "empty RECOVERY_IMG: installer has FLASH_RECOVERY=false" \
+    grep -qx 'FLASH_RECOVERY="false"' "$ub"
+check "empty RECOVERY_IMG: installer skips recovery even if present" \
+    bash -c "grep -q 'if \[ \"\$partition\" = \"recovery\" \] && \[ \"\$FLASH_RECOVERY\" != \"true\" \]' '$ub'"
+check "empty RECOVERY_IMG: recovery is not in the A/B flash list" \
+    bash -c "! grep -q 'for partition in .*recovery' '$ub'"
 check "generated update-binary flashes cust as non-AB" \
     bash -c "grep -q 'for partition in cust; do' '$ub'"
+
+check "port.sh defines drop_recovery_when_unset" \
+    grep -q '^drop_recovery_when_unset()' "$repo/scripts/port.sh"
+check "empty RECOVERY_IMG removes recovery.img from the package" bash -c '
+    set -euo pipefail
+    eval "$(sed -n "/^drop_recovery_when_unset()/,/^}/p" "$1")"
+    log() { :; }
+    mkdir -p "$2/p/images"
+    printf x > "$2/p/images/recovery.img"
+    RECOVERY_IMG="" drop_recovery_when_unset "$2/p"
+    test ! -e "$2/p/images/recovery.img"
+' _ "$repo/scripts/port.sh" "$work"
+check "set RECOVERY_IMG keeps recovery.img in the package" bash -c '
+    set -euo pipefail
+    eval "$(sed -n "/^drop_recovery_when_unset()/,/^}/p" "$1")"
+    log() { :; }
+    mkdir -p "$2/q/images"
+    printf x > "$2/q/images/recovery.img"
+    RECOVERY_IMG="https://example.com/recovery.img" drop_recovery_when_unset "$2/q"
+    test -f "$2/q/images/recovery.img"
+' _ "$repo/scripts/port.sh" "$work"
+check "port.sh calls drop_recovery_when_unset in the packaging step" \
+    grep -q '^    drop_recovery_when_unset "\$pkg"' "$repo/scripts/port.sh"
 check "baso4x zst mode ships arm64 zstd at bin/zstd (not META-INF/zstd)" \
     bash -c "test -x '$pkg/bin/zstd' && cmp -s '$pkg/bin/zstd' '$work/tools/bin/flash/zstd' && test ! -e '$pkg/META-INF/zstd'"
 check "baso4x zst mode keeps super.img.zst at the zip root" \

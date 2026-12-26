@@ -486,8 +486,10 @@ PY
 # ro.millet.netlink = the netlink number the kernel registers for Millet (app freezing).
 # Must match the kernel in use. Set to the marble value, and removed from other donor
 # partitions so nothing overrides it (load order: system -> system_ext -> vendor -> odm -> product -> mi_ext).
+# The marble base normally defines it; if it is missing, fall back to 31 like
+# BaSO4X/marble_rom_build instead of keeping the donor value.
 millet_fix() {
-    local key=ro.millet.netlink val="" src="" f old
+    local key=ro.millet.netlink val="" src="" f old fallback=false
     is_true "$MILLET_FIX" || { log "Millet: disabled (MILLET_FIX=false)"; return 0; }
     for f in "$B_FS/product/etc/build.prop" "$B_FS/vendor/build.prop" "$B_FS"/odm/etc/*build.prop; do
         [[ -f $f ]] || continue
@@ -495,8 +497,8 @@ millet_fix() {
         if [[ -n $val ]]; then src=${f#"$B_FS"/}; break; fi
     done
     if [[ -z $val ]]; then
-        log "Millet: $key not found in the marble base (product/vendor/odm), donor value kept"
-        return 0
+        val=31
+        fallback=true
     fi
     old=$(cat "$P_FS/system/system/build.prop" "$P_FS/system_ext/etc/build.prop" \
               "$P_FS/product/etc/build.prop" "$P_FS/mi_ext/etc/build.prop" 2>/dev/null \
@@ -505,7 +507,11 @@ millet_fix() {
         if [[ -f $f ]]; then sed -i "/^${key//./\\.}=/d" "$f"; fi
     done
     set_prop "$P_FS/product/etc/build.prop" "$key" "$val"
-    ok "Millet: $key = $val (from base $src; donor: ${old:-empty})"
+    if [[ $fallback == true ]]; then
+        ok "Millet: $key = $val (fallback default; not in the marble base product/vendor/odm; donor: ${old:-empty})"
+    else
+        ok "Millet: $key = $val (from base $src; donor: ${old:-empty})"
+    fi
     log "Millet: with a custom BOOT_IMG kernel, this value must match the netlink that kernel registers"
 }
 

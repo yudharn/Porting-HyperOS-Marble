@@ -288,6 +288,11 @@ jobs:
         # root super.img.zst + bin/zstd layout and safe installer sanitizer.
         run: bash tests/test_installer.sh
 
+      - name: BaSO4X/Marble parity regression test
+        # MGLRU kept, swapon_all removed, TurboSched rules + sepolicy hash,
+        # ro.millet.netlink fallback and the bundled libvideoservice*.so labels.
+        run: bash tests/test_marble_parity.sh
+
       - name: MiSound donor regression test
         # MiSound is kept from the donor (not replaced with the base one).
         run: bash tests/test_misound_donor.sh
