@@ -24,6 +24,8 @@ for needle in (
     "Starting flash",
     "Flashing $partition partition",
     "Flashing super partition",
+    "Clearing cache",
+    "rm -rf /data/cache /data/dalvik-cache /data/system/package_cache",
     "Flash complete",
     'package_extract_zstd "super.img.zst"',
     "bin/zstd",
@@ -31,8 +33,12 @@ for needle in (
     "@NONAB_IMAGES@",
 ):
     assert needle in s, needle
-for banned in ("BaSO4X", "Flashh", "rm -rf /data", "rm -rf /data/cache"):
+for banned in ("BaSO4X", "Flashh", "rm -rf /sdcard", "/data/media"):
     assert banned not in s, banned
+safe_cache = "rm -rf /data/cache /data/dalvik-cache /data/system/package_cache"
+assert s.count(safe_cache) == 1
+rm_data = [ln.strip() for ln in s.splitlines() if ln.strip().startswith("rm -rf /data")]
+assert rm_data == [safe_cache], rm_data
 PY
 
 check "port.sh defaults to baso4x + zst and offers the mode" \
@@ -145,6 +151,17 @@ check "empty RECOVERY_IMG: recovery is not in the A/B flash list" \
     bash -c "! grep -q 'for partition in .*recovery' '$ub'"
 check "generated update-binary flashes cust as non-AB" \
     bash -c "grep -q 'for partition in cust; do' '$ub'"
+check "baso4x installer clears the three cache directories after flashing" \
+    grep -qx 'rm -rf /data/cache /data/dalvik-cache /data/system/package_cache' "$ub"
+check "baso4x installer announces cache clearing before completion" \
+    python3 - "$ub" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+line = "rm -rf /data/cache /data/dalvik-cache /data/system/package_cache"
+assert s.count(line) == 1, s.count(line)
+assert s.count("Clearing cache") == 1
+assert s.index("Flashing super partition") < s.index("Clearing cache") < s.index(line) < s.index("Flash complete")
+PY
 
 check "port.sh defines drop_recovery_when_unset" \
     grep -q '^drop_recovery_when_unset()' "$repo/scripts/port.sh"
@@ -200,18 +217,36 @@ check "legacy ours mode still keeps its updater-script and META-INF/zstd" \
     build_pkg "$pkg_ours" zst "OS4.0.100.1.XPICNXM" ours
 check "legacy ours zip layout unchanged" \
     bash -c "test -f '$pkg_ours/META-INF/com/google/android/updater-script' && test -x '$pkg_ours/META-INF/zstd' && test ! -e '$pkg_ours/bin/zstd'"
+check "legacy ours installer clears the three cache directories after flashing super" \
+    python3 - "$pkg_ours/META-INF/com/google/android/update-binary" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+line = "rm -rf /data/cache /data/dalvik-cache /data/system/package_cache"
+assert s.count(line) == 1, s.count(line)
+assert s.index("\nwrite_super\n") < s.index(line) < s.index('rm -rf "$TMPD"')
+PY
+check "legacy ours installer passes the data-wipe sanitizer with zero changes" \
+    python3 - "$repo/scripts/installer_sanitize.py" "$pkg_ours/META-INF" <<'PY'
+import subprocess, sys
+out = subprocess.check_output([sys.executable, sys.argv[1], sys.argv[2]], text=True)
+assert out.strip().endswith("RESULT 0 0"), out
+PY
 
-# sanitizer: bootloader lock/unlock + data/internal-storage/cache wipes are neutralized
-check "installer_sanitize neutralizes bootloader lock and data/storage/cache wipes" \
+# sanitizer: bootloader lock/unlock + unsafe data/internal-storage wipes are neutralized,
+# while the exact deliberate cache-directory cleanup is preserved
+check "installer_sanitize neutralizes unsafe wipes but keeps exact cache cleanup" \
     python3 - "$repo/scripts/installer_sanitize.py" "$work/badmeta" <<'PY'
 import os, subprocess, sys
 meta = os.path.join(sys.argv[2], "META-INF")
 d = os.path.join(meta, "com", "google", "android")
 os.makedirs(d, exist_ok=True)
+safe = "rm -rf /data/cache /data/dalvik-cache /data/system/package_cache"
 shell = """#!/sbin/sh
 rm -rf /data/cache/
+rm -rf /data/system
 rm -rf /sdcard/
 rm -rf /data/media/0/
+rm -rf /data/cache /data/dalvik-cache /data/system/package_cache
 fastboot flashing lock
 fastboot oem unlock
 dd if=/dev/zero of=/dev/block/bootdevice/by-name/userdata bs=1M
@@ -220,6 +255,7 @@ mke2fs /dev/block/bootdevice/by-name/cache
 edify = """format("userdata");
 wipe_cache();
 delete_recursive("/sdcard/DCIM");
+delete_recursive("/data/cache");
 package_extract_file("images/userdata.img", "/dev/block/bootdevice/by-name/userdata");
 run_program("/sbin/fastboot", "flashing", "lock");
 """
@@ -228,11 +264,12 @@ with open(os.path.join(d, "update-binary"), "w") as f:
 with open(os.path.join(d, "updater-script"), "w") as f:
     f.write(edify)
 out = subprocess.check_output([sys.executable, sys.argv[1], meta], text=True)
-assert out.strip().endswith("RESULT 12 0"), out
+assert out.strip().endswith("RESULT 14 0"), out
 sh = open(os.path.join(d, "update-binary")).read()
 ed = open(os.path.join(d, "updater-script")).read()
-for bad in ("rm -rf /data", "rm -rf /sdcard", "fastboot", "mke2fs", "dd if="):
+for bad in ("rm -rf /data/cache/", "rm -rf /data/system", "rm -rf /sdcard", "fastboot", "mke2fs", "dd if="):
     assert bad not in sh, (bad, sh)
+assert sh.count(safe) == 1, sh
 for bad in ("format(", "wipe_cache(", "delete_recursive(", "package_extract_file(", "run_program("):
     assert bad not in ed, (bad, ed)
 assert "ifelse(true, \"\", \"\")" in ed

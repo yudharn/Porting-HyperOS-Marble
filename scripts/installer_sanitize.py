@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-installer_sanitize.py - make sure META-INF only FLASHES: every command that
-wipes/formats data or internal storage, clears cache, or locks/unlocks the
-bootloader is neutralized.
+installer_sanitize.py - make sure META-INF only FLASHES and clears the standard
+app/dalvik cache directories: every other command that wipes/formats data or
+internal storage or locks/unlocks the bootloader is neutralized.
 
   installer_sanitize.py <META-INF dir>
 
@@ -13,9 +13,13 @@ bootloader is neutralized.
   (valid inside ifelse / ||, prints nothing in recovery).
 - shell scripts (text update-binary, *.sh): lines that wipe / format data or
   internal storage, clear cache, or lock/unlock the bootloader -> replaced with
-  ':' (no-op, prints nothing and keeps the if/then syntax valid).
+  ':' (no-op, prints nothing and keeps the if/then syntax valid). The exact
+  deliberate cleanup line `rm -rf /data/cache /data/dalvik-cache
+  /data/system/package_cache` is kept intact; any other cache/data cleanup is
+  still neutralized.
 - update-binary ELF (edify interpreter) is not changed: it only runs updater-script.
-The cache partition/directories are left intact (cache wipes are neutralized).
+The cache partition/filesystems are left intact; only the exact three cache
+directories may be removed by the allowlisted shell line.
 Output: one line per change + "RESULT <neutralized> <left>".
 Exit 0; <left> > 0 means unsafe commands remain (the caller must fail).
 """
@@ -35,6 +39,7 @@ SH_WIPE_RE = re.compile(
     r'|\bdd\b[^;#]*of=[^;#]*(userdata|metadata|cache|sdcard)'
     r'|\bfastboot\b[^;#]*\b(?:erase|format|wipe)\b[^;#]*(userdata|metadata|cache|sdcard|internal)'
     r'|--wipe[_-]data|\brecovery\b[^;#]*--wipe', re.I)
+SAFE_CACHE_CMD = "rm -rf /data/cache /data/dalvik-cache /data/system/package_cache"
 ALWAYS = ("format", "wipe_cache", "wipe_data")
 IF_DATA = ("wipe_block_device", "delete", "delete_recursive", "run_program", "set_metadata_recursive",
            "package_extract_file", "mount", "unmount")
@@ -161,11 +166,18 @@ def remaining_edify(s):
     return left
 
 
+def dangerous_shell(code):
+    """True when a shell line must be neutralized; the exact cache cleanup stays."""
+    if code.strip() == SAFE_CACHE_CMD:
+        return False
+    return bool(LOCK_RE.search(code) or SH_WIPE_RE.search(code))
+
+
 def sanitize_shell(s):
     out, done = [], []
     for line in s.split("\n"):
         code = shell_code(line)
-        if code.strip() and (LOCK_RE.search(code) or SH_WIPE_RE.search(code)):
+        if code.strip() and dangerous_shell(code):
             indent = line[:len(line) - len(line.lstrip())]
             out.append(indent + ":")
             done.append(line.strip()[:160])
@@ -208,7 +220,7 @@ def main():
                 new, done = sanitize_shell(s)
                 for line in new.split("\n"):
                     code = shell_code(line)
-                    if code.strip() and SH_WIPE_RE.search(code):
+                    if code.strip() and dangerous_shell(code):
                         print("LEFT  %s: %s" % (rel, line.strip()[:160]))
                         left += 1
             else:

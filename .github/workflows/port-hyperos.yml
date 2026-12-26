@@ -10,8 +10,9 @@ name: Port HyperOS -> marble (Recovery)
 #   installer=base: layout matches the xiaomi.eu zip: META-INF/ + images/*.img +
 #     images/super.img (single raw unless SUPER_SINGLE=false).
 #   installer=ours: legacy generated shell installer (META-INF/zstd + images/super.img*).
-#   Every installer is flash only: no bootloader lock/unlock and no data,
-#   internal-storage or cache wipes.
+#   Every installer is flash only: no bootloader lock/unlock and no data or
+#   internal-storage wipes. Generated installers clear the standard app/dalvik
+#   cache directories after flashing (the exact cleanup line is allowlisted).
 
 on:
   workflow_dispatch:
@@ -36,7 +37,7 @@ on:
         default: ""
         type: string
       installer:
-        description: "baso4x = BaSO4X-style generated shell installer (English, Yudharn branding, bin/zstd + root super.img.zst; works with any base) | base = reuse the base ROM META-INF (needs a recovery zip base) | ours = legacy generated installer | all flash only: no bootloader lock, no data/internal-storage/cache wipe."
+        description: "baso4x = BaSO4X-style generated shell installer (English, Yudharn branding, bin/zstd + root super.img.zst; works with any base) | base = reuse the base ROM META-INF (needs a recovery zip base) | ours = legacy generated installer | all flash only: no bootloader lock or data/internal-storage wipes; baso4x and ours clear the standard app/dalvik cache dirs after flashing."
         required: false
         default: "baso4x"
         type: choice

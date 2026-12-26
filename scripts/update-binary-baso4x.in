@@ -2,7 +2,8 @@
 # =============================================================================
 #  update-binary - HyperYDOS @PORT_VERSION@ port for @TARGET_DEVICE@
 #  Shell installer: bin/zstd + super.img.zst at the zip root.
-#  English messages, Yudharn branding. Flash only: no lock/unlock or storage wipes.
+#  English messages, Yudharn branding. Flash only: no lock/unlock or data wipes;
+#  clears the standard app/dalvik cache directories after flashing.
 #  Generated automatically by port.sh.
 # =============================================================================
 OUTFD=/proc/self/fd/$2
@@ -75,6 +76,9 @@ for partition in @NONAB_IMAGES@; do
     ui_print "Flashing $partition partition"
     package_extract_file "images/$partition.img" "${PartitionFilePath}/$partition"
 done
+
+ui_print "Clearing cache"
+rm -rf /data/cache /data/dalvik-cache /data/system/package_cache
 
 ui_print " "
 ui_print "Flash complete"

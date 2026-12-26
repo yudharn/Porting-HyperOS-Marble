@@ -2591,9 +2591,10 @@ drop_recovery_when_unset() { # pkg
     fi
 }
 
-# guarantee: META-INF only flashes. Format / wipe / data / internal-storage wipes
-# and bootloader lock/unlock commands are neutralized; cache stays intact.
-# The build fails if any remain.
+# guarantee: META-INF only flashes and clears the standard app/dalvik cache dirs.
+# Any other format / wipe / data / internal-storage wipe and bootloader lock/unlock
+# command is neutralized; only the exact safe cache cleanup line is allowed.
+# The build fails if any unsafe commands remain.
 installer_no_wipe() { # pkg
     local pkg=$1 res fixed left line
     python3 "$SCRIPT_DIR/installer_sanitize.py" "$pkg/META-INF" > "$WORK/installer_sanitize.log"
@@ -2605,9 +2606,9 @@ installer_no_wipe() { # pkg
     if [[ ! ${fixed:-x} =~ ^[0-9]+$ || ! ${left:-x} =~ ^[0-9]+$ ]]; then die "installer: safety check failed to run"; fi
     if (( left > 0 )); then die "installer: $left unsafe data-wipe/format/bootloader-lock commands remain in META-INF (see LEFT above)"; fi
     if (( fixed > 0 )); then
-        ok "installer: $fixed unsafe data-wipe/format/bootloader-lock commands neutralized -> the zip only flashes, data and bootloader untouched"
+        ok "installer: $fixed unsafe data-wipe/format/bootloader-lock commands neutralized -> the zip only flashes and clears app/dalvik cache, data and bootloader untouched"
     else
-        ok "installer: no format/wipe/data-wipe/bootloader-lock commands -> the zip only flashes, data and bootloader untouched"
+        ok "installer: no unsafe data-wipe/format/bootloader-lock commands -> the zip only flashes and clears app/dalvik cache, data and bootloader untouched"
     fi
 }
 
