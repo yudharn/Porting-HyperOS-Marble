@@ -225,6 +225,22 @@ env_get() { # file KEY -> value (from the lp_tool.py output)
     sed -n "s/^$2=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$1" | tail -n1
 }
 
+# Partitions to unpack from the donor: PORT_PARTITIONS plus the donor
+# vendor/odm images, which hw_codec_fix needs to read the donor's original
+# codec XML variant names and binary strings. They are not ported unless they
+# are in PORT_PARTITIONS and are removed after hw_codec_fix has run.
+donor_unpack_partitions() {
+    local parts=${PORT_PARTITIONS// /,} p
+    if is_true "$HW_CODEC_FIX"; then
+        for p in vendor odm; do
+            if ! in_list "$p" "$PORT_PARTITIONS" && [[ ,$parts, != *,$p,* ]]; then
+                parts+="${parts:+,}$p"
+            fi
+        done
+    fi
+    printf '%s\n' "$parts"
+}
+
 load_base_env() { # load base info (super/payload/anti) into globals
     unset SUPER_LAYOUT SUPER_LAYOUT_MAGIC LP_SUPER_SIZE LP_METADATA_MAX LP_METADATA_SLOTS LP_BLOCK_SIZE LP_VIRTUAL_AB \
           LP_GROUPS LP_PARTITIONS LP_PARTITION_SIZES PAYLOAD_PARTITIONS \
@@ -2873,7 +2889,12 @@ main() {
     # ---------------- 2. PORT
     group_start "2/7 Port ROM (donor)"
     port_file=$(fetch "$PORT_ROM" "$WORK/dl" port_rom)
-    unpack_rom "$port_file" "$P_IMG" port "${PORT_PARTITIONS// /,}"
+    local port_unpack
+    port_unpack=$(donor_unpack_partitions)
+    if [[ $port_unpack != "${PORT_PARTITIONS// /,}" ]]; then
+        log "also unpacking the donor vendor/odm images for the hw-codec variant scan"
+    fi
+    unpack_rom "$port_file" "$P_IMG" port "$port_unpack"
     for p in $PORT_PARTITIONS; do
         if [[ ! -f $P_IMG/$p.img ]]; then
             if [[ $p == mi_ext ]]; then

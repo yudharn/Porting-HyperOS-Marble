@@ -580,6 +580,10 @@ def scan_donor_sources(args, base_root, port_root):
     for label, path in (("vendor", args.donor_vendor), ("odm", args.donor_odm)):
         if not path:
             continue
+        if not os.path.exists(path):
+            print("hw-codec: warning: donor %s image %s not found, skipped"
+                  % (label, path))
+            continue
         part = DonorPartition(path, args.dump_erofs, args.extract_erofs,
                               args.imgextractor, args.workdir)
         try:
