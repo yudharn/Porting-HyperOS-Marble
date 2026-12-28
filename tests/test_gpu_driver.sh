@@ -122,5 +122,17 @@ check "port.sh defines gpu_driver_fix" grep -q '^gpu_driver_fix()' "$repo/script
 check "port.sh calls gpu_driver_fix in main" grep -q '^    gpu_driver_fix' "$repo/scripts/port.sh"
 check "workflow exposes the gpu_driver input" grep -q '^      gpu_driver:' "$repo/.github/workflows/port-hyperos.yml"
 check "workflow passes GPU_DRIVER to port.sh" grep -qF 'GPU_DRIVER: ${{ inputs.gpu_driver }}' "$repo/.github/workflows/port-hyperos.yml"
+check "workflow Summary passes and prints GPU_DRIVER" \
+    python3 - "$repo/.github/workflows/port-hyperos.yml" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"      - name: Summary\n(.*?)(?=\n      - name: |\Z)", text, re.S)
+assert m, "Summary step not found"
+step = m.group(0)
+assert "GPU_DRIVER: ${{ inputs.gpu_driver }}" in step, step
+assert 'echo "| GPU driver | ${GPU_DRIVER} |"' in step, step
+PY
+check "validate workflow runs test_gpu_driver.sh" \
+    grep -q 'bash tests/test_gpu_driver.sh' "$repo/.github/workflows/validate.yml"
 
 exit "$fail"

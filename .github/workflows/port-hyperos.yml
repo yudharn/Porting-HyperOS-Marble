@@ -417,6 +417,10 @@ jobs:
           IORAPD: ${{ inputs.iorapd }}
           MATERIAL_PROPS: ${{ inputs.material_props }}
           EXTRA_PROPS: ${{ inputs.extra_props }}
+          BOOT_IMG: ${{ inputs.boot_img }}
+          GPU_DRIVER: ${{ inputs.gpu_driver }}
+          LUNARIS_DOLBY: ${{ inputs.lunaris_dolby }}
+          FIT_FALLBACK_EROFS: ${{ inputs.fit_fallback_erofs }}
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
         run: |
           {
@@ -437,7 +441,10 @@ jobs:
             echo "| iorapd prop | ${IORAPD:-auto} |"
             echo "| material props | ${MATERIAL_PROPS:-auto} |"
             echo "| extra props | ${EXTRA_PROPS:-off} |"
+            echo "| Melt-Rebase boot.img | ${BOOT_IMG} |"
             echo "| GPU driver | ${GPU_DRIVER} |"
+            echo "| Lunaris Dolby | ${LUNARIS_DOLBY} |"
+            echo "| EROFS fit fallback | ${FIT_FALLBACK_EROFS} |"
             echo "| shared libs | ${SHARED_LIB_FIX:-auto} |"
             if ls out/*.sha256 >/dev/null 2>&1; then
               echo

@@ -39,5 +39,7 @@ done
 for name in is_redmi config_is_hide_fiveg_and_network support_virtual_call; do
     check "device feature NOT copied: $name" bash -c "! grep -q 'name=\"$name\"' '$feat'"
 done
+check "validate workflow runs test_marble_props.sh" \
+    grep -q 'bash tests/test_marble_props.sh' "$repo/.github/workflows/validate.yml"
 
 exit "$fail"

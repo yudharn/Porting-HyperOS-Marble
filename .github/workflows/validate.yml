@@ -162,6 +162,10 @@ jobs:
         # Issue #1: own vendor AIDL IConsumerIr/default service over the stock
         # consumerir.qcom.so module, file labels and runtime file_contexts.
         run: bash tests/test_ir_bridge.sh
+      - name: Micharge AIDL bridge regression test
+        # Android 17 AIDL IMiCharge/default bridge over the stock charging
+        # sysfs, labels, service context, vendor CIL rules and stale policy removal.
+        run: bash tests/test_micharge_bridge.sh
       - name: QSPM HIDL client regression test
         # A17 GMS core runs in gmscore_app, which the base vendor policy omits
         # from vendor_hal_qspmhal_client; add it so Adreno app profiles work.
@@ -175,6 +179,10 @@ jobs:
         # Drop the donor fingerprint-on-display props from the ported
         # donor build.props so marble's stock vendor fingerprint settings win.
         run: bash tests/test_fod_prop_cleanup.sh
+      - name: Marble prop/feature additions regression test
+        # Adoptable storage forced off; safe marble device features present;
+        # identity/branding and network-hiding features not copied.
+        run: bash tests/test_marble_props.sh
       - name: Base overlay resource patch regression test
         # MiuiFrameworkResOverlay eye-care version 4 and
         # AospFrameworkResOverlay credential provider -> com.miui.passwords.
@@ -193,6 +201,10 @@ jobs:
         # KGSL preemption off, Vulkan hwservicemanager property CIL rule with
         # stale precompiled policy removal, 120 Hz frame-limit props on by default.
         run: bash tests/test_gpu_stability.sh
+      - name: Adreno GPU driver regression test
+        # Bundled GPU driver overlay labels/fs_config/runtime contexts,
+        # GPU_DRIVER gating and idempotence.
+        run: bash tests/test_gpu_driver.sh
       - name: VNDK APEX fallback regression test
         # The base is the preferred VNDK source; a prebuilt in
         # VNDK_FALLBACK_DIR is used when the base lacks the needed version.
