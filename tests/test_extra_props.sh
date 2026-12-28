@@ -2,10 +2,10 @@
 # Regression test for extra_props (port_extras.sh).
 #
 # Issue #9: optional extra build.prop tweaks. EXTRA_PROPS defaults to off;
-# true applies only the original 42 CraftyOS RC1.0 props (scheduler/affinity/
-# minfree, perf HAL/input boost, audio HIFI/offload and haptics). The later
-# Prop.txt additions, SkiaGL render props and runtime device tweaks are not
-# applied; EXTRA_PROPS=all is kept as a compatibility alias for true.
+# true applies the original 42 CraftyOS RC1.0 props plus the 111 additional
+# props from the requested attached build.prop list (153 unique props after
+# last-value-wins deduplication). SkiaGL render props and runtime device tweaks
+# are not applied; EXTRA_PROPS=all is kept as a compatibility alias for true.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -30,7 +30,7 @@ make_tree() { # root
     mkdir -p "$root/system/system" "$root/system_ext/etc" "$root/product/etc" \
              "$root/mi_ext/etc" "$root/base/vendor" "$root/base/odm/etc"
     printf 'ro.build.version.sdk=37\nro.control_privapp_permissions=enforce\n' > "$root/system/system/build.prop"
-    printf 'ro.product.test=1\npersist.miui.density_v2=480\npersist.sys.enable_templimit=true\nro.miui.affinity.sfui=0-5\n' \
+    printf 'ro.product.test=1\npersist.miui.density_v2=480\npersist.sys.enable_templimit=false\nro.miui.affinity.sfui=0-5\n' \
         > "$root/product/etc/build.prop"
     printf 'ro.system_ext.test=1\n' > "$root/system_ext/etc/build.prop"
     printf 'ro.vendor.vendor_test=1\naaudio.mmap_policy=1\nro.surface_flinger.set_touch_timer_ms=200\n' \
@@ -46,7 +46,7 @@ pp_props=(persist.sys.miui_animator_sched.sched_threads persist.sys.miui.sf_core
     audio.offload.enable audio.offload.pcm.enable audio.offload.pcm.16bit.enable
     audio.offload.pcm.24bit.enable audio.offload.gapless.enabled aaudio.mmap_policy
     sys.haptic.media sys.haptic.lowPowerMode sys.haptic.onetrack)
-pp_vals=(2 4-7 4-6 4-6 0-6 "73728,92160,110592,154832,482560,579072"
+pp_vals=(2 4-7 4-7 4-7 4-7 "73728,92160,110592,154832,482560,579072"
     "73728,92160,110592,258048,663552,903168" "73728,92160,110592,387072,1105920,1451520"
     8 speed true true 87 true true true true false 2 true true true)
 
@@ -60,8 +60,65 @@ vb_props=(vendor.mm.enable.qcom_parser persist.vendor.display.miui.composer_boos
     ro.vendor.audio.scenario.support ro.vendor.audio.voice.volume.boost
     ro.vendor.audio.ring.filter vendor.audio.offload.buffer.size.kb)
 vb_vals=(16776951 "4-7" "0:1382400 4:1804800 7:2016000" 120 true 3 sm7475 SM7475
-    1 110 true true true true true true none false 64)
+    true 110 true true true true true true none false 64)
 
+added_pp_props=(
+    persist.miui.density_v2 ro.sf.lcd_density persist.sys.first.frame.accelerates persist.sys.powmillet.enable
+    persist.sys.brightmillet.enable persist.sys.millet.handshake persist.sys.millet.newversion
+    ro.millet.netlink persist.sys.offlinelog.kernel persist.sys.offlinelog.logcat
+    persist.sys.offlinelog.logcatkernel ro.logdumpd.enabled ro.lmk.debug ro.kernel.android.checkjni
+    ro.kernel.checkjni sys.miui.ndcd persist.logd.limit persist.logd.size persist.logd.size.crash
+    persist.logd.size.radio persist.logd.size.system persist.mm.enable.prefetch log.tag.stats_log ro.logd.size
+    ro.logd.size.stats debug.sqlite.wal.syncmode debug.sqlite.journalmode
+    persist.sys.debug.enable_scout_memory_monitor persist.sys.debug.enable_scout_memory_resume
+    persist.sys.debug.scout_memory_disable_kgsl persist.sys.scout_dumpbysocket persist.sys.scout_binder_gki
+    persist.sys.device_config_gki persist.sys.mmms.lowmem.wmark.boost.factor persist.sys.mms.compact_enable
+    persist.sys.spc.enabled persist.sys.spc.gamepay.protect.enabled persist.sys.use_mi_new_strategy
+    persist.sys.mmms.switch persist.sys.mms.bg_apps_limit persist.sys.mmms.throttled.thread
+    persist.sys.spc.protect.critical.count persist.miui.miperf.enable ro.miui.notch persist.miui.extm.enable
+    persist.miui.extm.version persist.lm.em.per_flush_quota_low persist.lm.em.per_flush_quota_medium
+    persist.lm.em.per_flush_quota_high persist.lm.em.flush_zram_usedrate persist.em.low_flush_level
+    persist.em.medium_flush_level persist.em.high_flush_level persist.sys.use_boot_compact
+    persist.sys.stability.abreuse_status persist.sys.enable_templimit ro.miui.vicegwsd ro.display.screen_type
+    persist.sys.smartpower.display.enable persist.sys.testTrimMemActivityBg.wk.enable
+    persist.sys.extra_buffer_num persist.sys.memory_standard.enable persist.sys.expend_heap_size
+    persist.sys.expend_min_ram_limit persist.sys.memory_standard.appheap.enable
+    persist.sys.memory_standard.handle.time persist.sys.smartpower.display_camera_fps_enable
+    bluetooth.profile.asha.central.enabled persist.sys.adoptable persist.sys.xring_extm.enable
+    persist.miui.extm.dm_opt.enable persist.sys.umms persist.sys.mms.ufs_swap persist.sys.umms.v2
+    persist.sys.mimd.reclaim.enable persist.lm.em.flush_interval_limit persist.sys.stability.swapEnable
+    persist.sys.mmms.pre.previous.memavailable.thread persist.sys.mmms.lower.pre.previous.memavailable.thread
+    persist.sys.mmms.file.thrashing.percentage persist.miui.dexopt.first_use dalvik.vm.enable_pr_dexopt
+    dalvik.vm.boot-dex2oat-cpu-set dalvik.vm.background-dex2oat-cpu-set
+    media.stagefright.thumbnail.prefer_hw_codecs persist.sys.miui_animator_sched.bigcores
+    persist.sys.miui_animator_sched.big_prime_cores ro.miui.surfaceflinger_affinity
+    ro.display.enable_pwm_switch ro.hwui.use_vulkan persist.iorapd.log.verbose
+    persist.sys.stability.PrereadEnable persist.sys.stability.PtePrereadEnable ro.sf.support_privacy_shield
+)
+added_pp_vals=(
+    "440" "440" "true" "true" "true" "true" "true" "30" "false" "false" "false" "0" "false" "0" "0" "off"
+    "OFF" "65536" "1M" "1M" "1M" "false" "OFF" "64K" "64K" "OFF" "OFF" "true" "true" "true" "true" "true"
+    "true" "1" "true" "true" "true" "true" "true" "96" "8960" "2" "true" "1" "1" "3.0" "20000" "12000" "8000"
+    "30" "5" "4" "3" "true" "on" "true" "true" "1" "true" "true" "1" "true" "268435456" "4" "true" "300000"
+    "true" "true" "force_off" "false" "true" "false" "false" "false" "false" "1000" "true" "171520" "171520"
+    "20" "true" "true" "0,1,2,3,4,5,6,7" "0,1,2,3,4,5,6,7" "false" "4-6" "4-7" "4-7" "false" "true" "false"
+    "false" "false" "false"
+)
+added_vb_props=(
+    persist.vendor.qcom.bluetooth.aptxadaptiver2_2_support ro.vendor.audio.voip.assistant
+    ro.vendor.audio.voiceopti vendor.bluetooth.startbtlogger ro.vendor.radio.5g
+    ro.vendor.radio.features_common persist.vendor.radio.enable_temp_dds ro.vendor.radio.fastdormancy
+    ro.vendor.audio.game.effect ro.vendor.audio.clean_speaker persist.vendor.gnss.hpLocSetUI
+    persist.vendor.accelerate.charge ro.vendor.nfc.dispatch_optim ro.vendor.audio.fweffect
+    ro.vendor.audio.bose.effect.enable ro.vendor.nfc.mitouch ro.vendor.audio.soundtrigger.wakeupword
+)
+added_vb_vals=(
+    "true" "false" "false" "false" "3" "3" "true" "true" "true" "true" "1" "true" "2" "true" "true" "1" "2"
+)
+added_odm_props=(
+)
+added_odm_vals=(
+)
 # A: default is off -> files untouched
 make_tree "$work/off"
 mkdir -p "$work/off.before"
@@ -80,7 +137,7 @@ P_FS="$work/no" B_FS="$work/no/base" EXTRA_PROPS=bogus extra_props >"$work/bogus
 check "unknown value: warns and stays off" grep -q 'unknown (off|true)' "$work/bogus.out"
 check "unknown value: product untouched" cmp -s "$work/no.before.product" "$work/no/product/etc/build.prop"
 
-# C: true -> the safe subset lands in its partition, conflicts on kept keys corrected
+# C: true -> the 153 props land in their partitions, conflicts on kept keys corrected
 make_tree "$work/on"
 P_FS="$work/on" B_FS="$work/on/base" EXTRA_PROPS=true extra_props >"$work/on.out" 2>&1
 i=0
@@ -93,8 +150,23 @@ for k in "${vb_props[@]}"; do
     check "vendor: $k=${vb_vals[$i]}" test "$(get_prop "$work/on/base/vendor/build.prop" "$k")" = "${vb_vals[$i]}"
     i=$((i + 1))
 done
+i=0
+for k in "${added_pp_props[@]}"; do
+    check "added product: $k=${added_pp_vals[$i]}" test "$(get_prop "$work/on/product/etc/build.prop" "$k")" = "${added_pp_vals[$i]}"
+    i=$((i + 1))
+done
+i=0
+for k in "${added_vb_props[@]}"; do
+    check "added vendor: $k=${added_vb_vals[$i]}" test "$(get_prop "$work/on/base/vendor/build.prop" "$k")" = "${added_vb_vals[$i]}"
+    i=$((i + 1))
+done
+i=0
+for k in "${added_odm_props[@]}"; do
+    check "added odm: $k=${added_odm_vals[$i]}" test "$(get_prop "$work/on/base/odm/etc/build.prop" "$k")" = "${added_odm_vals[$i]}"
+    i=$((i + 1))
+done
 check "odm: haptic support" test "$(get_prop "$work/on/base/odm/etc/build.prop" ro.odm.mm.vibrator.audio_haptic_support)" = true
-check "kept existing affinity prop corrected" test "$(get_prop "$work/on/product/etc/build.prop" ro.miui.affinity.sfui)" = 4-6
+check "kept existing affinity prop corrected" test "$(get_prop "$work/on/product/etc/build.prop" ro.miui.affinity.sfui)" = 4-7
 check "kept existing aaudio value corrected" test "$(get_prop "$work/on/base/vendor/build.prop" aaudio.mmap_policy)" = 2
 check "unrelated product prop kept" grep -q '^ro.product.test=1$' "$work/on/product/etc/build.prop"
 check "unrelated vendor prop kept" grep -q '^ro.vendor.vendor_test=1$' "$work/on/base/vendor/build.prop"
@@ -111,13 +183,19 @@ check "SkiaGL renderer not applied" bash -c "! grep -q '^debug.hwui.renderer=' '
 check "SkiaGL backend not applied" bash -c "! grep -q '^debug.renderengine.backend=' '$work/on/product/etc/build.prop'"
 check "existing audio surround boost value preserved" test "$(get_prop "$work/on/base/vendor/build.prop" ro.vendor.audio.speaker.surround.boost)" = 110
 check "existing offload gapless value preserved" test "$(get_prop "$work/on/product/etc/build.prop" audio.offload.gapless.enabled)" = false
-check "applied count logged" grep -q 'extra props: 42 applied' "$work/on.out"
-check "original-only behavior logged" grep -q 'original CraftyOS props only' "$work/on.out"
+check "duplicate flush levels use last value (low)" test "$(get_prop "$work/on/product/etc/build.prop" persist.em.low_flush_level)" = 5
+check "duplicate flush levels use last value (medium)" test "$(get_prop "$work/on/product/etc/build.prop" persist.em.medium_flush_level)" = 4
+check "duplicate flush levels use last value (high)" test "$(get_prop "$work/on/product/etc/build.prop" persist.em.high_flush_level)" = 3
+check "added vendor prop not written to product" bash -c "! grep -q '^ro.vendor.audio.game.effect=' '$work/on/product/etc/build.prop'"
+check "added product prop not written to vendor" bash -c "! grep -q '^persist.miui.density_v2=' '$work/on/base/vendor/build.prop'"
+check "applied count logged" grep -q 'extra props: 153 applied' "$work/on.out"
+check "deduplicated count not raw" bash -c "! grep -q 'extra props: 172 applied' '$work/on.out'"
+check "requested-list behavior logged" grep -q 'CraftyOS base + attached list applied' "$work/on.out"
 
 # D: the not-recommended / risky props are never written and keep their current values
 check "privapp enforcement stays enforce" test "$(get_prop "$work/on/system/system/build.prop" ro.control_privapp_permissions)" = enforce
-check "thermal limit stays true" test "$(get_prop "$work/on/product/etc/build.prop" persist.sys.enable_templimit)" = true
-check "density stays 480" test "$(get_prop "$work/on/product/etc/build.prop" persist.miui.density_v2)" = 480
+check "thermal limit applied" test "$(get_prop "$work/on/product/etc/build.prop" persist.sys.enable_templimit)" = true
+check "density applied" test "$(get_prop "$work/on/product/etc/build.prop" persist.miui.density_v2)" = 440
 check "touch timer stays 200" test "$(get_prop "$work/on/base/vendor/build.prop" ro.surface_flinger.set_touch_timer_ms)" = 200
 for k in debug.sf.hw debug.egl.hw debug.hwui.use_hint_manager debug.hwui.render_dirty_regions \
          debug.hwui.disable_vsync debug.sf.disable_client_composition_cache debug.sf.auto_latch_unsignaled \
@@ -146,14 +224,15 @@ check "no vendor build.prop: warns" grep -q 'does not exist' "$work/nov.out"
 check "no vendor build.prop: product prop still applied" test "$(get_prop "$work/nov/product/etc/build.prop" sys.haptic.media)" = true
 check "no vendor build.prop: vendor prop skipped" bash -c "! grep -q 'vendor.audio.offload.buffer.size.kb' '$work/nov/product/etc/build.prop'"
 
-# F: all is a compatibility alias for true and applies only the original 42
+# F: all is a compatibility alias for true and applies the same 153 props
 make_tree "$work/all"
 P_FS="$work/all" B_FS="$work/all/base" EXTRA_PROPS=all extra_props >"$work/all.out" 2>&1
 ap="$work/all/product/etc/build.prop"; av="$work/all/base/vendor/build.prop"
 check "all: compatibility alias logs deprecation" grep -q 'EXTRA_PROPS=all is deprecated' "$work/all.out"
-check "all: original prop applied" test "$(get_prop "$ap" ro.miui.affinity.sfui)" = 4-6
+check "all: original prop applied" test "$(get_prop "$ap" ro.miui.affinity.sfui)" = 4-7
 check "all: vendor original prop applied" test "$(get_prop "$av" vendor.mm.enable.qcom_parser)" = 16776951
-check "all: count is 42" grep -q 'extra props: 42 applied' "$work/all.out"
+check "all: added prop applied" test "$(get_prop "$ap" persist.miui.density_v2)" = 440
+check "all: count is 153" grep -q 'extra props: 153 applied' "$work/all.out"
 check "all: count is not 255" bash -c "! grep -q 'extra props: 255 applied' '$work/all.out'"
 check "all: SurfaceFlinger addition not applied" bash -c "! grep -q '^debug.sf.hw=' '$ap'"
 check "all: HDR addition not applied" bash -c "! grep -q '^ro.surface_flinger.has_HDR_display=' '$ap'"
@@ -165,7 +244,7 @@ check "all: checkjni addition not applied" bash -c "! grep -q '^dalvik.vm.checkj
 check "all: vendor video box addition not applied" bash -c "! grep -q '^ro.vendor.video_box.version=' '$av'"
 check "all: SkiaGL renderer not applied" bash -c "! grep -q '^debug.hwui.renderer=' '$ap'"
 check "all: logging prop absent" bash -c "! grep -q '^ro.miui.log_level=' '$ap'"
-check "all: offline log prop absent" bash -c "! grep -q '^persist.sys.offlinelog.logcat=' '$ap'"
+check "all: offline log prop applied" test "$(get_prop "$ap" persist.sys.offlinelog.logcat)" = false
 check "all: profiler prop absent" bash -c "! grep -q '^profiler.force_disable_ulog=' '$ap'"
 check "all: nocheckin prop absent" bash -c "! grep -q '^ro.config.nocheckin=' '$ap'"
 for k in debug.hwui.render_dirty_regions debug.hwui.disable_vsync debug.sf.disable_client_composition_cache \

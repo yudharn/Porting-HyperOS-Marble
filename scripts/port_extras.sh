@@ -15,7 +15,7 @@
 #    material_props             HyperOS 4 material props (Advanced textures / Visual style), issue #5
 #    disable_setupwizard_pai    skip the Google SetupWizard "More apps" (Play VPA/PAI) step
 #    fix_provision_pai_overlay  static RRO on com.android.provision: no Play final hold / PAI-VPA installs
-#    extra_props                original CraftyOS extra props only, issue #9 (EXTRA_PROPS=off default)
+#    extra_props                CraftyOS + attached extra props, issue #9 (EXTRA_PROPS=off default)
 #    hide_ai_key                hide the donor "AI button" Settings entry, issue #6
 #    drop_rear_screen           drop the donor rear-screen payload, issue #7
 #    drop_autoinstall_packages  drop Play Auto Install (PAI/VPA) stubs and configs (android.autoinstalls.config.*)
@@ -546,7 +546,7 @@ SETUPWIZARD_PAI_FIX=${SETUPWIZARD_PAI_FIX:-true}  # true | false: hide the Setup
 PROVISION_PAI_FIX=${PROVISION_PAI_FIX:-true}      # true | false: static RRO on com.android.provision (no Play final hold / PAI-VPA installs)
 AI_KEY_FIX=${AI_KEY_FIX:-auto}             # auto = marble only: hide the donor "AI button" Settings entry
 CELLBROADCAST_FROM_BASE=${CELLBROADCAST_FROM_BASE:-auto}  # auto = donor without the cell broadcast receiver -> take the base one
-EXTRA_PROPS=${EXTRA_PROPS:-off}            # off (default) | true: original CraftyOS extra props only (issue #9)
+EXTRA_PROPS=${EXTRA_PROPS:-off}            # off (default) | true: CraftyOS + attached extra props (issue #9)
 
 # set_port_prop KEY VALUE [TARGET]: write KEY=VALUE into TARGET (default
 # product/etc/build.prop) and keep every other build.prop that already carries KEY in
@@ -740,14 +740,15 @@ material_props() {
 }
 
 # ------------------------------------------------------------------ Extra props (issue #9)
-# The original CraftyOS RC1.0 extra build.prop tweaks only:
-# scheduler/affinity/minfree, perf HAL/input boost, audio HIFI/offload, and
-# the haptics flags. The later Prop.txt additions and the SkiaGL render props
-# are intentionally not applied. Runtime device tweaks (thermal sconfig=0,
-# mq-deadline I/O scheduler, package disable) are disabled and not included
-# when extra props are enabled.
+# The original CraftyOS RC1.0 extra build.prop tweaks (scheduler/affinity/
+# minfree, perf HAL/input boost, audio HIFI/offload, haptics) plus the
+# additional build.prop list requested for extra_props (density, millet,
+# logging, marble memory/power/radio, dex2oat, NFC, audio and misc props).
+# Duplicate keys use the last value from the requested list. The SkiaGL render
+# props and runtime device tweaks (thermal sconfig=0, mq-deadline I/O
+# scheduler, package disable) are not applied/disabled.
 # Off by default; EXTRA_PROPS=true (or the workflow input extra_props) applies
-# the original 42 props. EXTRA_PROPS=all is accepted as an alias for true for
+# the 153 props. EXTRA_PROPS=all is accepted as an alias for true for
 # compatibility.
 extra_props() {
     local mode=${EXTRA_PROPS,,} pp="$P_FS/product/etc/build.prop"
@@ -756,7 +757,7 @@ extra_props() {
     case $mode in
         ""|off|false|0|no) log "extra props: disabled (EXTRA_PROPS=${EXTRA_PROPS:-off})"; return 0 ;;
         true|on|1|yes) ;;
-        all) log "extra props: EXTRA_PROPS=all is deprecated; applying only the original CraftyOS props" ;;
+        all) log "extra props: EXTRA_PROPS=all is deprecated; applying the standard extra props" ;;
         *) warn "extra props: EXTRA_PROPS '$EXTRA_PROPS' unknown (off|true), keeping off"; return 0 ;;
     esac
     if [[ ! -f $pp ]]; then warn "extra props: $pp does not exist, skipped"; return 0; fi
@@ -766,9 +767,9 @@ extra_props() {
         # performance / scheduler / memory -> product
         "persist.sys.miui_animator_sched.sched_threads=2"
         "persist.sys.miui.sf_cores=4-7"
-        "ro.miui.affinity.sfui=4-6"
-        "ro.miui.affinity.sfre=4-6"
-        "ro.miui.affinity.sfuireset=0-6"
+        "ro.miui.affinity.sfui=4-7"
+        "ro.miui.affinity.sfre=4-7"
+        "ro.miui.affinity.sfuireset=4-7"
         "persist.sys.minfree_def=73728,92160,110592,154832,482560,579072"
         "persist.sys.minfree_6g=73728,92160,110592,258048,663552,903168"
         "persist.sys.minfree_8g=73728,92160,110592,387072,1105920,1451520"
@@ -784,7 +785,7 @@ extra_props() {
         "ro.vendor.qti.soc_name=sm7475"
         "ro.vendor.qti.soc_model=SM7475"
         # audio -> vendor (ro.vendor.audio.* / vendor.audio.*) and product (the rest)
-        "ro.vendor.audio.sfx.harmankardon=1"
+        "ro.vendor.audio.sfx.harmankardon=true"
         "ro.vendor.audio.speaker.surround.boost=110"
         "ro.vendor.audio.surround.support=true"
         "ro.vendor.audio.vocal.support=true"
@@ -809,6 +810,142 @@ extra_props() {
         "sys.haptic.media=true"
         "sys.haptic.lowPowerMode=true"
         "sys.haptic.onetrack=true"
+        # additional props requested for extra_props (attached build.prop list;
+        # duplicate keys use the last value from that list)
+        # density
+        "persist.miui.density_v2=440"
+        "ro.sf.lcd_density=440"
+        # first frame acceleration
+        "persist.sys.first.frame.accelerates=true"
+        # millet
+        "persist.sys.powmillet.enable=true"
+        "persist.sys.brightmillet.enable=true"
+        "persist.sys.millet.handshake=true"
+        "persist.sys.millet.newversion=true"
+        "ro.millet.netlink=30"
+        # aptX adaptive
+        "persist.vendor.qcom.bluetooth.aptxadaptiver2_2_support=true"
+        # network voice helper
+        "ro.vendor.audio.voip.assistant=false"
+        "ro.vendor.audio.voiceopti=false"
+        # logd / logging disabled
+        "vendor.bluetooth.startbtlogger=false"
+        "persist.sys.offlinelog.kernel=false"
+        "persist.sys.offlinelog.logcat=false"
+        "persist.sys.offlinelog.logcatkernel=false"
+        "ro.logdumpd.enabled=0"
+        "ro.lmk.debug=false"
+        "ro.kernel.android.checkjni=0"
+        "ro.kernel.checkjni=0"
+        "sys.miui.ndcd=off"
+        "persist.logd.limit=OFF"
+        "persist.logd.size=65536"
+        "persist.logd.size.crash=1M"
+        "persist.logd.size.radio=1M"
+        "persist.logd.size.system=1M"
+        "persist.mm.enable.prefetch=false"
+        "log.tag.stats_log=OFF"
+        "ro.logd.size=64K"
+        "ro.logd.size.stats=64K"
+        "debug.sqlite.wal.syncmode=OFF"
+        "debug.sqlite.journalmode=OFF"
+        # marble port memory / power / radio props
+        "persist.sys.debug.enable_scout_memory_monitor=true"
+        "persist.sys.debug.enable_scout_memory_resume=true"
+        "persist.sys.debug.scout_memory_disable_kgsl=true"
+        "persist.sys.scout_dumpbysocket=true"
+        "persist.sys.scout_binder_gki=true"
+        "persist.sys.device_config_gki=true"
+        "persist.sys.mmms.lowmem.wmark.boost.factor=1"
+        "persist.sys.mms.compact_enable=true"
+        "persist.sys.spc.enabled=true"
+        "persist.sys.spc.gamepay.protect.enabled=true"
+        "persist.sys.use_mi_new_strategy=true"
+        "persist.sys.mmms.switch=true"
+        "persist.sys.mms.bg_apps_limit=96"
+        "persist.sys.mmms.throttled.thread=8960"
+        "persist.sys.spc.protect.critical.count=2"
+        "persist.miui.miperf.enable=true"
+        "ro.miui.notch=1"
+        "persist.miui.extm.enable=1"
+        "persist.miui.extm.version=3.0"
+        "persist.lm.em.per_flush_quota_low=20000"
+        "persist.lm.em.per_flush_quota_medium=12000"
+        "persist.lm.em.per_flush_quota_high=8000"
+        "persist.lm.em.flush_zram_usedrate=30"
+        "persist.em.low_flush_level=5"
+        "persist.em.medium_flush_level=4"
+        "persist.em.high_flush_level=3"
+        "persist.sys.use_boot_compact=true"
+        "persist.sys.stability.abreuse_status=on"
+        "persist.sys.enable_templimit=true"
+        "ro.vendor.radio.5g=3"
+        "ro.vendor.radio.features_common=3"
+        "ro.miui.vicegwsd=true"
+        "persist.vendor.radio.enable_temp_dds=true"
+        "ro.vendor.radio.fastdormancy=true"
+        "ro.display.screen_type=1"
+        "persist.sys.smartpower.display.enable=true"
+        "persist.sys.testTrimMemActivityBg.wk.enable=true"
+        "persist.sys.extra_buffer_num=1"
+        "persist.sys.memory_standard.enable=true"
+        "persist.sys.expend_heap_size=268435456"
+        "persist.sys.expend_min_ram_limit=4"
+        "persist.sys.memory_standard.appheap.enable=true"
+        "persist.sys.memory_standard.handle.time=300000"
+        "persist.sys.smartpower.display_camera_fps_enable=true"
+        "bluetooth.profile.asha.central.enabled=true"
+        "persist.sys.adoptable=force_off"
+        # game audio effect
+        "ro.vendor.audio.game.effect=true"
+        # speaker cleaner
+        "ro.vendor.audio.clean_speaker=true"
+        # dynamic memory / memory management
+        "persist.sys.xring_extm.enable=false"
+        "persist.miui.extm.dm_opt.enable=true"
+        "persist.sys.umms=false"
+        "persist.sys.mms.ufs_swap=false"
+        "persist.sys.umms.v2=false"
+        "persist.sys.mimd.reclaim.enable=false"
+        "persist.lm.em.flush_interval_limit=1000"
+        "persist.sys.stability.swapEnable=true"
+        "persist.sys.mmms.pre.previous.memavailable.thread=171520"
+        "persist.sys.mmms.lower.pre.previous.memavailable.thread=171520"
+        "persist.sys.mmms.file.thrashing.percentage=20"
+        # high accuracy location
+        "persist.vendor.gnss.hpLocSetUI=1"
+        # fast charge acceleration
+        "persist.vendor.accelerate.charge=true"
+        # NFC read reminder 2.0
+        "ro.vendor.nfc.dispatch_optim=2"
+        # dex2oat
+        "persist.miui.dexopt.first_use=true"
+        "dalvik.vm.enable_pr_dexopt=true"
+        "dalvik.vm.boot-dex2oat-cpu-set=0,1,2,3,4,5,6,7"
+        "dalvik.vm.background-dex2oat-cpu-set=0,1,2,3,4,5,6,7"
+        # audio effects
+        "ro.vendor.audio.fweffect=true"
+        "ro.vendor.audio.bose.effect.enable=true"
+        # thumbnail codec preference
+        "media.stagefright.thumbnail.prefer_hw_codecs=false"
+        # NFC touch share
+        "ro.vendor.nfc.mitouch=1"
+        # CPU cores / affinity
+        "persist.sys.miui_animator_sched.bigcores=4-6"
+        "persist.sys.miui_animator_sched.big_prime_cores=4-7"
+        "ro.miui.surfaceflinger_affinity=4-7"
+        # hide PWM switch
+        "ro.display.enable_pwm_switch=false"
+        # lockscreen blur fix
+        "ro.hwui.use_vulkan=true"
+        # iorapd
+        "persist.iorapd.log.verbose=false"
+        "persist.sys.stability.PrereadEnable=false"
+        "persist.sys.stability.PtePrereadEnable=false"
+        # custom wake word
+        "ro.vendor.audio.soundtrigger.wakeupword=2"
+        # privacy shield
+        "ro.sf.support_privacy_shield=false"
     )
     for kv in "${props[@]}"; do
         k=${kv%%=*}; v=${kv#*=}
@@ -825,7 +962,7 @@ extra_props() {
         n=$((n + 1))
     done
     ok "extra props: $n applied (EXTRA_PROPS=$EXTRA_PROPS)"
-    log "extra props: original CraftyOS props only; Prop.txt additions, SkiaGL render props and runtime device tweaks are excluded"
+    log "extra props: CraftyOS base + attached list applied; SkiaGL render props and runtime device tweaks are excluded"
 }
 
 # ------------------------------------------------------------------ AI key entry (issue #6)

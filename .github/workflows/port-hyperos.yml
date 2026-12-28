@@ -82,7 +82,7 @@ on:
           - "true"
           - "false"
       extra_props:
-        description: "Extra props: off = nothing | true = original CraftyOS extra props only (42 props; runtime device tweaks disabled)."
+        description: "Extra props: off = nothing | true = CraftyOS base + attached list (153 unique props; runtime device tweaks disabled)."
         required: false
         default: "true"
         type: choice

@@ -2999,7 +2999,7 @@ main() {
     unlock_device_features
     material_props     # HyperOS 4 "Advanced textures" / "Visual style" (issue #5)
     disable_setupwizard_pai  # hide Play "More apps" (VPA/PAI) screen during Google SetupWizard
-    extra_props        # original CraftyOS extra prop tweaks only (issue #9, EXTRA_PROPS=off|true, default off)
+    extra_props        # CraftyOS base + attached extra props (issue #9, EXTRA_PROPS=off|true, default off)
     hide_ai_key        # marble has no AI key: hide the donor Settings entry (issue #6)
     drop_rear_screen   # marble has no second display: drop the donor rear-screen app (issue #7)
     cellbroadcast_from_base  # donor without the cell broadcast receiver -> take the base one (issue #8)
