@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # Regression test for extra_props (port_extras.sh).
 #
-# Issue #9: optional extra build.prop tweaks (a safe subset of the reference
-# CraftyOS RC1.0 list). EXTRA_PROPS defaults to off, true applies the safe
-# subset (performance, perf HAL, audio/media/Bluetooth capabilities, haptics,
-# lightweight UX props) and never the "not recommended"/risky props (privapp=log,
-# debug.*, logging/telemetry, thermal limit, density, hibernate/fast poweron,
-# dpps, display/HDR/blur/GPU/UI tuning, ubwc, safemedia bypass, absolute-volume
-# overrides, surface_flinger timers, empty Gboard themes, identity/branding).
+# Issue #9: optional extra build.prop tweaks. EXTRA_PROPS defaults to off;
+# true applies only the original 42 CraftyOS RC1.0 props (scheduler/affinity/
+# minfree, perf HAL/input boost, audio HIFI/offload and haptics). The later
+# Prop.txt additions, SkiaGL render props and runtime device tweaks are not
+# applied; EXTRA_PROPS=all is kept as a compatibility alias for true.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -79,7 +77,7 @@ cp "$work/no/product/etc/build.prop" "$work/no.before.product"
 P_FS="$work/no" B_FS="$work/no/base" EXTRA_PROPS=off extra_props >"$work/no.out" 2>&1
 check "off: product untouched" cmp -s "$work/no.before.product" "$work/no/product/etc/build.prop"
 P_FS="$work/no" B_FS="$work/no/base" EXTRA_PROPS=bogus extra_props >"$work/bogus.out" 2>&1
-check "unknown value: warns and stays off" grep -q 'unknown (off|true|all)' "$work/bogus.out"
+check "unknown value: warns and stays off" grep -q 'unknown (off|true)' "$work/bogus.out"
 check "unknown value: product untouched" cmp -s "$work/no.before.product" "$work/no/product/etc/build.prop"
 
 # C: true -> the safe subset lands in its partition, conflicts on kept keys corrected
@@ -101,21 +99,20 @@ check "kept existing aaudio value corrected" test "$(get_prop "$work/on/base/ven
 check "unrelated product prop kept" grep -q '^ro.product.test=1$' "$work/on/product/etc/build.prop"
 check "unrelated vendor prop kept" grep -q '^ro.vendor.vendor_test=1$' "$work/on/base/vendor/build.prop"
 check "unrelated odm prop kept" grep -q '^ro.odm.odm_test=1$' "$work/on/base/odm/etc/build.prop"
-check "reviewed Prop.txt audio prop applied (product)" test "$(get_prop "$work/on/product/etc/build.prop" ro.audio.spatializer_enabled)" = true
-check "reviewed Prop.txt audio prop applied (vendor)" test "$(get_prop "$work/on/base/vendor/build.prop" persist.vendor.audio.hifi)" = true
-check "reviewed Prop.txt offload prop applied (product)" test "$(get_prop "$work/on/product/etc/build.prop" audio.offload.disable)" = false
-check "reviewed Prop.txt media flag applied" test "$(get_prop "$work/on/base/vendor/build.prop" ro.vendor.media.video.frc.support)" = true
-check "reviewed Prop.txt Bluetooth profile applied" test "$(get_prop "$work/on/product/etc/build.prop" bluetooth.profile.a2dp.source.enabled)" = true
-check "reviewed Prop.txt Bluetooth vendor capability applied" test "$(get_prop "$work/on/base/vendor/build.prop" persist.vendor.btstack.a2dp_offload_cap)" = sbc-aac-aptx-aptxhd-ldac-lhdc
-check "reviewed Prop.txt USB audio prop applied" test "$(get_prop "$work/on/base/vendor/build.prop" vendor.audio.usb.perio)" = 2000
-check "reviewed Prop.txt UX prop applied" test "$(get_prop "$work/on/product/etc/build.prop" view.scroll_friction)" = 0.007
-check "requested SkiaGL renderer applied" test "$(get_prop "$work/on/product/etc/build.prop" debug.hwui.renderer)" = skiagl
-check "requested SkiaGL backend applied" test "$(get_prop "$work/on/product/etc/build.prop" debug.renderengine.backend)" = skiaglthreaded
-check "reviewed Prop.txt dalvik prop applied" test "$(get_prop "$work/on/product/etc/build.prop" persist.sys.dalvik.multithread)" = true
+check "Prop.txt audio addition not applied (product)" bash -c "! grep -q '^ro.audio.spatializer_enabled=' '$work/on/product/etc/build.prop'"
+check "Prop.txt audio addition not applied (vendor)" bash -c "! grep -q '^persist.vendor.audio.hifi=' '$work/on/base/vendor/build.prop'"
+check "Prop.txt offload addition not applied (product)" bash -c "! grep -q '^audio.offload.disable=' '$work/on/product/etc/build.prop'"
+check "Prop.txt media addition not applied" bash -c "! grep -q '^ro.vendor.media.video.frc.support=' '$work/on/base/vendor/build.prop'"
+check "Prop.txt Bluetooth addition not applied" bash -c "! grep -q '^bluetooth.profile.a2dp.source.enabled=' '$work/on/product/etc/build.prop'"
+check "Prop.txt USB audio addition not applied" bash -c "! grep -q '^vendor.audio.usb.perio=' '$work/on/base/vendor/build.prop'"
+check "Prop.txt UX addition not applied" bash -c "! grep -q '^view.scroll_friction=' '$work/on/product/etc/build.prop'"
+check "Prop.txt dalvik addition not applied" bash -c "! grep -q '^persist.sys.dalvik.multithread=' '$work/on/product/etc/build.prop'"
+check "SkiaGL renderer not applied" bash -c "! grep -q '^debug.hwui.renderer=' '$work/on/product/etc/build.prop'"
+check "SkiaGL backend not applied" bash -c "! grep -q '^debug.renderengine.backend=' '$work/on/product/etc/build.prop'"
 check "existing audio surround boost value preserved" test "$(get_prop "$work/on/base/vendor/build.prop" ro.vendor.audio.speaker.surround.boost)" = 110
 check "existing offload gapless value preserved" test "$(get_prop "$work/on/product/etc/build.prop" audio.offload.gapless.enabled)" = false
-check "applied count logged" grep -q 'extra props: 150 applied' "$work/on.out"
-check "excluded props described in log" grep -q 'not included (not recommended or risky' "$work/on.out"
+check "applied count logged" grep -q 'extra props: 42 applied' "$work/on.out"
+check "original-only behavior logged" grep -q 'original CraftyOS props only' "$work/on.out"
 
 # D: the not-recommended / risky props are never written and keep their current values
 check "privapp enforcement stays enforce" test "$(get_prop "$work/on/system/system/build.prop" ro.control_privapp_permissions)" = enforce
@@ -149,27 +146,28 @@ check "no vendor build.prop: warns" grep -q 'does not exist' "$work/nov.out"
 check "no vendor build.prop: product prop still applied" test "$(get_prop "$work/nov/product/etc/build.prop" sys.haptic.media)" = true
 check "no vendor build.prop: vendor prop skipped" bash -c "! grep -q 'vendor.audio.offload.buffer.size.kb' '$work/nov/product/etc/build.prop'"
 
-# F: all -> the safe subset plus every remaining Prop.txt prop, except logging
+# F: all is a compatibility alias for true and applies only the original 42
 make_tree "$work/all"
 P_FS="$work/all" B_FS="$work/all/base" EXTRA_PROPS=all extra_props >"$work/all.out" 2>&1
 ap="$work/all/product/etc/build.prop"; av="$work/all/base/vendor/build.prop"
-check "all: SurfaceFlinger debug prop applied" test "$(get_prop "$ap" debug.sf.hw)" = 1
-check "all: HDR display prop applied" test "$(get_prop "$ap" ro.surface_flinger.has_HDR_display)" = true
-check "all: Dolby Vision prop applied" test "$(get_prop "$ap" ro.media.dolby_vision)" = true
-check "all: blur prop applied" test "$(get_prop "$ap" persist.sys.background_blur_supported)" = true
-check "all: absolute volume prop applied" test "$(get_prop "$ap" persist.bluetooth.disableabsvol)" = true
-check "all: USB config prop applied" test "$(get_prop "$ap" persist.sys.usb.config)" = mtp
-check "all: checkjni prop applied" test "$(get_prop "$ap" dalvik.vm.checkjni)" = false
-check "all: vendor video box prop applied" test "$(get_prop "$av" ro.vendor.video_box.version)" = 2
-check "all: SkiaGL renderer still wins over the Prop.txt Vulkan value" test "$(get_prop "$ap" debug.hwui.renderer)" = skiagl
-check "all: SkiaGL backend still wins" test "$(get_prop "$ap" debug.renderengine.backend)" = skiaglthreaded
-check "all: existing surround boost preserved" test "$(get_prop "$av" ro.vendor.audio.speaker.surround.boost)" = 110
-check "all: logging prop still absent (product)" bash -c "! grep -q '^ro.miui.log_level=' '$ap'"
-check "all: offline log prop still absent" bash -c "! grep -q '^persist.sys.offlinelog.logcat=' '$ap'"
-check "all: profiler prop still absent" bash -c "! grep -q '^profiler.force_disable_ulog=' '$ap'"
-check "all: nocheckin prop still absent" bash -c "! grep -q '^ro.config.nocheckin=' '$ap'"
-check "all: count logged" grep -q 'extra props: 255 applied' "$work/all.out"
-check "all: mode described in the log" grep -q 'all mode' "$work/all.out"
+check "all: compatibility alias logs deprecation" grep -q 'EXTRA_PROPS=all is deprecated' "$work/all.out"
+check "all: original prop applied" test "$(get_prop "$ap" ro.miui.affinity.sfui)" = 4-6
+check "all: vendor original prop applied" test "$(get_prop "$av" vendor.mm.enable.qcom_parser)" = 16776951
+check "all: count is 42" grep -q 'extra props: 42 applied' "$work/all.out"
+check "all: count is not 255" bash -c "! grep -q 'extra props: 255 applied' '$work/all.out'"
+check "all: SurfaceFlinger addition not applied" bash -c "! grep -q '^debug.sf.hw=' '$ap'"
+check "all: HDR addition not applied" bash -c "! grep -q '^ro.surface_flinger.has_HDR_display=' '$ap'"
+check "all: Dolby Vision addition not applied" bash -c "! grep -q '^ro.media.dolby_vision=' '$ap'"
+check "all: blur addition not applied" bash -c "! grep -q '^persist.sys.background_blur_supported=' '$ap'"
+check "all: absolute-volume addition not applied" bash -c "! grep -q '^persist.bluetooth.disableabsvol=' '$ap'"
+check "all: USB config addition not applied" bash -c "! grep -q '^persist.sys.usb.config=' '$ap'"
+check "all: checkjni addition not applied" bash -c "! grep -q '^dalvik.vm.checkjni=' '$ap'"
+check "all: vendor video box addition not applied" bash -c "! grep -q '^ro.vendor.video_box.version=' '$av'"
+check "all: SkiaGL renderer not applied" bash -c "! grep -q '^debug.hwui.renderer=' '$ap'"
+check "all: logging prop absent" bash -c "! grep -q '^ro.miui.log_level=' '$ap'"
+check "all: offline log prop absent" bash -c "! grep -q '^persist.sys.offlinelog.logcat=' '$ap'"
+check "all: profiler prop absent" bash -c "! grep -q '^profiler.force_disable_ulog=' '$ap'"
+check "all: nocheckin prop absent" bash -c "! grep -q '^ro.config.nocheckin=' '$ap'"
 for k in debug.hwui.render_dirty_regions debug.hwui.disable_vsync debug.sf.disable_client_composition_cache \
          debug.sf.auto_latch_unsignaled debug.sf.early.app.duration debug.sf.early.sf.duration \
          debug.sf.late.app.duration debug.sf.late.sf.duration vendor.debug.sf.dynamic_duration.switch \

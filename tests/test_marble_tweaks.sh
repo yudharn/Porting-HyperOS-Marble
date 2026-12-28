@@ -139,8 +139,8 @@ for rule in '(file (open read getattr setattr write))' '(dir (search open read g
     check "thermal rule $rule" \
         grep -qxF "(allow marble_tweaks sysfs_thermal $rule)" "$th/vendor/etc/selinux/vendor_sepolicy.cil"
 done
-check "port.sh passes the port tree to the helper" \
-    grep -qF 'marble_tweaks_fix.py" "$B_FS" "$P_FS"' "$repo/scripts/port.sh"
+check "port.sh does not invoke the runtime tweak helper" \
+    bash -c "! grep -q 'marble_tweaks_fix\\.py' '$repo/scripts/port.sh'"
 check "CIL allows chmod through toybox" \
     grep -qx '(allow marble_tweaks toolbox_exec (file (read open getattr map execute execute_no_trans)))' "$cil"
 check "precompiled policy removed so init compiles CIL" \
@@ -185,7 +185,7 @@ else
 fi
 check "missing vendor CIL named in the error" grep -q 'vendor_sepolicy.cil missing' "$work/nocil.out"
 
-# --- extra_props gates the runtime tweaks
+# --- runtime tweaks stay disabled even when extra_props is enabled
 eval "$(sed -n '/^marble_tweaks_fix()/,/^}/p' "$repo/scripts/port.sh")"
 log()  { printf 'LOG %s\n' "$*"; }
 ok()   { printf 'OK %s\n' "$*"; }
@@ -200,36 +200,46 @@ WORK="$work/work"; mkdir -p "$WORK"
 # shellcheck disable=SC2034
 P_FS="$work/port"
 
+make_gate() { # dir
+    local gate=$1
+    mkdir -p "$gate/config" "$gate/vendor/etc/init" "$gate/vendor/etc/selinux" "$gate/odm/etc/selinux"
+    cp "$dev/etc/init/marble-tweaks.rc" "$gate/vendor/etc/init/"
+    cp "$dev/etc/marble-tweaks.sh" "$dev/etc/marble-tweaks-pm.sh" "$gate/vendor/etc/"
+    printf '/ 0 0 0755\n' > "$gate/config/vendor_fs_config"
+    printf '/ u:object_r:vendor_file:s0\n' > "$gate/config/vendor_file_contexts"
+    printf '\n' > "$gate/vendor/etc/selinux/vendor_file_contexts"
+    printf '\n' > "$gate/vendor/etc/selinux/vendor_sepolicy.cil"
+    touch "$gate/odm/etc/selinux/precompiled_sepolicy"
+}
+
 gate="$work/gate-off"
-mkdir -p "$gate/vendor/etc/init"
-cp "$dev/etc/init/marble-tweaks.rc" "$gate/vendor/etc/init/"
-cp "$dev/etc/marble-tweaks.sh" "$dev/etc/marble-tweaks-pm.sh" "$gate/vendor/etc/"
+make_gate "$gate"
 B_FS="$gate" EXTRA_PROPS=off marble_tweaks_fix > "$work/gate-off.out" 2>&1
-check "off: rc removed again" test ! -e "$gate/vendor/etc/init/marble-tweaks.rc"
-check "off: sysfs script removed again" test ! -e "$gate/vendor/etc/marble-tweaks.sh"
-check "off: pm script removed again" test ! -e "$gate/vendor/etc/marble-tweaks-pm.sh"
-check "off: logged as skipped" grep -q 'marble-tweaks: skipped (EXTRA_PROPS=off' "$work/gate-off.out"
+check "off: rc removed" test ! -e "$gate/vendor/etc/init/marble-tweaks.rc"
+check "off: sysfs script removed" test ! -e "$gate/vendor/etc/marble-tweaks.sh"
+check "off: pm script removed" test ! -e "$gate/vendor/etc/marble-tweaks-pm.sh"
+check "off: logged as skipped" grep -q 'marble-tweaks: skipped (runtime device tweaks are disabled' "$work/gate-off.out"
+check "off: EXTRA_PROPS logged" grep -q 'EXTRA_PROPS=off' "$work/gate-off.out"
+check "off: no marble_tweaks SELinux domain" bash -c "! grep -q '(type marble_tweaks)' '$gate/vendor/etc/selinux/vendor_sepolicy.cil'"
 
 gate="$work/gate-on"
-mkdir -p "$gate/config" "$gate/vendor/etc/init" "$gate/vendor/etc/selinux" "$gate/odm/etc/selinux"
-cp "$dev/etc/init/marble-tweaks.rc" "$gate/vendor/etc/init/"
-cp "$dev/etc/marble-tweaks.sh" "$dev/etc/marble-tweaks-pm.sh" "$gate/vendor/etc/"
-printf '/ 0 0 0755\n' > "$gate/config/vendor_fs_config"
-printf '/ u:object_r:vendor_file:s0\n' > "$gate/config/vendor_file_contexts"
-printf '\n' > "$gate/vendor/etc/selinux/vendor_file_contexts"
-printf '\n' > "$gate/vendor/etc/selinux/vendor_sepolicy.cil"
-touch "$gate/odm/etc/selinux/precompiled_sepolicy"
+make_gate "$gate"
 B_FS="$gate" EXTRA_PROPS=true marble_tweaks_fix > "$work/gate-on.out" 2>&1
-check "on: rc kept" test -f "$gate/vendor/etc/init/marble-tweaks.rc"
-check "on: scripts kept" test -f "$gate/vendor/etc/marble-tweaks.sh"
-check "on: helper applied the domain" grep -qx '(type marble_tweaks)' \
-    "$gate/vendor/etc/selinux/vendor_sepolicy.cil"
-check "on: stale policy removed" test ! -e "$gate/odm/etc/selinux/precompiled_sepolicy"
-check "on: logged as included" grep -q 'marble-tweaks: runtime tweaks included' "$work/gate-on.out"
+check "true: rc removed" test ! -e "$gate/vendor/etc/init/marble-tweaks.rc"
+check "true: sysfs script removed" test ! -e "$gate/vendor/etc/marble-tweaks.sh"
+check "true: pm script removed" test ! -e "$gate/vendor/etc/marble-tweaks-pm.sh"
+check "true: logged as disabled" grep -q 'marble-tweaks: skipped (runtime device tweaks are disabled' "$work/gate-on.out"
+check "true: EXTRA_PROPS logged" grep -q 'EXTRA_PROPS=true' "$work/gate-on.out"
+check "true: no marble_tweaks SELinux domain" bash -c "! grep -q '(type marble_tweaks)' '$gate/vendor/etc/selinux/vendor_sepolicy.cil'"
+check "true: precompiled policy untouched" test -f "$gate/odm/etc/selinux/precompiled_sepolicy"
 
+gate="$work/gate-all"
+make_gate "$gate"
 B_FS="$gate" EXTRA_PROPS=all marble_tweaks_fix > "$work/gate-all.out" 2>&1
-check "all: rc kept" test -f "$gate/vendor/etc/init/marble-tweaks.rc"
-check "all: scripts kept" test -f "$gate/vendor/etc/marble-tweaks.sh"
-check "all: logged as included" grep -q 'marble-tweaks: runtime tweaks included' "$work/gate-all.out"
+check "all: rc removed" test ! -e "$gate/vendor/etc/init/marble-tweaks.rc"
+check "all: scripts removed" test ! -e "$gate/vendor/etc/marble-tweaks.sh"
+check "all: pm script removed" test ! -e "$gate/vendor/etc/marble-tweaks-pm.sh"
+check "all: logged as disabled" grep -q 'marble-tweaks: skipped (runtime device tweaks are disabled' "$work/gate-all.out"
+check "all: no marble_tweaks SELinux domain" bash -c "! grep -q '(type marble_tweaks)' '$gate/vendor/etc/selinux/vendor_sepolicy.cil'"
 
 exit "$fail"

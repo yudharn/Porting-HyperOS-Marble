@@ -2063,30 +2063,16 @@ vendor_lib_fix() {
     ok "vendor-lib: bundled vendor libraries labeled (same_process_hal_file)"
 }
 
-# Label the marble runtime tweak scripts/rc (devices/marble/vendor/etc) and add
-# the marble_tweaks vendor domain with its narrow sysfs/toolbox rules; the
-# package-disable service runs in the shell domain. Part of the EXTRA_PROPS
-# switch: with EXTRA_PROPS off the files copied by apply_device_files are
-# removed again, so init never loads an unlabeled service. See
-# scripts/marble_tweaks_fix.py.
+# Remove the marble runtime tweak scripts/rc (devices/marble/vendor/etc) that
+# apply_device_files copies into the base vendor tree. Runtime device tweaks
+# (thermal sconfig=0, mq-deadline, package disable) are disabled even when
+# EXTRA_PROPS is enabled, so init never loads an unlabeled service and the
+# vendor policy/SELinux tree never gets the marble_tweaks domain.
 marble_tweaks_fix() {
-    local rc="$DEVICE_FILES_DIR/vendor/etc/init/marble-tweaks.rc" logf="$WORK/marble_tweaks.log" line
-    [[ -f $rc ]] || return 0
-    case ${EXTRA_PROPS:-off} in
-        [Tt][Rr][Uu][Ee]|[Oo][Nn]|1|[Yy][Ee][Ss]|[Aa][Ll][Ll]) ;;
-        *)
-            rm -f "$B_FS/vendor/etc/init/marble-tweaks.rc" \
-                  "$B_FS/vendor/etc/marble-tweaks.sh" \
-                  "$B_FS/vendor/etc/marble-tweaks-pm.sh"
-            log "marble-tweaks: skipped (EXTRA_PROPS=${EXTRA_PROPS:-off}; the runtime tweaks follow the extra props switch)"
-            return 0 ;;
-    esac
-    if ! python3 "$SCRIPT_DIR/marble_tweaks_fix.py" "$B_FS" "$P_FS" > "$logf" 2>&1; then
-        cat "$logf" >&2
-        die "marble-tweaks: cannot label/patch the vendor tree (do not flash this build)"
-    fi
-    while IFS= read -r line; do log "$line"; done < "$logf"
-    ok "marble-tweaks: runtime tweaks included (thermal profile, I/O scheduler, package disable)"
+    rm -f "$B_FS/vendor/etc/init/marble-tweaks.rc" \
+          "$B_FS/vendor/etc/marble-tweaks.sh" \
+          "$B_FS/vendor/etc/marble-tweaks-pm.sh"
+    log "marble-tweaks: skipped (runtime device tweaks are disabled for extra props; EXTRA_PROPS=${EXTRA_PROPS:-off}; thermal sconfig, I/O scheduler and package disable are not included)"
 }
 
 GPU_DRIVER=${GPU_DRIVER:-true}   # true = overlay the bundled Adreno driver, false = keep the base one
@@ -2979,7 +2965,7 @@ main() {
     vibrator_bridge_fix  # label devices/marble/vendor vibrator bridge + add its vendor CIL rule (issue #4)
     ir_bridge_fix  # label devices/marble/vendor IR AIDL service (issue #1)
     micharge_bridge_fix  # label devices/marble/vendor AIDL IMiCharge bridge
-    marble_tweaks_fix  # label devices/marble/vendor runtime tweaks + marble_tweaks SELinux domain
+    marble_tweaks_fix  # strip devices/marble/vendor runtime tweaks (disabled for extra props)
     gpu_driver_fix  # label the Adreno GPU driver files (BaSO4X method)
     vendor_lib_fix  # label bundled vendor libs (libvideoservice*.so) copied by apply_device_files
     nits_unlock_fix  # 1000NitsUnlock marble panel XMLs + labels
@@ -3013,7 +2999,7 @@ main() {
     unlock_device_features
     material_props     # HyperOS 4 "Advanced textures" / "Visual style" (issue #5)
     disable_setupwizard_pai  # hide Play "More apps" (VPA/PAI) screen during Google SetupWizard
-    extra_props        # optional extra prop tweaks (issue #9, EXTRA_PROPS=off|true, default off)
+    extra_props        # original CraftyOS extra prop tweaks only (issue #9, EXTRA_PROPS=off|true, default off)
     hide_ai_key        # marble has no AI key: hide the donor Settings entry (issue #6)
     drop_rear_screen   # marble has no second display: drop the donor rear-screen app (issue #7)
     cellbroadcast_from_base  # donor without the cell broadcast receiver -> take the base one (issue #8)

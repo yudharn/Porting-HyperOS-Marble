@@ -15,7 +15,7 @@
 #    material_props             HyperOS 4 material props (Advanced textures / Visual style), issue #5
 #    disable_setupwizard_pai    skip the Google SetupWizard "More apps" (Play VPA/PAI) step
 #    fix_provision_pai_overlay  static RRO on com.android.provision: no Play final hold / PAI-VPA installs
-#    extra_props                optional extra reference props, issue #9 (EXTRA_PROPS=off default)
+#    extra_props                original CraftyOS extra props only, issue #9 (EXTRA_PROPS=off default)
 #    hide_ai_key                hide the donor "AI button" Settings entry, issue #6
 #    drop_rear_screen           drop the donor rear-screen payload, issue #7
 #    drop_autoinstall_packages  drop Play Auto Install (PAI/VPA) stubs and configs (android.autoinstalls.config.*)
@@ -546,7 +546,7 @@ SETUPWIZARD_PAI_FIX=${SETUPWIZARD_PAI_FIX:-true}  # true | false: hide the Setup
 PROVISION_PAI_FIX=${PROVISION_PAI_FIX:-true}      # true | false: static RRO on com.android.provision (no Play final hold / PAI-VPA installs)
 AI_KEY_FIX=${AI_KEY_FIX:-auto}             # auto = marble only: hide the donor "AI button" Settings entry
 CELLBROADCAST_FROM_BASE=${CELLBROADCAST_FROM_BASE:-auto}  # auto = donor without the cell broadcast receiver -> take the base one
-EXTRA_PROPS=${EXTRA_PROPS:-off}            # off (default) | true: append the optional extra props (issue #9)
+EXTRA_PROPS=${EXTRA_PROPS:-off}            # off (default) | true: original CraftyOS extra props only (issue #9)
 
 # set_port_prop KEY VALUE [TARGET]: write KEY=VALUE into TARGET (default
 # product/etc/build.prop) and keep every other build.prop that already carries KEY in
@@ -740,31 +740,15 @@ material_props() {
 }
 
 # ------------------------------------------------------------------ Extra props (issue #9)
-# A conservative subset of the optional extra build.prop tweaks (from the
-# reference CraftyOS RC1.0 list and Prop.txt): scheduler/affinity/minfree, perf
-# HAL / input boost, audio HIFI/offload/capabilities, media feature flags,
-# Bluetooth A2DP/codec/profile capabilities, lightweight UX/clipboard/IME/touch
-# props, and the haptics flags. Off by default; EXTRA_PROPS=true (or the
-# workflow input extra_props) applies the whole subset, EXTRA_PROPS=all also
-# applies every remaining Prop.txt prop except the logging/telemetry ones
-# and the requested render/sf props that are explicitly excluded.
-# Two render props are included on explicit request: debug.hwui.renderer=skiagl
-# and debug.renderengine.backend=skiaglthreaded (Prop.txt ships the Vulkan
-# values instead; the SkiaGL ones are a rendering trade-off the requester picked).
-# Deliberately NOT included, because they are flagged "not recommended" in issue
-# #9 or change a system limit/security/display behaviour:
-#   ro.control_privapp_permissions=log, debug.sf.hw, debug.egl.hw,
-#   debug.hwui.use_hint_manager, persist.sys.enable_templimit=false,
-#   and the requested render/sf props (debug.hwui.render_dirty_regions,
-#   debug.hwui.disable_vsync, debug.sf.disable_client_composition_cache,
-#   debug.sf.auto_latch_unsignaled, the debug.sf.* duration props,
-#   vendor.debug.sf.*), which the requester asked to drop from the list.
-#   persist.miui.density_v2=440, persist.sys.shutdown.mode=hibernate,
-#   ro.config.hw_quickpoweron, vendor.display.enable_dpps_dynamic_fps=0,
-#   ro.vendor.display.cwb.supported, ro.vendor.display.svi,
-#   vendor.display.enable_default_color_mode, video.disable.ubwc,
-#   audio.safemedia.bypass, the ro.surface_flinger.set_*_timer_ms overrides,
-#   and the reference CraftyOS identity/branding props.
+# The original CraftyOS RC1.0 extra build.prop tweaks only:
+# scheduler/affinity/minfree, perf HAL/input boost, audio HIFI/offload, and
+# the haptics flags. The later Prop.txt additions and the SkiaGL render props
+# are intentionally not applied. Runtime device tweaks (thermal sconfig=0,
+# mq-deadline I/O scheduler, package disable) are disabled and not included
+# when extra props are enabled.
+# Off by default; EXTRA_PROPS=true (or the workflow input extra_props) applies
+# the original 42 props. EXTRA_PROPS=all is accepted as an alias for true for
+# compatibility.
 extra_props() {
     local mode=${EXTRA_PROPS,,} pp="$P_FS/product/etc/build.prop"
     local vb="$B_FS/vendor/build.prop" ob="" vendor_ok=1
@@ -772,8 +756,8 @@ extra_props() {
     case $mode in
         ""|off|false|0|no) log "extra props: disabled (EXTRA_PROPS=${EXTRA_PROPS:-off})"; return 0 ;;
         true|on|1|yes) ;;
-        all) ;;
-        *) warn "extra props: EXTRA_PROPS '$EXTRA_PROPS' unknown (off|true|all), keeping off"; return 0 ;;
+        all) log "extra props: EXTRA_PROPS=all is deprecated; applying only the original CraftyOS props" ;;
+        *) warn "extra props: EXTRA_PROPS '$EXTRA_PROPS' unknown (off|true), keeping off"; return 0 ;;
     esac
     if [[ ! -f $pp ]]; then warn "extra props: $pp does not exist, skipped"; return 0; fi
     if [[ ! -f $vb ]]; then warn "extra props: $vb does not exist, vendor props will be skipped"; vendor_ok=0; fi
@@ -825,232 +809,7 @@ extra_props() {
         "sys.haptic.media=true"
         "sys.haptic.lowPowerMode=true"
         "sys.haptic.onetrack=true"
-        # reviewed safe additions from the reference Prop.txt: media/audio
-        # capabilities, HIFI/offload/decoder/spatial/USB audio
-        "audio.offload.disable=false"
-        "audio.deep_buffer.media=true"
-        "audio.safx.pbe.enabled=true"
-        "audio.safx.pbe.hd=true"
-        "persist.vendor.audio.hifi=true"
-        "persist.vendor.audio.hifi.mode=1"
-        "persist.vendor.audio.hifi.volume=1"
-        "persist.vendor.audio.hires=true"
-        "persist.vendor.audio.spk.stereo=1"
-        "persist.vendor.audio.spk.stereo.wide=1"
-        "persist.vendor.audio.spk.stereo.virtualizer=1"
-        "persist.vendor.audio.spk.surround.enable=1"
-        "persist.vendor.audio.spk.stage.width=5"
-        "persist.vendor.audio.spk.stage.depth=3"
-        "persist.vendor.audio.drc.enable=true"
-        "persist.vendor.audio.drc.mode=2"
-        "persist.vendor.audio.drc.boost=5"
-        "persist.vendor.audio.adaptive.drc=true"
-        "persist.vendor.audio.limiter.enable=false"
-        "persist.vendor.audio.noise.reduction=true"
-        "persist.vendor.audio.anti.distortion=true"
-        "persist.vendor.audio.hw.resample.quality=5"
-        "ro.audio.samplerate=192000"
-        "ro.vendor.audio.sdk.fluencetype=fluencepro"
-        "af.fast_track_multiplier=1"
-        "audio.offload.video=true"
-        "audio.offload.track.enable=true"
-        "audio.offload.pcm.32bit.enable=true"
-        "aaudio.mmap_exclusive_policy=2"
-        "aaudio.hw_burst_min_usec=2000"
-        "ro.audio.flinger_standby_time_ms=3000"
-        "ro.audio.monitorRotation=true"
-        "audio.offload.min.duration.secs=15"
-        "ro.audio.spatializer_enabled=true"
-        "vendor.audio.hal.output.suspend.supported=false"
-        "vendor.audio.flac.sw.decoder.24bit=true"
-        "vendor.audio.use.sw.alac.decoder=true"
-        "vendor.audio.use.sw.ape.decoder=true"
-        "vendor.audio.offload.multiaac.enable=true"
-        "vendor.audio.volume.headset.gain.depcal=true"
-        "audio.sys.offload.pstimeout.secs=3"
-        "ro.vendor.audio.feature.spatial=7"
-        "ro.vendor.audio.aiasst.support=true"
-        "ro.vendor.audio.sfx.earadj=true"
-        "ro.vendor.audio.sfx.scenario=true"
-        "ro.vendor.audio.voice.change.support=true"
-        "ro.vendor.audio.spk.stereo=true"
-        "ro.vendor.audio.voice.change.youme.support=true"
-        "ro.vendor.audio.fweffect=true"
-        "vendor.audio.feature.a2dp_offload.enable=true"
-        "vendor.audio.usb.perio=2000"
-        "vendor.audio.usb.out.period_us=2000"
-        "vendor.audio.usb.out.period_count=2"
-        "ro.vendor.audio.ear.scan.support=true"
-        "persist.vendor.audio.sys.a2h_delay_for_a2dp=50"
-        "ro.vendor.audio.btsamplerate.adaptive=true"
-        "vendor.media.audiohal.btwbs=true"
-        # media feature flags
-        "ro.vendor.media.video.frc.support=true"
-        "ro.vendor.media.video.vpp.support=true"
-        # Bluetooth A2DP/codec/profile capabilities
-        "persist.bluetooth.a2dp_ldac.default_quality_mode=0"
-        "persist.bluetooth.opus.enabled=true"
-        "persist.bluetooth.sbc_hd_higher_bitrate=1"
-        "ro.bluetooth.a2dp_offload.supported=true"
-        "persist.bluetooth.a2dp_offload.cap=sbc-aac-aptx-aptxhd-ldac-lhdc"
-        "persist.vendor.btstack.a2dp_offload_cap=sbc-aac-aptx-aptxhd-ldac-lhdc"
-        "persist.bluetooth.a2dp.sink.enabled=true"
-        "persist.vendor.bt.aac_frm_ctl.enabled=true"
-        "persist.vendor.bt.aac_vbr_frm_ctl.enabled=true"
-        "bluetooth.profile.a2dp.source.enabled=true"
-        "bluetooth.profile.bap.broadcast.assist.enabled=true"
-        "bluetooth.profile.bap.broadcast.source.enabled=true"
-        "bluetooth.profile.bap.unicast.client.enabled=true"
-        "bluetooth.profile.ccp.server.enabled=true"
-        "bluetooth.profile.csip.set_coordinator.enabled=true"
-        "bluetooth.profile.hap.client.enabled=true"
-        "bluetooth.profile.mcp.server.enabled=true"
-        "bluetooth.profile.vcp.controller.enabled=true"
-        "persist.bluetooth.a2dp_aac_abr.enable=false"
-        "persist.bluetooth.bluetooth_audio_hal.disabled=false"
-        "persist.bluetooth.dualconnection.supported=true"
-        "persist.bt.a2dp.aac_disable=false"
-        "persist.bt.a2dp.aptx_hd_disable=false"
-        "persist.bt.power.down=false"
-        "persist.bt.sbc_hd_enabled=1"
-        "persist.service.btui.use_aptx=1"
-        "persist.sys.fflag.override.settings_bluetooth_hearing_aid=true"
-        "persist.vendor.bt.a2dp.aac_whitelist=false"
-        "persist.vendor.bt.splita2dp.44_1_war=true"
-        "persist.vendor.qcom.bluetooth.aac_frm_ctl.enabled=true"
-        "persist.vendor.qcom.bluetooth.aac_vbr_ctl.enabled=true"
-        "persist.vendor.qcom.bluetooth.aptxadaptiver2_1_support=true"
-        "persist.vendor.qcom.bluetooth.dualmode_transport_support=true"
-        "persist.vendor.qcom.bluetooth.enable.swb=true"
-        "persist.vendor.qcom.bluetooth.enable.swbpm=true"
-        "persist.vendor.qcom.bluetooth.lossless_aptx_adaptive_le.enabled=true"
-        "ro.vendor.bluetooth.csip_qti=true"
-        "persist.bluetooth.a2dp_aac.vbr_supported=true"
-        "persist.vendor.qcom.bluetooth.aptxadaptiver2_2_support=true"
-        # lightweight UX / clipboard / IME / touch props
-        "persist.sys.dalvik.multithread=true"
-        "ro.miui.support_super_clipboard=true"
-        "view.scroll_friction=0.007"
-        "persist.sys.support_super_clipboard=1"
-        "persist.sys.scrollingcache=disabled"
-        "touch.orientationAware=1"
-        "persist.sys.dalvik.hyperthreading=true"
-        "ro.miui.support_miui_ime_bottom=1"
-        # render engine -> product (explicit request: SkiaGL, Prop.txt uses Vulkan)
-        "debug.hwui.renderer=skiagl"
-        "debug.renderengine.backend=skiaglthreaded"
     )
-    local props_all=(
-        # only with EXTRA_PROPS=all: every remaining Prop.txt prop, except
-        # logging/telemetry props and the requested render/sf props that are
-        # explicitly excluded
-        "persist.bluetooth.disableabsvol=true"
-        "ro.vendor.video_box.version=2"
-        "ro.com.google.ime.theme_dir="
-        "ro.com.google.ime.theme_file="
-        "debug.config.media.video.frc.support=true"
-        "debug.config.media.video.aie.support=true"
-        "debug.config.media.video.ais.support=true"
-        "ro.config.hw_quickpoweron=true"
-        "persist.sys.mi_shadow_supported=true"
-        "persist.sys.support_view_smoothcorner=true"
-        "persist.sys.support_window_smoothcorner=true"
-        "ro.miui.backdrop_sampling_enabled=true"
-        "enable_blurs_on_windows=1"
-        "persist.sys.add_blurnoise_supported=true"
-        "persist.sys.background_blur_status_default=true"
-        "persist.sys.background_blur_supported=true"
-        "persist.sys.sf.disable_blurs=0"
-        "ro.launcher.blur.appLaunch=1"
-        "ro.miui.has_blur=1"
-        "ro.miui.has_real_blur=1"
-        "ro.sf.blurs_are_caro=0"
-        "sf.blurs_are_expensive=1"
-        "ro.sf.blurs_are_expensive=1"
-        "ro.surface_flinger.supports_background_blur=1"
-        "persist.sys.sf_charge_anim_supported=true"
-        "ro.fb.mode=1"
-        "debug.enabletriplebuffer=1"
-        "persist.sys.enabletriplebuffer=1"
-        "debug.qc.hardware=true"
-        "com.qc.hardware=true"
-        "persist.service.pcsync.enable=0"
-        "debug.hwui.empty_window=false"
-        "debug.hwui.fps_limit=120"
-        "ro.config.enable.hw_accel=true"
-        "debug.hwui.fps_divisor=1"
-        "debug.hwui.force_hw_accel=true"
-        "debug.hwui.render_thread=true"
-        "ro.hwui.render_thread=true"
-        "ro.zygote.disable_gl_preload=false"
-        "debug.hwui.skip_eglmanager_telemetry=1"
-        "debug.sf.hw=1"
-        "debug.sf.drop_missed_frames=1"
-        "debug.sf.use_frame_rate_priority=1"
-        "debug.sf.enable_egl_image_tracker=0"
-        "debug.sf.enable_gl_backpressure=0"
-        "debug.sf.enable_hwc_vds=0"
-        "debug.sf.enable_transaction_tracing=false"
-        "debug.sf.set_binder_thread_rt=1"
-        "debug.sf.treat_170m_as_sRGB=1"
-        "persist.sys.stability.miui_fbo_enable=1"
-        "persist.sys.hdr_dimmer_support=true"
-        "persist.sys.hdr_dimmer_for_video_support=true"
-        "ro.surface_flinger.has_HDR_display=true"
-        "vendor.display.enable_hdr10_gpu_target=1"
-        "persist.sys.hdr_enabled=true"
-        "persist.vendor.sys.hdr.enabled=true"
-        "ro.vendor.display.hdr.enabled=true"
-        "ro.vendor.display.hdr10.enabled=true"
-        "ro.vendor.display.hdr10plus.enabled=true"
-        "media.mediadrm.hdr=true"
-        "media.mediacodec.hdr=true"
-        "media.stagefright.hdr=true"
-        "ro.vendor.display.hlg.enabled=true"
-        "ro.vendor.media.hdr.vivid=true"
-        "persist.vendor.media.hdr.vivid=true"
-        "debug.config.media.video.dolby_vision_suports=true"
-        "ro.hardware.display.dolby_vision=1"
-        "ro.media.dolby_vision.support=true"
-        "ro.media.dolby_vision.enable=true"
-        "ro.media.dolbyvision.support=true"
-        "ro.media.dolby_vision=true"
-        "ro.system.media.dolby_vision=true"
-        "ro.system.feature.dolby_vision=true"
-        "ro.media.dolbyvision.property=true"
-        "ro.vendor.media.dolby_vision=true"
-        "ro.vendor.media.support.dolby_vision=true"
-        "ro.vendor.media.dolby_vision_hw=true"
-        "vendor.media.video.dolby_vision.enable=true"
-        "vendor.media.dolby_vision.support=true"
-        "persist.vendor.media.dolby_vision=true"
-        "persist.vendor.media.dolby_vision.enabled=1"
-        "persist.dolbyvision.force=1"
-        "persist.video.hdr.dolbyvision=true"
-        "ro.video.dolbyvision.force=true"
-        "ro.vendor.display.dolby_vision=true"
-        "ro.vendor.media.video.dolby_vision=true"
-        "vendor.display.enable_dolbyvision=1"
-        "persist.vendor.dolbyvision.enable=true"
-        "media.mediadrm.dv=true"
-        "media.mediacodec.dv=true"
-        "ro.vendor.display.dv.enabled=true"
-        "ro.video.dolby_vision_omx=true"
-        "persist.sys.usb.config=mtp"
-        "dalvik.vm.checkjni=false"
-        "ro.kernel.checkjni=0"
-        "persist.sys.strictmode.disable=true"
-        "persist.sys.report_anr=false"
-        "persist.vendor.bluetooth.prefferedrole=master"
-        "persist.vendor.btstack.enable.lpa=false"
-        "persist.vendor.qcom.bluetooth.a2dp_mcast_test.enabled=false"
-        "persist.vendor.qcom.bluetooth.twsp_state.enabled=false"
-        "vendor.bluetooth.ldac.abr=false"
-        "vendor.btstack.absolute_volume=false"
-        "persist.vendor.btstack.absolute_volume=false"
-        "persist.vendor.btstack.absvolfeature=false"
-    )
-    if [[ $mode == all ]]; then props+=( "${props_all[@]}" ); fi
     for kv in "${props[@]}"; do
         k=${kv%%=*}; v=${kv#*=}
         case $k in
@@ -1066,11 +825,7 @@ extra_props() {
         n=$((n + 1))
     done
     ok "extra props: $n applied (EXTRA_PROPS=$EXTRA_PROPS)"
-    if [[ $mode == all ]]; then
-        log "extra props: all mode: every Prop.txt prop applied except logging/telemetry props and keys whose existing value is preserved"
-    else
-        log "extra props: not included (not recommended or risky in issue #9 or Prop.txt): privapp=log, debug.* (except the requested SkiaGL render props), logging/telemetry, thermal limit, density, hibernate/fast poweron, dpps, display/HDR/blur/GPU/UI tuning, ubwc, safemedia bypass, absolute-volume overrides, surface_flinger timers, empty Gboard themes, branding"
-    fi
+    log "extra props: original CraftyOS props only; Prop.txt additions, SkiaGL render props and runtime device tweaks are excluded"
 }
 
 # ------------------------------------------------------------------ AI key entry (issue #6)

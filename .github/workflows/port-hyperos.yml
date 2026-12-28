@@ -82,14 +82,13 @@ on:
           - "true"
           - "false"
       extra_props:
-        description: "Extra props and device runtime tweaks: off = nothing | true = safe subset (150 props) + runtime tweaks | all = every remaining Prop.txt prop except logging and the requested render/sf props (255) + runtime tweaks."
+        description: "Extra props: off = nothing | true = original CraftyOS extra props only (42 props; runtime device tweaks disabled)."
         required: false
-        default: "all"
+        default: "true"
         type: choice
         options:
           - "off"
           - "true"
-          - "all"
       lunaris_dolby:
         description: "Lunaris Dolby Atmos (default off)"
         required: false
