@@ -2,8 +2,8 @@
 # Regression test for extra_props (port_extras.sh).
 #
 # Issue #9: optional extra build.prop tweaks. EXTRA_PROPS defaults to off;
-# true applies the original 42 CraftyOS RC1.0 props plus the 111 additional
-# props from the requested attached build.prop list (153 unique props after
+# true applies 153 Extra Prop props: the 42 base props plus the 111 additional
+# props from the requested attached build.prop list (after
 # last-value-wins deduplication). SkiaGL render props and runtime device tweaks
 # are not applied; EXTRA_PROPS=all is kept as a compatibility alias for true.
 set -euo pipefail
@@ -190,7 +190,7 @@ check "added vendor prop not written to product" bash -c "! grep -q '^ro.vendor.
 check "added product prop not written to vendor" bash -c "! grep -q '^persist.miui.density_v2=' '$work/on/base/vendor/build.prop'"
 check "applied count logged" grep -q 'extra props: 153 applied' "$work/on.out"
 check "deduplicated count not raw" bash -c "! grep -q 'extra props: 172 applied' '$work/on.out'"
-check "requested-list behavior logged" grep -q 'CraftyOS base + attached list applied' "$work/on.out"
+check "Extra Prop behavior logged" grep -q 'Extra Prop applied (base + attached list)' "$work/on.out"
 
 # D: the not-recommended / risky props are never written and keep their current values
 check "privapp enforcement stays enforce" test "$(get_prop "$work/on/system/system/build.prop" ro.control_privapp_permissions)" = enforce

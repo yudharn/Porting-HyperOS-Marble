@@ -15,7 +15,7 @@
 #    material_props             HyperOS 4 material props (Advanced textures / Visual style), issue #5
 #    disable_setupwizard_pai    skip the Google SetupWizard "More apps" (Play VPA/PAI) step
 #    fix_provision_pai_overlay  static RRO on com.android.provision: no Play final hold / PAI-VPA installs
-#    extra_props                CraftyOS + attached extra props, issue #9 (EXTRA_PROPS=off default)
+#    extra_props                Extra Prop, issue #9 (EXTRA_PROPS=off default)
 #    hide_ai_key                hide the donor "AI button" Settings entry, issue #6
 #    drop_rear_screen           drop the donor rear-screen payload, issue #7
 #    drop_autoinstall_packages  drop Play Auto Install (PAI/VPA) stubs and configs (android.autoinstalls.config.*)
@@ -546,7 +546,7 @@ SETUPWIZARD_PAI_FIX=${SETUPWIZARD_PAI_FIX:-true}  # true | false: hide the Setup
 PROVISION_PAI_FIX=${PROVISION_PAI_FIX:-true}      # true | false: static RRO on com.android.provision (no Play final hold / PAI-VPA installs)
 AI_KEY_FIX=${AI_KEY_FIX:-auto}             # auto = marble only: hide the donor "AI button" Settings entry
 CELLBROADCAST_FROM_BASE=${CELLBROADCAST_FROM_BASE:-auto}  # auto = donor without the cell broadcast receiver -> take the base one
-EXTRA_PROPS=${EXTRA_PROPS:-off}            # off (default) | true: CraftyOS + attached extra props (issue #9)
+EXTRA_PROPS=${EXTRA_PROPS:-off}            # off (default) | true: Extra Prop (issue #9)
 
 # set_port_prop KEY VALUE [TARGET]: write KEY=VALUE into TARGET (default
 # product/etc/build.prop) and keep every other build.prop that already carries KEY in
@@ -740,10 +740,10 @@ material_props() {
 }
 
 # ------------------------------------------------------------------ Extra props (issue #9)
-# The original CraftyOS RC1.0 extra build.prop tweaks (scheduler/affinity/
-# minfree, perf HAL/input boost, audio HIFI/offload, haptics) plus the
-# additional build.prop list requested for extra_props (density, millet,
-# logging, marble memory/power/radio, dex2oat, NFC, audio and misc props).
+# The Extra Prop list: base scheduler/affinity/minfree, perf HAL/input boost,
+# audio HIFI/offload and haptics props, plus the additional build.prop list
+# requested for extra_props (density, millet, logging, marble memory/power/
+# radio, dex2oat, NFC, audio and misc props).
 # Duplicate keys use the last value from the requested list. The SkiaGL render
 # props and runtime device tweaks (thermal sconfig=0, mq-deadline I/O
 # scheduler, package disable) are not applied/disabled.
@@ -962,7 +962,7 @@ extra_props() {
         n=$((n + 1))
     done
     ok "extra props: $n applied (EXTRA_PROPS=$EXTRA_PROPS)"
-    log "extra props: CraftyOS base + attached list applied; SkiaGL render props and runtime device tweaks are excluded"
+    log "extra props: Extra Prop applied (base + attached list); SkiaGL render props and runtime device tweaks are excluded"
 }
 
 # ------------------------------------------------------------------ AI key entry (issue #6)
