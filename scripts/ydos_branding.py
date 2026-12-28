@@ -9,9 +9,10 @@ names pointing at scripts/ydos_logo.xml. The target vector's path colors are
 preserved so the light/night and blur/lite variants stay readable. The original
 Settings.apk is not modified, so its platform signature stays intact.
 
-The logo has three outlines: "Hyper", "YDOS" and the small centered
-"By Yudharn" subtitle. The first two take the target's two colors, the subtitle
-reuses the second (accent) color. The whole logo and the version suffix (when
+The logo has four outlines: "Hyper", "YD", "OS" (Inter Bold) and the small
+centered "By Yudharn" subtitle (Inter Regular). "Hyper" and "OS" take the
+target's primary color, while "YD" and the subtitle reuse the second (accent)
+color. The whole logo and the version suffix (when
 --version is given) are scaled by SCALE (1.5): the vector size attributes and
 every path coordinate are multiplied by SCALE, and the version text size,
 x and baseline follow the same factor.
@@ -191,6 +192,7 @@ def fallback_colors(resdir, resname):
 # the logo is a vector drawable, so the text has to become paths. A minimal
 # TrueType reader is enough (cmap + hmtx + glyf, quadratic outlines).
 FONT_CANDIDATES = [
+    os.path.join(HERE, "fonts", "Inter-Regular.ttf"),
     os.path.join(HERE, "fonts", "DejaVuSans.ttf"),
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
@@ -449,12 +451,12 @@ def main():
         print("ERROR: %s is not valid XML: %s" % (LOGO, e))
         return 1
     paths = [el for el in root.iter() if el.tag.rsplit("}", 1)[-1] == "path"]
-    if (root.tag.rsplit("}", 1)[-1] != "vector" or len(paths) != 3
+    if (root.tag.rsplit("}", 1)[-1] != "vector" or len(paths) != 4
             or not all(el.get("{%s}pathData" % ANDROID_NS) for el in paths)):
-        print("ERROR: %s must be a vector drawable with three path outlines" % LOGO)
+        print("ERROR: %s must be a vector drawable with four path outlines" % LOGO)
         return 1
-    if len(FILL.findall(logo)) != 3:
-        print("ERROR: %s must have three fillColor attributes" % LOGO)
+    if len(FILL.findall(logo)) != 4:
+        print("ERROR: %s must have four fillColor attributes" % LOGO)
         return 1
 
     ver_path, ver_w = "", 0.0
@@ -507,9 +509,9 @@ def main():
             colors = [colors[0], colors[0]]
         else:
             colors = colors[:2]
-        # three outlines, two target colors: the "By Yudharn" subtitle reuses
-        # the accent color of the "YDOS" word
-        it = iter([colors[0], colors[1], colors[1]])
+        # four outlines, two target colors: Hyper/OS use the primary color,
+        # YD and the "By Yudharn" subtitle use the accent color
+        it = iter([colors[0], colors[1], colors[0], colors[1]])
         colored = FILL.sub(lambda m: m.group(1) + next(it) + m.group(2), logo)
         if ver_path:
             colored = colored.replace(

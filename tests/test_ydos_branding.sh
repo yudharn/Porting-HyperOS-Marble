@@ -160,11 +160,15 @@ check "overlay light lite logo stays dark" \
     grep -q 'android:fillColor="#FF000000"' "$src/res/drawable/xiaomi_os_logo_new_lite.xml"
 check "overlay night lite logo uses target night color" \
     grep -q 'android:fillColor="#FF202020"' "$src/res/drawable-night-v8/xiaomi_os_logo_new_lite.xml"
-check "overlay logo has three outlines (Hyper, YDOS, By Yudharn)" \
-    test "$(grep -c 'pathData=' "$src/res/drawable/xiaomi_os_logo.xml")" -eq 3
-check "overlay logo subtitle reuses the accent color" \
-    bash -c "test \$(grep -c 'fillColor=\"#FF2655FF\"' '$src/res/drawable/xiaomi_os_logo.xml') -eq 2"
-check "overlay logo pathData is the scaled YDOS outline" \
+check "overlay logo has four outlines (Hyper, YD, OS, By Yudharn)" \
+    test "$(grep -c 'pathData=' "$src/res/drawable/xiaomi_os_logo.xml")" -eq 4
+check "overlay logo colors: Hyper/OS primary, YD/subtitle accent" \
+    python3 - "$src/res/drawable/xiaomi_os_logo.xml" <<'PY'
+import re, sys
+fills = re.findall(r'android:fillColor="([^"]+)"', open(sys.argv[1]).read())
+assert fills == ["#FF000000", "#FF2655FF", "#FF000000", "#FF2655FF"], fills
+PY
+check "overlay logo pathData is the scaled logo outline" \
     python3 - "$repo/scripts/ydos_logo.xml" "$src/res/drawable/xiaomi_os_logo.xml" <<'PY'
 import re, sys
 sys.path.insert(0, sys.argv[1].rsplit("/", 1)[0])
@@ -299,8 +303,8 @@ check "unsafe rom_version: warns" grep -q 'not filename-safe' "$work/j.out"
 make_case "$work/l"
 ROM_VERSION=v9.9 ydos_branding > "$work/l.out" 2>&1
 logo="$WORK/ydos_overlay_src/res/drawable/xiaomi_os_logo.xml"
-check "version: overlay logo has four outlines" \
-    test "$(grep -c 'pathData=' "$logo")" -eq 4
+check "version: overlay logo has five outlines" \
+    test "$(grep -c 'pathData=' "$logo")" -eq 5
 check "version: text path uses the accent color" \
     test "$(grep -c 'fillColor="#FF2655FF"' "$logo")" -eq 3
 check "version: logged" grep -q 'VERSION v9.9' "$work/l.out"
@@ -308,12 +312,12 @@ check "version: path stays inside the scaled viewport" python3 - "$logo" <<'PY'
 import re, sys
 text = open(sys.argv[1]).read()
 paths = re.findall(r'pathData="([^"]+)"', text)
-assert len(paths) == 4, len(paths)
+assert len(paths) == 5, len(paths)
 m = re.search(r'android:viewportWidth="(\d+)"', text)
 w = float(m.group(1))
 m = re.search(r'android:viewportHeight="(\d+(?:\.\d+)?)"', text)
 h = float(m.group(1))
-nums = [float(n) for n in re.findall(r'-?\d+(?:\.\d+)?', paths[3])]
+nums = [float(n) for n in re.findall(r'-?\d+(?:\.\d+)?', paths[4])]
 assert len(nums) >= 4 and len(nums) % 2 == 0, len(nums)
 for i in range(0, len(nums), 2):
     x, y = nums[i], nums[i + 1]
