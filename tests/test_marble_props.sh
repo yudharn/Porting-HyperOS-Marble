@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Regression test for the marble prop/feature additions taken from
-# BaSO4X/marble_rom_build: adoptable storage is forced off and the safe
+# Regression test for the marble prop/feature additions: adoptable storage is
+# forced off and the safe
 # display/game/eyecare device features are present (identity/branding and
 # network-hiding features are deliberately not copied).
 set -euo pipefail

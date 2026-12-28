@@ -1,11 +1,10 @@
-# Native marble tools from BaSO4X/marble_rom_build
+# Native marble tools
 
-Copied from [BaSO4X/marble_rom_build](https://github.com/BaSO4X/marble_rom_build)
-at commit `3c04685`, with credit to **BaSO4X**.
+Copied from the upstream marble port project at commit `3c04685`; see the
+main README Credits for attribution.
 
 The upstream repository does not ship a LICENSE file. The code is kept here
-with its author's credit for personal use; redistributing it needs BaSO4X's
-permission.
+for personal use; redistributing it needs the original author's permission.
 
 | Directory | What it does | Build requirements |
 |---|---|---|

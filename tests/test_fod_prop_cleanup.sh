@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regression test for the donor fingerprint-on-display prop cleanup:
-# scripts/fod_prop_cleanup.py strips the BaSO4X FOD keys from the ported
+# scripts/fod_prop_cleanup.py strips the donor FOD keys from the ported
 # donor build.props (system/system, system_ext, product, mi_ext) so marble's
 # stock vendor fingerprint settings are used instead of the donor coordinates
 # and FOD flags.

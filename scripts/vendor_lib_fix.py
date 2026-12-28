@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Label the bundled vendor libraries copied by apply_device_files().
 
-The libvideoservice*.so libraries from BaSO4X/marble_rom_build live under
-devices/marble/vendor/lib64/ and are copied over the base vendor tree by
+The libvideoservice*.so libraries live under devices/marble/vendor/lib64/ and
+are copied over the base vendor tree by
 apply_device_files(). The repacker labels unknown files as vendor_file with a
 default mode, but platform/media processes load these libraries, so they need
 the same_process_hal_file label and mode 0755.

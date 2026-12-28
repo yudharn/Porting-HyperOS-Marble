@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Marble GPU stability fixes for a ported ROM.
 
-Two device-level tweaks found in BaSO4X/marble_rom_build that the port does
-not apply yet:
+Device-level tweaks applied by the port:
 
   * disable KGSL preemption in the vendor post-boot script. Desktop Vulkan
     contexts hang in the low-priority ring buffer used for preemption, so

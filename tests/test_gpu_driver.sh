@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression test for the Adreno GPU driver labeling (BaSO4X method):
+# Regression test for the Adreno GPU driver labeling method:
 # scripts/gpu_driver_fix.py appends fs_config/file_contexts entries for the
 # driver files shipped under devices/marble/vendor/{lib,lib64,firmware,
 # etc/permissions}, never changes entries the base already has, updates the

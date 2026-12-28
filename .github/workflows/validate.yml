@@ -172,11 +172,11 @@ jobs:
         # stale precompiled policies so the service stops NPE-falling back.
         run: bash tests/test_cust_feature_fix.sh
       - name: Donor FOD prop cleanup regression test
-        # BaSO4X: drop the donor fingerprint-on-display props from the ported
+        # Drop the donor fingerprint-on-display props from the ported
         # donor build.props so marble's stock vendor fingerprint settings win.
         run: bash tests/test_fod_prop_cleanup.sh
       - name: Base overlay resource patch regression test
-        # BaSO4X: MiuiFrameworkResOverlay eye-care version 4 and
+        # MiuiFrameworkResOverlay eye-care version 4 and
         # AospFrameworkResOverlay credential provider -> com.miui.passwords.
         run: bash tests/test_overlay_resource_patch.sh
       - name: Hardware codec fix regression test
@@ -279,16 +279,16 @@ jobs:
         run: bash tests/test_boot_img.sh
 
       - name: kernel66 prebuilt Linux 6.6 port regression test
-        # BaSO4X kernel-6.6 assets: boot/vendor_boot/dtbo replacement,
+        # kernel-6.6 assets: boot/vendor_boot/dtbo replacement,
         # vendor/vendor_dlkm overlay, delete manifest and SELinux config merge.
         run: bash tests/test_kernel66.sh
 
       - name: META-INF installer regression test
-        # BaSO4X-style baso4x installer option, English/Yudharn branding,
+        # generated shell installer option, English/Yudharn branding,
         # root super.img.zst + bin/zstd layout and safe installer sanitizer.
         run: bash tests/test_installer.sh
 
-      - name: BaSO4X/Marble parity regression test
+      - name: Marble parity regression test
         # MGLRU kept, swapon_all removed, TurboSched rules + sepolicy hash,
         # ro.millet.netlink fallback and the bundled libvideoservice*.so labels.
         run: bash tests/test_marble_parity.sh

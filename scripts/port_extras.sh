@@ -238,7 +238,7 @@ PY
 }
 
 # ------------------------------------------------------------------ base overlay value patches
-# BaSO4X overlay tweaks applied after overlays_from_base / apply_device_files:
+# Base overlay tweaks applied after overlays_from_base / apply_device_files:
 # - MiuiFrameworkResOverlay.apk: set integer green_mountain_eyecare_version=4
 #   (the HyperOS 4 eye-care version; the merged base value is 3).
 # - AospFrameworkResOverlay.apk: when the port ships com.miui.passwords, point
@@ -486,8 +486,8 @@ PY
 # ro.millet.netlink = the netlink number the kernel registers for Millet (app freezing).
 # Must match the kernel in use. Set to the marble value, and removed from other donor
 # partitions so nothing overrides it (load order: system -> system_ext -> vendor -> odm -> product -> mi_ext).
-# The marble base normally defines it; if it is missing, fall back to 31 like
-# BaSO4X/marble_rom_build instead of keeping the donor value.
+# The marble base normally defines it; if it is missing, fall back to 31
+# instead of keeping the donor value.
 millet_fix() {
     local key=ro.millet.netlink val="" src="" f old fallback=false
     is_true "$MILLET_FIX" || { log "Millet: disabled (MILLET_FIX=false)"; return 0; }

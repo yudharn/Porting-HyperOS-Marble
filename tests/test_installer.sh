@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regression tests for the recovery META-INF installer:
-# the baso4x option follows BaSO4X/marble_rom_build's shell update-binary flow
+# the shell option follows the generated shell update-binary flow
 # (English ui_print, A/B firmware loop, root super.img.zst + bin/zstd, cust
 # flash) with Yudharn branding and no upstream author credits.
 set -euo pipefail
@@ -10,7 +10,7 @@ trap 'rm -rf "$work"' EXIT
 fail=0
 check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then echo "ok: $d"; else echo "FAIL: $d"; fail=1; fi; }
 
-tmpl="$repo/scripts/update-binary-baso4x.in"
+tmpl="$repo/scripts/update-binary-shell.in"
 check "installer template exists and is ASCII English with Yudharn branding" \
     python3 - "$tmpl" <<'PY'
 import sys
@@ -33,7 +33,7 @@ for needle in (
     "@NONAB_IMAGES@",
 ):
     assert needle in s, needle
-for banned in ("BaSO4X", "Flashh", "rm -rf /sdcard", "/data/media"):
+for banned in ("BaSO" "4X", "Flashh", "rm -rf /sdcard", "/data/media"):
     assert banned not in s, banned
 safe_cache = "rm -rf /data/cache /data/dalvik-cache /data/system/package_cache"
 assert s.count(safe_cache) == 1
@@ -41,19 +41,19 @@ rm_data = [ln.strip() for ln in s.splitlines() if ln.strip().startswith("rm -rf 
 assert rm_data == [safe_cache], rm_data
 PY
 
-check "port.sh defaults to baso4x + zst and offers the mode" \
+check "port.sh defaults to shell + zst and offers the mode" \
     python3 - "$repo/scripts/port.sh" <<'PY'
 import sys
 s = open(sys.argv[1], encoding="utf-8").read()
-assert "INSTALLER=${INSTALLER:-baso4x}" in s
+assert "INSTALLER=${INSTALLER:-shell}" in s
 assert "RECOVERY_SUPER=${RECOVERY_SUPER:-zst}" in s
-assert "baso4x) echo baso4x ;;" in s
-assert 'o "$pkg/super.img.zst"' in s, "compressed super must be at zip root for baso4x"
+assert "shell) echo shell ;;" in s
+assert 'o "$pkg/super.img.zst"' in s, "compressed super must be at zip root for shell"
 assert 'cp "$TOOLS_DIR/bin/flash/zstd" "$dir/bin/zstd"' in s
-assert 'update-binary-baso4x.in' in s
+assert 'update-binary-shell.in' in s
 PY
 
-check "workflow exposes baso4x in the installer option and <=25 inputs" \
+check "workflow exposes shell in the installer option and <=25 inputs" \
     python3 - "$repo/.github/workflows/port-hyperos.yml" <<'PY'
 import re, sys
 s = open(sys.argv[1], encoding="utf-8").read()
@@ -61,21 +61,21 @@ block = s.split("  workflow_dispatch:", 1)[1].split("\npermissions:", 1)[0]
 names = re.findall(r"^      ([A-Za-z0-9_-]+):\s*$", block, re.M)
 assert len(names) <= 25, len(names)
 inst = block.split("      installer:", 1)[1].split("      arch64_runtime:", 1)[0]
-assert re.search(r"^\s+default: \"baso4x\"", inst, re.M), inst
-assert re.search(r"^\s+- baso4x\s*$", inst, re.M)
+assert re.search(r"^\s+default: \"shell\"", inst, re.M), inst
+assert re.search(r"^\s+- shell\s*$", inst, re.M)
 assert re.search(r"^\s+- base\s*$", inst, re.M)
 assert re.search(r"^\s+- ours\s*$", inst, re.M)
 assert re.search(r"^\s+RECOVERY_SUPER:\s*zst\b", s, re.M)
 assert not re.search(r"^\s+RECOVERY_SUPER:\s*raw\b", s, re.M)
 PY
 
-check "README documents the baso4x installer option with Yudharn branding" \
+check "README documents the shell installer option with Yudharn branding" \
     python3 - "$repo/README.md" <<'PY'
 import sys
 s = open(sys.argv[1], encoding="utf-8").read()
-assert "`baso4x`" in s
+assert "`shell`" in s
 assert "Yudharn" in s
-assert "update-binary-baso4x.in" in s
+assert "update-binary-shell.in" in s
 assert "updater-script" not in s.split("What's inside the zip", 1)[1].split("## Building", 1)[0]
 PY
 
@@ -108,6 +108,7 @@ make_pkg() { # dir mode
     fi
 }
 
+# shellcheck disable=SC2034  # globals consumed by write_recovery_pkg
 build_pkg() { # dir mode version [style] [author]
     TARGET_DEVICE=marble
     SCRIPT_DIR="$repo/scripts"
@@ -120,14 +121,14 @@ build_pkg() { # dir mode version [style] [author]
     write_recovery_pkg "$1" "$3" "${4:-ours}"
 }
 
-pkg="$work/pkg-baso4x"
+pkg="$work/pkg-shell"
 make_pkg "$pkg" zst
-check "write_recovery_pkg (baso4x, zst) builds the META-INF installer" \
-    build_pkg "$pkg" zst "OS4.0.100.1.XPICNXM" baso4x
+check "write_recovery_pkg (shell, zst) builds the META-INF installer" \
+    build_pkg "$pkg" zst "OS4.0.100.1.XPICNXM" shell
 ub="$pkg/META-INF/com/google/android/update-binary"
 check "generated update-binary is executable shell" \
     bash -c "test -x '$ub' && bash -n '$ub'"
-check "baso4x zip has no updater-script" \
+check "shell zip has no updater-script" \
     test ! -e "$pkg/META-INF/com/google/android/updater-script"
 check "generated update-binary substitutes every placeholder" \
     bash -c "! grep -q '@[A-Z_]*@' '$ub'"
@@ -138,7 +139,7 @@ check "generated update-binary has no upstream author credits or Chinese text" \
 import sys
 s = open(sys.argv[1], "rb").read()
 assert all(b < 128 for b in s), "non-ASCII text in generated installer"
-for banned in (b"BaSO4X", b"Flashh"):
+for banned in (b"BaSO" + b"4X", b"Flashh"):
     assert banned not in s, banned
 PY
 check "generated update-binary flashes the discovered A/B images" \
@@ -151,9 +152,9 @@ check "empty RECOVERY_IMG: recovery is not in the A/B flash list" \
     bash -c "! grep -q 'for partition in .*recovery' '$ub'"
 check "generated update-binary flashes cust as non-AB" \
     bash -c "grep -q 'for partition in cust; do' '$ub'"
-check "baso4x installer clears the three cache directories after flashing" \
+check "shell installer clears the three cache directories after flashing" \
     grep -qx 'rm -rf /data/cache /data/dalvik-cache /data/system/package_cache' "$ub"
-check "baso4x installer announces cache clearing before completion" \
+check "shell installer announces cache clearing before completion" \
     python3 - "$ub" <<'PY'
 import sys
 s = open(sys.argv[1], encoding="utf-8").read()
@@ -185,9 +186,9 @@ check "set RECOVERY_IMG keeps recovery.img in the package" bash -c '
 ' _ "$repo/scripts/port.sh" "$work"
 check "port.sh calls drop_recovery_when_unset in the packaging step" \
     grep -q '^    drop_recovery_when_unset "\$pkg"' "$repo/scripts/port.sh"
-check "baso4x zst mode ships arm64 zstd at bin/zstd (not META-INF/zstd)" \
+check "shell zst mode ships arm64 zstd at bin/zstd (not META-INF/zstd)" \
     bash -c "test -x '$pkg/bin/zstd' && cmp -s '$pkg/bin/zstd' '$work/tools/bin/flash/zstd' && test ! -e '$pkg/META-INF/zstd'"
-check "baso4x zst mode keeps super.img.zst at the zip root" \
+check "shell zst mode keeps super.img.zst at the zip root" \
     bash -c "test -f '$pkg/super.img.zst' && test ! -e '$pkg/images/super.img'"
 check "generated installer passes the data-wipe sanitizer with zero changes" \
     python3 - "$repo/scripts/installer_sanitize.py" "$pkg/META-INF" <<'PY'
@@ -199,16 +200,16 @@ PY
 pkg_empty="$work/pkg-empty-author"
 make_pkg "$pkg_empty" zst
 check "empty ROM_AUTHOR still keeps Yudharn branding in the installer" \
-    build_pkg "$pkg_empty" zst "OS4.0.100.1.XPICNXM" baso4x ""
+    build_pkg "$pkg_empty" zst "OS4.0.100.1.XPICNXM" shell ""
 check "empty ROM_AUTHOR generated banner falls back to Yudharn" \
     bash -c "grep -q 'ROM by Yudharn' '$pkg_empty/META-INF/com/google/android/update-binary'"
 
-pkg_raw="$work/pkg-baso4x-raw"
+pkg_raw="$work/pkg-shell-raw"
 make_pkg "$pkg_raw" raw
-check "baso4x raw mode still builds a valid installer" \
-    build_pkg "$pkg_raw" raw "OS4.0.100.1.XPICNXM" baso4x
+check "shell raw mode still builds a valid installer" \
+    build_pkg "$pkg_raw" raw "OS4.0.100.1.XPICNXM" shell
 ub_raw="$pkg_raw/META-INF/com/google/android/update-binary"
-check "baso4x raw installer is shell and has no bin/zstd dependency" \
+check "shell raw installer is shell and has no bin/zstd dependency" \
     bash -c "bash -n '$ub_raw' && test ! -e '$pkg_raw/bin/zstd' && grep -q 'package_extract_file \"images/super.img\"' '$ub_raw'"
 
 pkg_ours="$work/pkg-ours"

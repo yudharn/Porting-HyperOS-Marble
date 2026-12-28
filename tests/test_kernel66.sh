@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression tests for kernel66 mode (BaSO4X/marble_rom_build kernel-6.6):
+# Regression tests for kernel66 mode (prebuilt Linux 6.6 kernel assets):
 # prebuilt Linux 6.6 boot/vendor_boot/dtbo + vendor/vendor_dlkm overlay,
 # delete manifest, config label merge (all vendor_dlkm modules vendor_file),
 # port.sh wiring, workflow defaults and validate registration.
@@ -336,12 +336,14 @@ if ( KERNEL66=true; KERNEL66_DIR="$work/missing"; kernel66_resolve ) > "$work/re
 else
     echo "ok: KERNEL66=true without assets dies"
 fi
+# shellcheck disable=SC2034
 if ( BOOT_IMG="$work/custom-boot.img" KERNEL66=true; kernel66_resolve ) > "$work/conflict.out" 2>&1; then
     echo "FAIL: KERNEL66=true + BOOT_IMG should die"; fail=1
 else
     echo "ok: KERNEL66=true + BOOT_IMG dies"
 fi
 check "conflict names BOOT_IMG" grep -q 'BOOT_IMG' "$work/conflict.out"
+# shellcheck disable=SC2034
 if ( KERNEL66=bogus; kernel66_resolve ) > "$work/bogus.out" 2>&1; then
     echo "FAIL: invalid KERNEL66 should die"; fail=1
 else
@@ -382,6 +384,7 @@ fi
 check "invalid vendor_boot named in error" grep -q 'vendor_boot' "$work/badvendor.out"
 bad="$work/repbad2"; cp -a "$rep/k66" "$bad"
 printf 'NOPEfake-dtbo' > "$bad/dtbo.img"
+# shellcheck disable=SC2034
 if ( KERNEL66_ON=true KERNEL66_DIR="$bad" WORK="$rep/work" B_IMG="$rep/base/images"; kernel66_replace_images ) > "$work/baddtbo.out" 2>&1; then
     echo "FAIL: invalid dtbo header should die"; fail=1
 else

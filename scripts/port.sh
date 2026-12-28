@@ -7,7 +7,7 @@
 #  (marble ROM, e.g. xiaomi.eu), system/system_ext/product/mi_ext from the PORT (donor).
 #  Output: recovery flashable zip (META-INF/ + images/), for OrangeFox/TWRP.
 #  INSTALLER=base: META-INF from the base zip; super = single images/super.img (SUPER_SINGLE=false: .0..N like the base).
-#  INSTALLER=baso4x: BaSO4X-style shell update-binary, English messages, Yudharn
+#  INSTALLER=shell: generated shell update-binary, English messages, Yudharn
 #  branding, bin/zstd + super.img.zst (zst) at the zip root; flash only.
 #
 #  Every partition can be EXT4 via EXT4_PARTITIONS (including product, mi_ext,
@@ -52,8 +52,8 @@ LINKER_CHECK=${LINKER_CHECK:-true}         # report vendor/odm ELF linker depend
 VINTF_COMPAT=${VINTF_COMPAT:-true}         # vendor FCM level unknown to the donor framework -> copy the matrix from the base system
 PROP_MERGE=${PROP_MERGE:-true}             # copy device-specific props from the base product/etc/build.prop
 OVERLAY_FIX=${OVERLAY_FIX:-true}           # drop donor-specific overlays, copy marble-specific overlays
-INSTALLER=${INSTALLER:-baso4x}              # auto | base (META-INF from the base ROM, e.g. xiaomi.eu) | ours | baso4x (BaSO4X-style generated installer)
-RECOVERY_SUPER=${RECOVERY_SUPER:-zst}      # generated installers: raw = images/super.img | zst = compressed (baso4x: root super.img.zst + bin/zstd; ours: images/super.img.zst + META-INF/zstd)
+INSTALLER=${INSTALLER:-shell}              # auto | base (META-INF from the base ROM, e.g. xiaomi.eu) | ours | shell (generated shell installer)
+RECOVERY_SUPER=${RECOVERY_SUPER:-zst}      # generated installers: raw = images/super.img | zst = compressed (shell: root super.img.zst + bin/zstd; ours: images/super.img.zst + META-INF/zstd)
 SUPER_SINGLE=${SUPER_SINGLE:-true}         # INSTALLER=base: true = single images/super.img (raw) | false = super.img.0..N like the base zip
 RECOVERY_IMG=${RECOVERY_IMG:-}              # optional: URL/path of a custom recovery.img (OrangeFox etc.)
 BOOT_IMG=${BOOT_IMG:-}                      # optional: boot.img URL/path, "true"/"bundled" = the Melt-Rebase release URL. false/empty = base boot.img
@@ -1078,7 +1078,7 @@ launcher_home_fix() {
     [[ $n -gt 0 ]] || log "launcher: $key is already $pkg"
 }
 
-# ------------------------------------------------------------------ kernel 6.6 (BaSO4X/marble_rom_build)
+# ------------------------------------------------------------------ kernel 6.6
 # The prebuilt Linux 6.6 kernel needs its matching boot.img, vendor_boot.img,
 # dtbo.img, vendor and vendor_dlkm trees; the stock 5.10 modules cannot load.
 # kernel66_fix.py deletes the stock modules, overlays the 6.6 trees and merges
@@ -1943,7 +1943,7 @@ hw_codec_fix() {
 }
 
 # ------------------------------------------------------------------ native marble tools
-# Optional tools copied from BaSO4X/marble_rom_build (tools/): they need
+# Optional tools copied into tools/: they need
 # an Android NDK toolchain, plus Rust and 7z for the Bluetooth bridge.
 # auto = run when the toolchain is available, true = require it, false = skip.
 NATIVE_MARBLE_TOOLS=${NATIVE_MARBLE_TOOLS:-auto}
@@ -2051,7 +2051,7 @@ micharge_bridge_fix() {
 }
 
 # Label the bundled vendor libraries (devices/marble/vendor/lib64, e.g. the
-# libvideoservice*.so files from BaSO4X/marble_rom_build) copied by
+# libvideoservice*.so files) copied by
 # apply_device_files; see scripts/vendor_lib_fix.py.
 vendor_lib_fix() {
     local logf="$WORK/vendor_lib.log" line
@@ -2078,7 +2078,7 @@ marble_tweaks_fix() {
 GPU_DRIVER=${GPU_DRIVER:-true}   # true = overlay the bundled Adreno driver, false = keep the base one
 # Copy the bundled Adreno GPU driver (devices/marble/gpu_driver/vendor) over the
 # base vendor tree, then label its files and append them to the runtime
-# vendor_file_contexts. Same method as BaSO4X/marble_rom_build. See
+# vendor_file_contexts. See
 # scripts/gpu_driver_fix.py.
 gpu_driver_fix() {
     local mode=${GPU_DRIVER,,} src="$DEVICE_FILES_DIR/gpu_driver" logf="$WORK/gpu_driver.log" line f n=0
@@ -2123,7 +2123,7 @@ nits_unlock_fix() {
     ok "nits-unlock: 1000NitsUnlock marble panel XMLs installed"
 }
 
-# GPU stability (from BaSO4X/marble_rom_build): disable KGSL preemption in the
+# GPU stability: disable KGSL preemption in the
 # vendor post-boot script and allow graphicsengine to read the hwservicemanager
 # property (Vulkan pipeline cache). The frame-limit props are written when
 # DISPLAY_FRAME_UNLOCK is true (default); see scripts/gpu_stability_fix.py.
@@ -2138,7 +2138,7 @@ gpu_stability_fix() {
     ok "gpu-fix: KGSL preemption disabled and Vulkan property rule applied"
 }
 
-# BaSO4X/marble_rom_build parity: keep MGLRU, remove the duplicate
+# Marble parity: keep MGLRU, remove the duplicate
 # swapon_all, add the TurboSched property rules and refresh the system_ext
 # sepolicy hash. Runs after gpu_stability_fix so the hash includes its rule.
 # See scripts/marble_parity_fix.py.
@@ -2186,7 +2186,7 @@ cust_feature_resolve_fix() {
     ok "cust-feature-fix: platform/vendor app domains allowed to find HyperOSCustFeatureResolve"
 }
 
-# BaSO4X: the donor FOD props describe the donor's fingerprint sensor. Drop them
+# The donor FOD props describe the donor's fingerprint sensor. Drop them
 # from the ported donor build.props so marble's stock vendor settings win; see
 # scripts/fod_prop_cleanup.py.
 fod_prop_cleanup() {
@@ -2460,13 +2460,13 @@ boot_compat() { # base.img custom.img
 }
 
 # ------------------------------------------------------------------ installer base (xiaomi.eu)
-installer_mode() { # -> base | ours | baso4x
+installer_mode() { # -> base | ours | shell
     case $INSTALLER in
         base) [[ -d $WORK/base_META-INF ]] || die "INSTALLER=base but the base ROM has no META-INF"; echo base ;;
         ours) echo ours ;;
-        baso4x) echo baso4x ;;
+        shell) echo shell ;;
         auto) if [[ -d $WORK/base_META-INF ]]; then echo base; else echo ours; fi ;;
-        *) die "INSTALLER must be auto, base, ours or baso4x, not '$INSTALLER'" ;;
+        *) die "INSTALLER must be auto, base, ours or shell, not '$INSTALLER'" ;;
     esac
 }
 
@@ -2695,7 +2695,7 @@ apply_base_installer() { # pkg
 
 # ------------------------------------------------------------------ recovery zip
 # write_recovery_pkg <pkg_dir> <port_ver> [style]
-#   baso4x zip: META-INF/com/google/android/update-binary (no updater-script),
+#   shell zip: META-INF/com/google/android/update-binary (no updater-script),
 #               images/*.img, root super.img.zst (zst) + bin/zstd
 #   ours zip:   META-INF/com/google/android/{update-binary,updater-script},
 #               images/*.img (+ images/super.img or images/super.img.zst),
@@ -2703,7 +2703,7 @@ apply_base_installer() { # pkg
 write_recovery_pkg() {
     local dir=$1 ver=$2 style=${3:-${INSTALLER:-ours}} f p
     local ab=() nonab="cust rescue persist" late="boot init_boot vendor_boot dtbo recovery vbmeta_system vbmeta" ub tmpl
-    [[ $style == baso4x || $style == ours ]] || die "write_recovery_pkg: unknown installer style '$style'"
+    [[ $style == shell || $style == ours ]] || die "write_recovery_pkg: unknown installer style '$style'"
     for f in "$dir"/images/*.img; do
         p=$(basename "$f" .img)
         # shellcheck disable=SC2086  # in_list word-splits its list arguments
@@ -2721,21 +2721,21 @@ write_recovery_pkg() {
     local flash_rec=false
     if [[ -n $RECOVERY_IMG ]]; then flash_rec=true; fi
 
-    if [[ $style == baso4x ]]; then
+    if [[ $style == shell ]]; then
         if [[ $RECOVERY_SUPER == zst ]]; then
             if [[ ! -f $dir/super.img.zst && -f $dir/images/super.img.zst ]]; then
                 mv -f "$dir/images/super.img.zst" "$dir/super.img.zst"
             fi
-            [[ -f $dir/super.img.zst ]] || die "baso4x zst installer requires super.img.zst at the zip root"
+            [[ -f $dir/super.img.zst ]] || die "shell zst installer requires super.img.zst at the zip root"
         else
-            [[ -f $dir/images/super.img ]] || die "baso4x raw installer requires images/super.img"
+            [[ -f $dir/images/super.img ]] || die "shell raw installer requires images/super.img"
         fi
     fi
 
     mkdir -p "$dir/META-INF/com/google/android"
     ub="$dir/META-INF/com/google/android/update-binary"
-    if [[ $style == baso4x ]]; then
-        tmpl="$SCRIPT_DIR/update-binary-baso4x.in"
+    if [[ $style == shell ]]; then
+        tmpl="$SCRIPT_DIR/update-binary-shell.in"
         rm -f "$dir/META-INF/com/google/android/updater-script"
     else
         tmpl="$SCRIPT_DIR/update-binary.in"
@@ -2761,7 +2761,7 @@ write_recovery_pkg() {
 
     if [[ $RECOVERY_SUPER == zst ]]; then
         [[ -f $TOOLS_DIR/bin/flash/zstd ]] || die "zstd arm64 (bin/flash/zstd) missing from the toolkit"
-        if [[ $style == baso4x ]]; then
+        if [[ $style == shell ]]; then
             mkdir -p "$dir/bin"
             cp "$TOOLS_DIR/bin/flash/zstd" "$dir/bin/zstd"
             chmod 0755 "$dir/bin/zstd"
@@ -2865,11 +2865,11 @@ main() {
     # reject unknown installer mode early, and check INSTALLER=base's META-INF now,
     # not after a 20 minute build
     case $INSTALLER in
-        auto|base|ours|baso4x) ;;
-        *) die "INSTALLER must be auto, base, ours or baso4x, not '$INSTALLER'" ;;
+        auto|base|ours|shell) ;;
+        *) die "INSTALLER must be auto, base, ours or shell, not '$INSTALLER'" ;;
     esac
     if [[ $INSTALLER == base && ! -d $WORK/base_META-INF ]]; then
-        die "INSTALLER=base but the base ROM has no META-INF (fastboot .tgz / OTA payload has no recovery installer). Use the xiaomi.eu marble zip, or set INSTALLER: baso4x or ours in the workflow"
+        die "INSTALLER=base but the base ROM has no META-INF (fastboot .tgz / OTA payload has no recovery installer). Use the xiaomi.eu marble zip, or set INSTALLER: shell or ours in the workflow"
     fi
 
     # ---------------- 2. PORT
@@ -2950,7 +2950,7 @@ main() {
     DEBLOAT_KEEP=$(debloat_keep)
     if is_true "$PROP_MERGE"; then merge_device_props; fi
     patch_props "$donor" "$base_dev"
-    fod_prop_cleanup  # BaSO4X: drop donor FOD props, marble vendor fingerprint settings win
+    fod_prop_cleanup  # drop donor FOD props, marble vendor fingerprint settings win
     sync_security_patch  # vendor security patch date = the donor system one
     props_effective
     iorapd_fix    # A17 donor: persist.sys.stability.PrereadEnable=false (no /dev/iorap_dev on 5.10)
@@ -2961,18 +2961,18 @@ main() {
     gms_from_base   # donor without GMS/Play Store -> copy from the base product (GMS_FROM_BASE=auto|true|false)
     patch_port_resources
     apply_device_files
-    patch_base_overlays  # BaSO4X: eye-care integer=4 + credential provider -> com.miui.passwords when installed
+    patch_base_overlays  # eye-care integer=4 + credential provider -> com.miui.passwords when installed
     vibrator_bridge_fix  # label devices/marble/vendor vibrator bridge + add its vendor CIL rule (issue #4)
     ir_bridge_fix  # label devices/marble/vendor IR AIDL service (issue #1)
     micharge_bridge_fix  # label devices/marble/vendor AIDL IMiCharge bridge
     marble_tweaks_fix  # strip devices/marble/vendor runtime tweaks (disabled for extra props)
-    gpu_driver_fix  # label the Adreno GPU driver files (BaSO4X method)
+    gpu_driver_fix  # label the Adreno GPU driver files
     vendor_lib_fix  # label bundled vendor libs (libvideoservice*.so) copied by apply_device_files
     nits_unlock_fix  # 1000NitsUnlock marble panel XMLs + labels
     qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
     cust_feature_resolve_fix  # A17 donor: allow app domains to find HyperOSCustFeatureResolve
     gpu_stability_fix  # KGSL preemption off + Vulkan property rule (optional 120 Hz frame-limit props)
-    marble_parity_fix  # BaSO4X parity: keep MGLRU, drop swapon_all, TurboSched rules + sepolicy hash
+    marble_parity_fix  # keep MGLRU, drop swapon_all, TurboSched rules + sepolicy hash
     hw_codec_fix  # HWCodecFix v1.7: patch vendor codec XMLs + create the requested variant XML(s)
     bluetooth_audio_fix  # BT Audio AIDL bridge + LHDC v5 (needs NDK, Rust, 7z)
     ac4_compat_fix  # Dolby AC-4 OMX compatibility (needs NDK)
@@ -3102,7 +3102,7 @@ main() {
         installer_branding "$pkg" "$port_ver"
     else
         if [[ $RECOVERY_SUPER == zst ]]; then
-            if [[ $mode == baso4x ]]; then
+            if [[ $mode == shell ]]; then
                 log "compress super.img -> super.img.zst (zip root)"
                 zstd -q -T0 -"${ZSTD_LEVEL:-3}" --rm "$pkg/images/super.img" -o "$pkg/super.img.zst"
             else

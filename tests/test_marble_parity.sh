@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression tests for the remaining BaSO4X/marble_rom_build parity fixes:
+# Regression tests for the remaining marble parity fixes:
 #   - keep MGLRU (drop the perfservice SmartCache write to lru_gen/enabled)
 #   - drop the duplicate swapon_all from perfservice.rc
 #   - add the TurboSched property read rules (type-guarded, deduplicated),

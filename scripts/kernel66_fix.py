@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply the prebuilt Linux 6.6 kernel files to the extracted marble tree.
 
-Follows BaSO4X/marble_rom_build (branch kernel-6.6, commit 904a70b):
+Order of operations:
 
   1. delete the stock 5.10 modules listed in delete-manifest.txt
      ("<partition>\\t<path>", only vendor/vendor_dlkm module paths);

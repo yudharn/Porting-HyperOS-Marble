@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Label the marble Adreno GPU driver files in the repacked vendor tree.
 
-Follows BaSO4X/marble_rom_build: the driver files (from the Adreno GPU driver
-zip) are copied over the vendor tree by apply_device_files(), then their
-file_contexts/fs_config entries are appended. The repacker labels unknown
+The Adreno GPU driver files (from the driver zip) are copied over the vendor
+tree by apply_device_files(), then their file_contexts/fs_config entries are
+appended. The repacker labels unknown
 files as vendor_file and gives them a default mode, so new driver libraries
 need an explicit label and mode to stay loadable/executable.
 

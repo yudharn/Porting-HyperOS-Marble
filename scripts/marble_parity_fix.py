@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""BaSO4X/marble_rom_build parity fixes for the ported marble ROM.
+"""Marble parity fixes for the ported ROM.
 
-Applies three device-side changes from BaSO4X/marble_rom_build that the port
-previously skipped:
+Applies three device-side changes that the port previously skipped:
 
   * keep MGLRU: remove the SmartCacheEnable write that disables
     /sys/kernel/mm/lru_gen/enabled in the ported system init.rc;
@@ -18,7 +17,7 @@ phone, so unknown domains are omitted with a warning. When rules are added
 the stale precompiled policies are removed so init compiles the updated CIL.
 
 Finally system_ext_sepolicy_and_mapping.sha256 is refreshed from the current
-system_ext_sepolicy.cil and the matching mapping CIL (BaSO4X hardcodes
+system_ext_sepolicy.cil and the matching mapping CIL (the reference build hardcodes
 mapping/202604.cil; this helper picks the mapping from plat_sepolicy_vers.txt
 when present, then 202604.cil, then the only mapping file). Because the hash
 must cover every earlier CIL patch (cust feature resolve, Vulkan property),

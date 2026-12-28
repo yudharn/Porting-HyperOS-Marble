@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression test for the BaSO4X base-overlay patches:
+# Regression test for the base-overlay patches:
 # - MiuiFrameworkResOverlay.apk gets integer green_mountain_eyecare_version=4
 # - AospFrameworkResOverlay.apk points the credential provider at
 #   com.miui.passwords when that package is installed in the port
