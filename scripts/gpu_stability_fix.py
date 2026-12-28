@@ -15,9 +15,10 @@ policy of this port (system_ext + vendor/odm CIL); otherwise the policy would
 not compile and the phone would bootloop. The stale precompiled policy is
 removed so init compiles the updated CIL.
 
-Optional (--display-unlock) frame-limit props are written to the product
-build.prop: they keep SurfaceFlinger at the 120 Hz maximum instead of going
-idle. That is smoother but uses more battery, so it is off by default.
+The --display-unlock frame-limit props are written to the product build.prop:
+they keep SurfaceFlinger at the 120 Hz maximum instead of going idle. That is
+smoother but uses more battery; port.sh enables them by default and
+DISPLAY_FRAME_UNLOCK=false disables them.
 
 Usage: gpu_stability_fix.py <base_fs_root> <port_fs_root> [--display-unlock]
 """

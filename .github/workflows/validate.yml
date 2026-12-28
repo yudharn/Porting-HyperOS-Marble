@@ -191,7 +191,7 @@ jobs:
         run: bash tests/test_cpulevel_preserve.sh
       - name: GPU stability fix regression test
         # KGSL preemption off, Vulkan hwservicemanager property CIL rule with
-        # stale precompiled policy removal, opt-in 120 Hz frame-limit props.
+        # stale precompiled policy removal, 120 Hz frame-limit props on by default.
         run: bash tests/test_gpu_stability.sh
       - name: VNDK APEX fallback regression test
         # The base is the preferred VNDK source; a prebuilt in

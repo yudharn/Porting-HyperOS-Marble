@@ -3,7 +3,7 @@
 #   - KGSL preemption is disabled once in the vendor post-boot script
 #   - the Vulkan property CIL rule is added only when the policy declares the types
 #   - the stale precompiled policy is removed so init compiles the updated CIL
-#   - the frame-limit display props are opt-in
+#   - the frame-limit display props are on by default (DISPLAY_FRAME_UNLOCK=false disables)
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -35,7 +35,7 @@ check "preemption block keeps the original script" grep -q 'echo boot' "$root/b/
 check "Vulkan CIL rule appended" grep -qxF '(allow graphicsengine hwservicemanager_prop (file (read getattr map open)))' "$root/p/system_ext/etc/selinux/system_ext_sepolicy.cil"
 check "vendor precompiled policy removed" test ! -e "$root/b/vendor/etc/selinux/precompiled_sepolicy"
 check "odm precompiled policy removed" test ! -e "$root/b/odm/etc/selinux/precompiled_sepolicy"
-check "display props not written by default" bash -c "! grep -q 'set_idle_timer_ms' '$root/p/product/etc/build.prop'"
+check "display props not written without --display-unlock" bash -c "! grep -q 'set_idle_timer_ms' '$root/p/product/etc/build.prop'"
 
 before=$(sha256sum "$root/b/vendor/bin/init.qcom.post_boot.sh" "$root/p/system_ext/etc/selinux/system_ext_sepolicy.cil" | sha256sum)
 run "$root/b" "$root/p" > "$work/a2.out" 2>&1
@@ -46,7 +46,7 @@ check "preemption block not duplicated" \
 check "Vulkan rule not duplicated" \
     test "$(grep -c 'graphicsengine hwservicemanager_prop' "$root/p/system_ext/etc/selinux/system_ext_sepolicy.cil")" -eq 1
 
-# --- display unlock is opt-in
+# --- display unlock writes the frame-limit props when requested
 run "$root/b" "$root/p" --display-unlock > "$work/d.out" 2>&1
 check "display props written when requested" \
     grep -qx 'ro.vendor.display.default_fps=120' "$root/p/product/etc/build.prop"
@@ -71,8 +71,8 @@ rm -f "$root3/b/vendor/bin/init.qcom.post_boot.sh"
 check "missing post_boot still succeeds" run "$root3/b" "$root3/p"
 
 # --- port.sh wiring
-check "port.sh defaults DISPLAY_FRAME_UNLOCK to false" \
-    grep -q '^DISPLAY_FRAME_UNLOCK=${DISPLAY_FRAME_UNLOCK:-false}' "$repo/scripts/port.sh"
+check "port.sh defaults DISPLAY_FRAME_UNLOCK to true" \
+    grep -q '^DISPLAY_FRAME_UNLOCK=${DISPLAY_FRAME_UNLOCK:-true}' "$repo/scripts/port.sh"
 check "port.sh calls gpu_stability_fix" \
     grep -q '^    gpu_stability_fix' "$repo/scripts/port.sh"
 check "port.sh passes --display-unlock when enabled" \

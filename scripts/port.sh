@@ -80,7 +80,7 @@ IORAPD=${IORAPD:-auto}                      # persist.sys.stability.PrereadEnabl
 SHARED_LIB_FIX=${SHARED_LIB_FIX:-auto}      # A17 strict multiArch check: auto = legacy <library> mapping for 64-bit-only shared-library APKs | true | false
 HW_CODEC_STOCK_VARIANT=${HW_CODEC_STOCK_VARIANT-}   # stock codec XML suffix to copy new variants from; empty = auto (marble: _ukee, the device's runtime variant)
 HW_CODEC_FIX=${HW_CODEC_FIX:-true}         # HWCodecFix v1.7: rank hardware codecs + create the vendor codec XML variant(s) the donor properties request
-DISPLAY_FRAME_UNLOCK=${DISPLAY_FRAME_UNLOCK:-false}  # true = pin SurfaceFlinger timers at 120 Hz (smoother, more battery)
+DISPLAY_FRAME_UNLOCK=${DISPLAY_FRAME_UNLOCK:-true}   # true (default) = pin SurfaceFlinger timers at 120 Hz (false = off; smoother, more battery)
 EXTRACT_EROFS=${EXTRACT_EROFS:-}           # optional: a newer extract.erofs (tried first)
 WORK=${WORK:-$PWD/work}
 OUT=${OUT:-$PWD/out}
@@ -2125,8 +2125,8 @@ nits_unlock_fix() {
 
 # GPU stability (from BaSO4X/marble_rom_build): disable KGSL preemption in the
 # vendor post-boot script and allow graphicsengine to read the hwservicemanager
-# property (Vulkan pipeline cache). The optional frame-limit props are written
-# only with DISPLAY_FRAME_UNLOCK=true; see scripts/gpu_stability_fix.py.
+# property (Vulkan pipeline cache). The frame-limit props are written when
+# DISPLAY_FRAME_UNLOCK is true (default); see scripts/gpu_stability_fix.py.
 gpu_stability_fix() {
     local logf="$WORK/gpu_stability.log" line extra=()
     if is_true "$DISPLAY_FRAME_UNLOCK"; then extra+=(--display-unlock); fi
