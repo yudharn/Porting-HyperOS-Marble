@@ -1443,6 +1443,40 @@ app_from_base() {
     base_privapp_perms "$rel"
 }
 
+# NFC from base: the donor NFC stack (XMNfcNci/Nfc_st) is built for the donor's
+# NCI chip, while marble has the NXP SN100 controller. The base ROM ships the
+# matching com.android.nfc app in product/pangu/system/app/NQNfcNci, so copy
+# that over every donor NQNfcNci copy before debloat removes the donor apps.
+# Without a base copy the donor NFC apps are kept (added to DEBLOAT_KEEP).
+nfc_from_base() {
+    local rel="" d p removed=0
+    if [[ -d $B_FS/product/pangu/system/app/NQNfcNci ]]; then
+        rel=product/pangu/system/app/NQNfcNci
+    else
+        d=$(find "$B_FS/product" -type d -name NQNfcNci 2>/dev/null | head -n1 || true)
+        if [[ -n $d ]]; then rel=${d#"$B_FS"/}; fi
+    fi
+    if [[ -z $rel ]]; then
+        # no replacement: protect the donor NFC apps from the debloat list
+        DEBLOAT_KEEP="${DEBLOAT_KEEP:+$DEBLOAT_KEEP }XMNfcNci Nfc_st"
+        warn "NFC: base has no product/.../NQNfcNci (searched product/pangu/system/app and product/), donor NFC apps kept"
+        return 0
+    fi
+    while IFS= read -r -d '' p; do
+        rm -rf "$p"; removed=$((removed + 1))
+        log "NFC: donor NQNfcNci removed (${p#"$P_FS"/})"
+    done < <(find "$P_FS" -type d -name NQNfcNci -prune -print0 2>/dev/null)
+    mkdir -p "$P_FS/$(dirname "$rel")"
+    rm -rf "${P_FS:?}/$rel"
+    cp -a "$B_FS/$rel" "$P_FS/$rel"
+    if [[ $removed -gt 0 ]]; then
+        ok "NFC: NQNfcNci from base $rel (replaced $removed donor copy)"
+    else
+        ok "NFC: NQNfcNci from base $rel"
+    fi
+    base_privapp_perms "$rel"
+}
+
 # the donor stock Updater app offers OTAs for another ROM/device -> installing it on
 # marble can brick. Always dropped (toraidl: Updater, MiuiUpdater).
 remove_updater() {
@@ -1572,6 +1606,7 @@ patch_port_resources() {
         ok "debloat safe: data-app removed, saved $(( freed / 1048576 )) MB"
     fi
 
+    nfc_from_base
     debloat_packages
 
     # path (contains '/'), from debloat_packages.txt and the debloat input, relative to the port partition root

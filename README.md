@@ -515,9 +515,9 @@ Some apps are removed through `debloat_packages.txt`, so a few things are on you
 - **Browser:** Xiaomi's browser is on the debloat list, so Chrome is added from `CHROME_APK` when the donor has no browser. If the build log says Chrome was skipped (Trichrome version mismatch, or no source), there is no browser at all, so have a browser APK ready.
 - **Gallery, Editor and Camera:** the camera is replaced by default and HyperOS 4 donors get the project's default Gallery; HyperOS 3 and older donors keep theirs. `MEDIAEDITOR_APK_URL` (workflow `env:`, empty because the dispatch form is capped at 25 inputs) is empty, so the Editor is gone. Fill the inputs to replace those apps too. Whether those versions run well on marble is only known after flashing. Set an input to `""` to keep the donor's (or the base's) app instead.
 - **Google apps:** whatever the donor ships stays. xiaomi.eu donors come with Play Store and Play Services, official Chinese OTAs usually don't. The build log lists them under `Google:`.
-- **NFC:** not removed. Nothing in `debloat_packages.txt` touches it. If you want it gone, add the NFC app to that list.
+- **NFC:** the donor `XMNfcNci` and `Nfc_st` apps are removed by `debloat_packages.txt`; the base marble `NQNfcNci` app (`com.android.nfc`) is copied from the base product tree (`product/pangu/system/app/NQNfcNci`, recursive fallback under `product/`) to match the marble SN100 NFC controller. If the base lookup finds no `NQNfcNci`, the build warns and keeps the donor NFC apps.
 - **Device runtime tweaks:** disabled and not included, even when `extra_props` is `true`: the thermal `sconfig=0` write, `mq-deadline` I/O scheduler, telemetry package disable scripts and the `marble_tweaks` init service/SELinux domain are stripped from the built vendor tree. The source files remain in `devices/marble/vendor/etc` and `scripts/marble_tweaks_fix.py` for reference/tests, but `port.sh` removes them during every build.
-- **Other things that are gone:** Print, SIM Toolkit, the QR Scanner, Find Device, the Downloads app UI (the download provider stays), Notes, Music, Sound Recorder, Compass, Health, TalkBack, Mi Share, Joyose, Google TV and Mi Home. Switch Access, Gallery, Global Calendar, the IR app and Play Store are kept (see **Requested features and current status**). `debloat_packages.txt` is the full list, and the build log shows what was actually removed.
+- **Other things that are gone:** Print, SIM Toolkit, the QR Scanner, Find Device, the Downloads app UI (the download provider stays), Notes, Music, Sound Recorder, Compass, Health, TalkBack, Mi Share, Joyose, Google TV, Mi Home and the donor NFC stack. Switch Access, Gallery, Global Calendar, the IR app and Play Store are kept (see **Requested features and current status**). `debloat_packages.txt` is the full list, and the build log shows what was actually removed.
 
 ## Tweaking the debloat list
 
@@ -654,6 +654,7 @@ tests/test_vendor_hal_note.sh         regression test for the AIDL-vs-HIDL warni
 tests/test_vibrator_bridge.sh         regression test for the vibrator bridge, VINTF fragment merge, labels, CIL rule and stale policy removal
 tests/test_ir_bridge.sh               regression test for the IR bridge files, labels and runtime file_contexts (issue #1)
 tests/test_nits_unlock.sh             regression test for the 1000NitsUnlock marble panel XMLs, value checks and labels
+tests/test_nfc_from_base.sh           regression test for copying the base NQNfcNci NFC app before donor NFC debloat
 tests/test_marble_tweaks.sh           regression test for the disabled runtime tweak gate, helper labels/CIL rules, and stripping from the port
 tests/test_powerkeeper_fps.sh         regression test for the PowerKeeper FPS patch specs, idempotence and marker gating
 tests/test_gpu_driver.sh              regression test for the GPU driver labels/fs_config, runtime contexts, GPU_DRIVER gating and idempotence
