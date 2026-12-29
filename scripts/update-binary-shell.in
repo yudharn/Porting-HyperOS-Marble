@@ -38,6 +38,7 @@ if [ "$SUPER_FORMAT" = "zst" ]; then
     [ -d /tmp ] && rm -rf /tmp
     mkdir -p /tmp
     unzip "$ZIPFILE" bin/zstd -d /tmp >/dev/null 2>&1
+    chmod 0755 /tmp/bin/zstd
     chmod -R 0755 /tmp
     [ -x /tmp/bin/zstd ] || abort "zstd cannot be extracted from bin/zstd"
 fi
