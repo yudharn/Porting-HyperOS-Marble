@@ -53,7 +53,7 @@ assert 'cp "$TOOLS_DIR/bin/flash/zstd" "$dir/bin/zstd"' in s
 assert 'update-binary-shell.in' in s
 PY
 
-check "workflow exposes shell in the installer option and <=25 inputs" \
+check "workflow defaults to ours and exposes all installer options with <=25 inputs" \
     python3 - "$repo/.github/workflows/port-hyperos.yml" <<'PY'
 import re, sys
 s = open(sys.argv[1], encoding="utf-8").read()
@@ -61,7 +61,7 @@ block = s.split("  workflow_dispatch:", 1)[1].split("\npermissions:", 1)[0]
 names = re.findall(r"^      ([A-Za-z0-9_-]+):\s*$", block, re.M)
 assert len(names) <= 25, len(names)
 inst = block.split("      installer:", 1)[1].split("      arch64_runtime:", 1)[0]
-assert re.search(r"^\s+default: \"shell\"", inst, re.M), inst
+assert re.search(r"^\s+default: \"ours\"", inst, re.M), inst
 assert re.search(r"^\s+- shell\s*$", inst, re.M)
 assert re.search(r"^\s+- base\s*$", inst, re.M)
 assert re.search(r"^\s+- ours\s*$", inst, re.M)

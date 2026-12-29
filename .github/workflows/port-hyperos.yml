@@ -39,7 +39,7 @@ on:
       installer:
         description: "shell = generated shell installer (English, Yudharn branding, bin/zstd + root super.img.zst; works with any base) | base = reuse the base ROM META-INF (needs a recovery zip base) | ours = legacy generated installer | all flash only: no bootloader lock or data/internal-storage wipes; shell and ours clear the standard app/dalvik cache dirs after flashing."
         required: false
-        default: "shell"
+        default: "ours"
         type: choice
         options:
           - shell
