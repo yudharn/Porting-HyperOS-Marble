@@ -2,11 +2,12 @@
 # Regression test for extra_props (port_extras.sh).
 #
 # Issue #9: optional extra build.prop tweaks. EXTRA_PROPS defaults to off;
-# true applies 228 Extra Prop props: the 42 base props plus the 109 additional
+# true applies 229 Extra Prop props: the 42 base props plus the 109 additional
 # props from the requested attached build.prop list plus the 77 new audio and
 # Bluetooth props from the attached system.prop list (after last-value-wins
-# deduplication). SkiaGL render props and runtime device tweaks are not applied;
-# EXTRA_PROPS=all is kept as a compatibility alias for true.
+# deduplication). The Vulkan UI render prop is replaced by the SkiaGL render
+# props; runtime device tweaks are not applied; EXTRA_PROPS=all is kept as a
+# compatibility alias for true.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -93,7 +94,7 @@ added_pp_props=(
     dalvik.vm.boot-dex2oat-cpu-set dalvik.vm.background-dex2oat-cpu-set
     media.stagefright.thumbnail.prefer_hw_codecs persist.sys.miui_animator_sched.bigcores
     persist.sys.miui_animator_sched.big_prime_cores ro.miui.surfaceflinger_affinity
-    ro.display.enable_pwm_switch ro.hwui.use_vulkan persist.iorapd.log.verbose
+    ro.display.enable_pwm_switch debug.hwui.renderer debug.renderengine.backend persist.iorapd.log.verbose
     persist.sys.stability.PrereadEnable persist.sys.stability.PtePrereadEnable ro.sf.support_privacy_shield
     audio.offload.disable audio.deep_buffer.media audio.safx.pbe.enabled
     audio.safx.pbe.hd ro.audio.samplerate af.fast_track_multiplier
@@ -114,7 +115,7 @@ added_pp_vals=(
     "true" "1" "true" "true" "true" "true" "true" "96" "8960" "2" "true" "1" "1" "3.0" "20000" "12000" "8000"
     "30" "5" "4" "3" "true" "on" "true" "true" "1" "true" "true" "1" "true" "268435456" "4" "true" "300000"
     "true" "true" "force_off" "false" "true" "false" "false" "false" "false" "1000" "true" "171520" "171520"
-    "20" "true" "true" "0,1,2,3,4,5,6,7" "0,1,2,3,4,5,6,7" "false" "4-6" "4-7" "4-7" "false" "true" "false"
+    "20" "true" "true" "0,1,2,3,4,5,6,7" "0,1,2,3,4,5,6,7" "false" "4-6" "4-7" "4-7" "false" "skiagl" "skiaglthreaded" "false"
     "false" "false" "false"
     "false" "true" "true" "true" "192000" "1" "true" "true" "true" "2"
     "2000" "3000" "true" "15" "true" "0" "true" "true" "true" "true"
@@ -173,7 +174,7 @@ P_FS="$work/no" B_FS="$work/no/base" EXTRA_PROPS=bogus extra_props >"$work/bogus
 check "unknown value: warns and stays off" grep -q 'unknown (off|true)' "$work/bogus.out"
 check "unknown value: product untouched" cmp -s "$work/no.before.product" "$work/no/product/etc/build.prop"
 
-# C: true -> the 228 props land in their partitions, conflicts on kept keys corrected
+# C: true -> the 229 props land in their partitions, conflicts on kept keys corrected
 make_tree "$work/on"
 P_FS="$work/on" B_FS="$work/on/base" EXTRA_PROPS=true extra_props >"$work/on.out" 2>&1
 i=0
@@ -215,8 +216,9 @@ check "system.prop Bluetooth addition applied" test "$(get_prop "$work/on/produc
 check "Prop.txt USB audio addition not applied" bash -c "! grep -q '^vendor.audio.usb.perio=' '$work/on/base/vendor/build.prop'"
 check "Prop.txt UX addition not applied" bash -c "! grep -q '^view.scroll_friction=' '$work/on/product/etc/build.prop'"
 check "Prop.txt dalvik addition not applied" bash -c "! grep -q '^persist.sys.dalvik.multithread=' '$work/on/product/etc/build.prop'"
-check "SkiaGL renderer not applied" bash -c "! grep -q '^debug.hwui.renderer=' '$work/on/product/etc/build.prop'"
-check "SkiaGL backend not applied" bash -c "! grep -q '^debug.renderengine.backend=' '$work/on/product/etc/build.prop'"
+check "SkiaGL renderer applied" test "$(get_prop "$work/on/product/etc/build.prop" debug.hwui.renderer)" = skiagl
+check "SkiaGL backend applied" test "$(get_prop "$work/on/product/etc/build.prop" debug.renderengine.backend)" = skiaglthreaded
+check "Vulkan UI renderer removed" bash -c "! grep -q '^ro.hwui.use_vulkan=' '$work/on/product/etc/build.prop'"
 check "existing audio surround boost value preserved" test "$(get_prop "$work/on/base/vendor/build.prop" ro.vendor.audio.speaker.surround.boost)" = 110
 check "existing offload gapless overridden by system.prop" test "$(get_prop "$work/on/product/etc/build.prop" audio.offload.gapless.enabled)" = true
 check "duplicate flush levels use last value (low)" test "$(get_prop "$work/on/product/etc/build.prop" persist.em.low_flush_level)" = 5
@@ -224,7 +226,7 @@ check "duplicate flush levels use last value (medium)" test "$(get_prop "$work/o
 check "duplicate flush levels use last value (high)" test "$(get_prop "$work/on/product/etc/build.prop" persist.em.high_flush_level)" = 3
 check "added vendor prop not written to product" bash -c "! grep -q '^ro.vendor.audio.game.effect=' '$work/on/product/etc/build.prop'"
 check "added product prop not written to vendor" bash -c "! grep -q '^persist.miui.density_v2=' '$work/on/base/vendor/build.prop'"
-check "applied count logged" grep -q 'extra props: 228 applied' "$work/on.out"
+check "applied count logged" grep -q 'extra props: 229 applied' "$work/on.out"
 check "deduplicated count not raw" bash -c "! grep -q 'extra props: 236 applied' '$work/on.out'"
 check "Extra Prop behavior logged" grep -q 'Extra Prop applied (base + attached build.prop/system.prop lists)' "$work/on.out"
 check "system.prop audio vendor prop applied" test "$(get_prop "$work/on/base/vendor/build.prop" persist.vendor.audio.hifi)" = true
@@ -252,7 +254,8 @@ for k in debug.sf.hw debug.egl.hw debug.hwui.use_hint_manager debug.hwui.render_
          debug.hwui.force_hw_accel debug.hwui.render_thread persist.sys.hdr_enabled \
          ro.vendor.display.hdr.enabled persist.sys.background_blur_supported \
          persist.vendor.audio.safe.volume ro.config.nocheckin dalvik.vm.checkjni \
-         ro.com.google.ime.theme_id debug.sqlite.wal.syncmode debug.sqlite.journalmode; do
+         ro.com.google.ime.theme_id debug.sqlite.wal.syncmode debug.sqlite.journalmode \
+         ro.hwui.use_vulkan; do
     check "excluded prop absent: $k" bash -c "! grep -qE '^${k//./\\.}=' '$work/on/product/etc/build.prop' '$work/on/system/system/build.prop' '$work/on/base/vendor/build.prop' '$work/on/base/odm/etc/build.prop'"
 done
 
@@ -264,7 +267,7 @@ check "no vendor build.prop: warns" grep -q 'does not exist' "$work/nov.out"
 check "no vendor build.prop: product prop still applied" test "$(get_prop "$work/nov/product/etc/build.prop" sys.haptic.media)" = true
 check "no vendor build.prop: vendor prop skipped" bash -c "! grep -q 'vendor.audio.offload.buffer.size.kb' '$work/nov/product/etc/build.prop'"
 
-# F: all is a compatibility alias for true and applies the same 228 props
+# F: all is a compatibility alias for true and applies the same 229 props
 make_tree "$work/all"
 P_FS="$work/all" B_FS="$work/all/base" EXTRA_PROPS=all extra_props >"$work/all.out" 2>&1
 ap="$work/all/product/etc/build.prop"; av="$work/all/base/vendor/build.prop"
@@ -272,7 +275,7 @@ check "all: compatibility alias logs deprecation" grep -q 'EXTRA_PROPS=all is de
 check "all: original prop applied" test "$(get_prop "$ap" ro.miui.affinity.sfui)" = 4-7
 check "all: vendor original prop applied" test "$(get_prop "$av" vendor.mm.enable.qcom_parser)" = 16776951
 check "all: added prop applied" test "$(get_prop "$ap" persist.miui.density_v2)" = 440
-check "all: count is 228" grep -q 'extra props: 228 applied' "$work/all.out"
+check "all: count is 229" grep -q 'extra props: 229 applied' "$work/all.out"
 check "all: count is not 255" bash -c "! grep -q 'extra props: 255 applied' '$work/all.out'"
 check "all: SurfaceFlinger addition not applied" bash -c "! grep -q '^debug.sf.hw=' '$ap'"
 check "all: HDR addition not applied" bash -c "! grep -q '^ro.surface_flinger.has_HDR_display=' '$ap'"
@@ -282,7 +285,9 @@ check "all: absolute-volume addition not applied" bash -c "! grep -q '^persist.b
 check "all: USB config addition not applied" bash -c "! grep -q '^persist.sys.usb.config=' '$ap'"
 check "all: checkjni addition not applied" bash -c "! grep -q '^dalvik.vm.checkjni=' '$ap'"
 check "all: vendor video box addition not applied" bash -c "! grep -q '^ro.vendor.video_box.version=' '$av'"
-check "all: SkiaGL renderer not applied" bash -c "! grep -q '^debug.hwui.renderer=' '$ap'"
+check "all: SkiaGL renderer applied" test "$(get_prop "$ap" debug.hwui.renderer)" = skiagl
+check "all: SkiaGL backend applied" test "$(get_prop "$ap" debug.renderengine.backend)" = skiaglthreaded
+check "all: Vulkan UI renderer removed" bash -c "! grep -q '^ro.hwui.use_vulkan=' '$ap'"
 check "all: logging prop absent" bash -c "! grep -q '^ro.miui.log_level=' '$ap'"
 check "all: offline log prop applied" test "$(get_prop "$ap" persist.sys.offlinelog.logcat)" = false
 check "all: profiler prop absent" bash -c "! grep -q '^profiler.force_disable_ulog=' '$ap'"

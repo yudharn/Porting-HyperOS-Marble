@@ -746,11 +746,12 @@ material_props() {
 # requested for extra_props (density, millet, logging, marble memory/power/
 # radio, dex2oat, NFC, audio and misc props), plus the requested system.prop
 # audio and Bluetooth list.
-# Duplicate keys use the last value from the requested lists. The SkiaGL render
-# props and runtime device tweaks (thermal sconfig=0, mq-deadline I/O
-# scheduler, package disable) are not applied/disabled.
+# Duplicate keys use the last value from the requested lists. The Vulkan UI
+# render prop (ro.hwui.use_vulkan) is removed and replaced by the SkiaGL render
+# props; runtime device tweaks (thermal sconfig=0, mq-deadline I/O scheduler,
+# package disable) are not applied/disabled.
 # Off by default; EXTRA_PROPS=true (or the workflow input extra_props) applies
-# the 228 props. EXTRA_PROPS=all is accepted as an alias for true for
+# the 229 props. EXTRA_PROPS=all is accepted as an alias for true for
 # compatibility.
 extra_props() {
     local mode=${EXTRA_PROPS,,} pp="$P_FS/product/etc/build.prop"
@@ -936,8 +937,9 @@ extra_props() {
         "ro.miui.surfaceflinger_affinity=4-7"
         # hide PWM switch
         "ro.display.enable_pwm_switch=false"
-        # lockscreen blur fix
-        "ro.hwui.use_vulkan=true"
+        # SkiaGL renderer
+        "debug.hwui.renderer=skiagl"
+        "debug.renderengine.backend=skiaglthreaded"
         # iorapd
         "persist.iorapd.log.verbose=false"
         "persist.sys.stability.PrereadEnable=false"
@@ -1048,7 +1050,7 @@ extra_props() {
         n=$((n + 1))
     done
     ok "extra props: $n applied (EXTRA_PROPS=$EXTRA_PROPS)"
-    log "extra props: Extra Prop applied (base + attached build.prop/system.prop lists); SkiaGL render props and runtime device tweaks are excluded"
+    log "extra props: Extra Prop applied (base + attached build.prop/system.prop lists); runtime device tweaks are excluded"
 }
 
 # ------------------------------------------------------------------ AI key entry (issue #6)
