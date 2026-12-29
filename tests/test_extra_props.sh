@@ -2,7 +2,7 @@
 # Regression test for extra_props (port_extras.sh).
 #
 # Issue #9: optional extra build.prop tweaks. EXTRA_PROPS defaults to off;
-# true applies 153 Extra Prop props: the 42 base props plus the 111 additional
+# true applies 151 Extra Prop props: the 42 base props plus the 109 additional
 # props from the requested attached build.prop list (after
 # last-value-wins deduplication). SkiaGL render props and runtime device tweaks
 # are not applied; EXTRA_PROPS=all is kept as a compatibility alias for true.
@@ -69,7 +69,7 @@ added_pp_props=(
     persist.sys.offlinelog.logcatkernel ro.logdumpd.enabled ro.lmk.debug ro.kernel.android.checkjni
     ro.kernel.checkjni sys.miui.ndcd persist.logd.limit persist.logd.size persist.logd.size.crash
     persist.logd.size.radio persist.logd.size.system persist.mm.enable.prefetch log.tag.stats_log ro.logd.size
-    ro.logd.size.stats debug.sqlite.wal.syncmode debug.sqlite.journalmode
+    ro.logd.size.stats
     persist.sys.debug.enable_scout_memory_monitor persist.sys.debug.enable_scout_memory_resume
     persist.sys.debug.scout_memory_disable_kgsl persist.sys.scout_dumpbysocket persist.sys.scout_binder_gki
     persist.sys.device_config_gki persist.sys.mmms.lowmem.wmark.boost.factor persist.sys.mms.compact_enable
@@ -97,7 +97,7 @@ added_pp_props=(
 )
 added_pp_vals=(
     "440" "440" "true" "true" "true" "true" "true" "30" "false" "false" "false" "0" "false" "0" "0" "off"
-    "OFF" "65536" "1M" "1M" "1M" "false" "OFF" "64K" "64K" "OFF" "OFF" "true" "true" "true" "true" "true"
+    "OFF" "65536" "1M" "1M" "1M" "false" "OFF" "64K" "64K" "true" "true" "true" "true" "true"
     "true" "1" "true" "true" "true" "true" "true" "96" "8960" "2" "true" "1" "1" "3.0" "20000" "12000" "8000"
     "30" "5" "4" "3" "true" "on" "true" "true" "1" "true" "true" "1" "true" "268435456" "4" "true" "300000"
     "true" "true" "force_off" "false" "true" "false" "false" "false" "false" "1000" "true" "171520" "171520"
@@ -137,7 +137,7 @@ P_FS="$work/no" B_FS="$work/no/base" EXTRA_PROPS=bogus extra_props >"$work/bogus
 check "unknown value: warns and stays off" grep -q 'unknown (off|true)' "$work/bogus.out"
 check "unknown value: product untouched" cmp -s "$work/no.before.product" "$work/no/product/etc/build.prop"
 
-# C: true -> the 153 props land in their partitions, conflicts on kept keys corrected
+# C: true -> the 151 props land in their partitions, conflicts on kept keys corrected
 make_tree "$work/on"
 P_FS="$work/on" B_FS="$work/on/base" EXTRA_PROPS=true extra_props >"$work/on.out" 2>&1
 i=0
@@ -188,7 +188,7 @@ check "duplicate flush levels use last value (medium)" test "$(get_prop "$work/o
 check "duplicate flush levels use last value (high)" test "$(get_prop "$work/on/product/etc/build.prop" persist.em.high_flush_level)" = 3
 check "added vendor prop not written to product" bash -c "! grep -q '^ro.vendor.audio.game.effect=' '$work/on/product/etc/build.prop'"
 check "added product prop not written to vendor" bash -c "! grep -q '^persist.miui.density_v2=' '$work/on/base/vendor/build.prop'"
-check "applied count logged" grep -q 'extra props: 153 applied' "$work/on.out"
+check "applied count logged" grep -q 'extra props: 151 applied' "$work/on.out"
 check "deduplicated count not raw" bash -c "! grep -q 'extra props: 172 applied' '$work/on.out'"
 check "Extra Prop behavior logged" grep -q 'Extra Prop applied (base + attached list)' "$work/on.out"
 
@@ -212,7 +212,7 @@ for k in debug.sf.hw debug.egl.hw debug.hwui.use_hint_manager debug.hwui.render_
          debug.hwui.force_hw_accel debug.hwui.render_thread persist.sys.hdr_enabled \
          ro.vendor.display.hdr.enabled persist.sys.background_blur_supported \
          persist.vendor.audio.safe.volume ro.config.nocheckin dalvik.vm.checkjni \
-         ro.com.google.ime.theme_id; do
+         ro.com.google.ime.theme_id debug.sqlite.wal.syncmode debug.sqlite.journalmode; do
     check "excluded prop absent: $k" bash -c "! grep -qE '^${k//./\\.}=' '$work/on/product/etc/build.prop' '$work/on/system/system/build.prop' '$work/on/base/vendor/build.prop' '$work/on/base/odm/etc/build.prop'"
 done
 
@@ -224,7 +224,7 @@ check "no vendor build.prop: warns" grep -q 'does not exist' "$work/nov.out"
 check "no vendor build.prop: product prop still applied" test "$(get_prop "$work/nov/product/etc/build.prop" sys.haptic.media)" = true
 check "no vendor build.prop: vendor prop skipped" bash -c "! grep -q 'vendor.audio.offload.buffer.size.kb' '$work/nov/product/etc/build.prop'"
 
-# F: all is a compatibility alias for true and applies the same 153 props
+# F: all is a compatibility alias for true and applies the same 151 props
 make_tree "$work/all"
 P_FS="$work/all" B_FS="$work/all/base" EXTRA_PROPS=all extra_props >"$work/all.out" 2>&1
 ap="$work/all/product/etc/build.prop"; av="$work/all/base/vendor/build.prop"
@@ -232,7 +232,7 @@ check "all: compatibility alias logs deprecation" grep -q 'EXTRA_PROPS=all is de
 check "all: original prop applied" test "$(get_prop "$ap" ro.miui.affinity.sfui)" = 4-7
 check "all: vendor original prop applied" test "$(get_prop "$av" vendor.mm.enable.qcom_parser)" = 16776951
 check "all: added prop applied" test "$(get_prop "$ap" persist.miui.density_v2)" = 440
-check "all: count is 153" grep -q 'extra props: 153 applied' "$work/all.out"
+check "all: count is 151" grep -q 'extra props: 151 applied' "$work/all.out"
 check "all: count is not 255" bash -c "! grep -q 'extra props: 255 applied' '$work/all.out'"
 check "all: SurfaceFlinger addition not applied" bash -c "! grep -q '^debug.sf.hw=' '$ap'"
 check "all: HDR addition not applied" bash -c "! grep -q '^ro.surface_flinger.has_HDR_display=' '$ap'"

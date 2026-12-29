@@ -847,8 +847,6 @@ extra_props() {
         "log.tag.stats_log=OFF"
         "ro.logd.size=64K"
         "ro.logd.size.stats=64K"
-        "debug.sqlite.wal.syncmode=OFF"
-        "debug.sqlite.journalmode=OFF"
         # marble port memory / power / radio props
         "persist.sys.debug.enable_scout_memory_monitor=true"
         "persist.sys.debug.enable_scout_memory_resume=true"
