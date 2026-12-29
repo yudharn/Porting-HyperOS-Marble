@@ -112,7 +112,8 @@ EOF
 cp "$work/g/mi_ext/product/etc/cust_features/device_features.xml" "$work/g.before"
 P_FS="$work/g" AI_KEY_FIX=auto hide_ai_key >"$work/g.out" 2>&1
 check "other type: file left unchanged" cmp -s "$work/g.before" "$work/g/mi_ext/product/etc/cust_features/device_features.xml"
-check "other type: warns instead of claiming success" grep -q 'still does not set input_shortcut_support_ai_key=false' "$work/g.out"
+check "other type: reports instead of claiming success" grep -q 'still does not set input_shortcut_support_ai_key=false' "$work/g.out"
+check "other type: no warning annotation" bash -c "! grep -q '^WARN' '$work/g.out'"
 check "other type: no ok line for that file" bash -c "! grep -q '^OK ai key' '$work/g.out'"
 
 exit "$fail"

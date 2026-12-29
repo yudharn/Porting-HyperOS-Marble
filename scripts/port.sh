@@ -6,6 +6,8 @@
 #  (marble ROM, e.g. xiaomi.eu), system/system_ext/product/mi_ext from the PORT (donor).
 #  Output: recovery flashable zip (META-INF/ + images/), for OrangeFox/TWRP.
 #  INSTALLER=base: META-INF from the base zip; super = single images/super.img (SUPER_SINGLE=false: .0..N like the base).
+#  INSTALLER=shell: generated shell update-binary, English messages, Yudharn
+#  branding, bin/zstd + super.img.zst (zst) at the zip root; flash only.
 #
 #  Every partition can be EXT4 via EXT4_PARTITIONS (including product, mi_ext,
 #  vendor_dlkm). RW_MOUNT=true builds them writable (no shared blocks, free space)
@@ -49,8 +51,8 @@ LINKER_CHECK=${LINKER_CHECK:-true}         # report vendor/odm ELF linker depend
 VINTF_COMPAT=${VINTF_COMPAT:-true}         # vendor FCM level unknown to the donor framework -> copy the matrix from the base system
 PROP_MERGE=${PROP_MERGE:-true}             # copy device-specific props from the base product/etc/build.prop
 OVERLAY_FIX=${OVERLAY_FIX:-true}           # drop donor-specific overlays, copy marble-specific overlays
-INSTALLER=${INSTALLER:-auto}                # auto | base (META-INF from the base ROM, e.g. xiaomi.eu) | ours
-RECOVERY_SUPER=${RECOVERY_SUPER:-raw}      # INSTALLER=ours only: raw = images/super.img | zst = images/super.img.zst
+INSTALLER=${INSTALLER:-shell}              # auto | base (META-INF from the base ROM, e.g. xiaomi.eu) | ours | shell (generated shell installer)
+RECOVERY_SUPER=${RECOVERY_SUPER:-zst}      # generated installers: raw = images/super.img | zst = compressed (shell: root super.img.zst + bin/zstd; ours: images/super.img.zst + META-INF/zstd)
 SUPER_SINGLE=${SUPER_SINGLE:-true}         # INSTALLER=base: true = single images/super.img (raw) | false = super.img.0..N like the base zip
 RECOVERY_IMG=${RECOVERY_IMG:-}              # optional: URL/path of a custom recovery.img (OrangeFox etc.)
 BOOT_IMG=${BOOT_IMG:-}                      # optional: boot.img URL/path, "true"/"bundled" = the Melt-Rebase release URL. false/empty = base boot.img
@@ -77,12 +79,14 @@ IORAPD=${IORAPD:-auto}                      # persist.sys.stability.PrereadEnabl
 SHARED_LIB_FIX=${SHARED_LIB_FIX:-auto}      # A17 strict multiArch check: auto = legacy <library> mapping for 64-bit-only shared-library APKs | true | false
 HW_CODEC_STOCK_VARIANT=${HW_CODEC_STOCK_VARIANT-}   # stock codec XML suffix to copy new variants from; empty = auto (marble: _ukee, the device's runtime variant)
 HW_CODEC_FIX=${HW_CODEC_FIX:-true}         # HWCodecFix v1.7: rank hardware codecs + create the vendor codec XML variant(s) the donor properties request
+DISPLAY_FRAME_UNLOCK=${DISPLAY_FRAME_UNLOCK:-true}   # true (default) = pin SurfaceFlinger timers at 120 Hz (false = off; smoother, more battery)
 EXTRACT_EROFS=${EXTRACT_EROFS:-}           # optional: a newer extract.erofs (tried first)
 WORK=${WORK:-$PWD/work}
 OUT=${OUT:-$PWD/out}
 
 FIXED_TS=1230768000
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+VNDK_FALLBACK_DIR=${VNDK_FALLBACK_DIR:-$SCRIPT_DIR/../prebuilts/vndk}  # prebuilt com.android.vndk.vNN APEXes when the base lacks one
 DEVICE_FILES_DIR=${DEVICE_FILES_DIR:-$SCRIPT_DIR/../devices/$TARGET_DEVICE}
 DEBLOAT_PACKAGES_FILE=${DEBLOAT_PACKAGES_FILE:-$SCRIPT_DIR/../debloat_packages.txt}
 BIN="$TOOLS_DIR/bin/Linux/x86_64"
@@ -215,6 +219,22 @@ unpack_rom() {
 
 env_get() { # file KEY -> value (from the lp_tool.py output)
     sed -n "s/^$2=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$1" | tail -n1
+}
+
+# Partitions to unpack from the donor: PORT_PARTITIONS plus the donor
+# vendor/odm images, which hw_codec_fix needs to read the donor's original
+# codec XML variant names and binary strings. They are not ported unless they
+# are in PORT_PARTITIONS and are removed after hw_codec_fix has run.
+donor_unpack_partitions() {
+    local parts=${PORT_PARTITIONS// /,} p
+    if is_true "$HW_CODEC_FIX"; then
+        for p in vendor odm; do
+            if ! in_list "$p" "$PORT_PARTITIONS" && [[ ,$parts, != *,$p,* ]]; then
+                parts+="${parts:+,}$p"
+            fi
+        done
+    fi
+    printf '%s\n' "$parts"
 }
 
 load_base_env() { # load base info (super/payload/anti) into globals
@@ -626,6 +646,15 @@ check_vintf() {
 }
 
 # ------------------------------------------------------------------ VNDK / linker
+# prebuilt VNDK APEX fallback: the base ROM is the preferred source, this only
+# helps when the base does not ship the version the vendor links against.
+vndk_find_fallback() { # ver -> path
+    local ver=$1
+    [[ -d ${VNDK_FALLBACK_DIR:-} ]] || return 0
+    find "$VNDK_FALLBACK_DIR" -maxdepth 1 -type f \
+        -name "com.android.vndk.v$ver.*apex" | sort | head -n1
+}
+
 # older vendors (ro.vndk.version <= 34) link VNDK libraries from the com.android.vndk.vNN APEX
 # in system_ext/system. New Android no longer ships it -> take it from the base ROM.
 vndk_compat() {
@@ -648,13 +677,21 @@ vndk_compat() {
         fi
     done
     found=$(find "$tmp" -type f -name "com.android.vndk.v$ver.*apex" | head -n1)
+    local from=base
     if [[ -z $found ]]; then
-        warn "VNDK: com.android.vndk.v$ver is not in the base ROM either -> very likely a bootloop / dead HAL"
+        found=$(vndk_find_fallback "$ver")
+        from="prebuilt fallback"
+        if [[ -n $found ]]; then
+            log "VNDK: com.android.vndk.v$ver not in the base, using the prebuilt $(basename "$found")"
+        fi
+    fi
+    if [[ -z $found ]]; then
+        warn "VNDK: com.android.vndk.v$ver is not in the base ROM or $VNDK_FALLBACK_DIR -> very likely a bootloop / dead HAL"
         rm -rf "$tmp"; return 0
     fi
     apexd="$P_FS/system_ext/apex"; mkdir -p "$apexd"
     cp -f "$found" "$apexd/"; chmod 0644 "$apexd/$(basename "$found")"
-    ok "VNDK: $(basename "$found") ($(( $(stat -c%s "$found") / 1048576 )) MB) copied from the base into system_ext/apex"
+    ok "VNDK: $(basename "$found") ($(( $(stat -c%s "$found") / 1048576 )) MB) copied from the $from into system_ext/apex"
     rm -rf "$tmp"
     vndk_declare "$ver"
 }
@@ -1174,6 +1211,8 @@ patch_props() {
     dens2=$(get_prop "$B_FS/vendor/build.prop" ro.sf.lcd_density)
     if [[ -n $dens ]]; then set_prop "$pp" persist.miui.density_v2 "$dens"; fi
     if [[ -n $dens2 ]]; then set_prop "$pp" ro.sf.lcd_density "$dens2"; fi
+    # marble has fixed internal storage: never turn it into adoptable storage
+    set_prop "$pp" persist.sys.adoptable force_off
 
     if is_true "$DEBUG_ADB"; then
         local sp="$P_FS/system/system/build.prop"
@@ -1563,7 +1602,7 @@ add_gboard() {
     pkg=$(python3 "$SCRIPT_DIR/apk_index.py" --apk "$src")
     [[ -n $pkg ]] || die "GBOARD_APK is not a valid APK (AndroidManifest unreadable)"
     if [[ $pkg != "$GBOARD_PACKAGE" ]]; then
-        warn "Gboard: APK package '$pkg', not $GBOARD_PACKAGE (installing anyway)"
+        log "Gboard: APK package '$pkg', not $GBOARD_PACKAGE (installing anyway)"
     fi
     GBOARD_PKG_REAL=$pkg
     # drop any other copy of this package so PackageManager sees a single Gboard
@@ -1798,6 +1837,84 @@ hw_codec_fix() {
     ok "hw-codec: hardware decoders ranked first and codec XML variant(s) ready"
 }
 
+# ------------------------------------------------------------------ native marble tools
+# Optional tools copied into tools/: they need
+# an Android NDK toolchain, plus Rust and 7z for the Bluetooth bridge.
+# auto = run when the toolchain is available, true = require it, false = skip.
+NATIVE_MARBLE_TOOLS=${NATIVE_MARBLE_TOOLS:-auto}
+
+native_marble_tools_mode() { # -> 0 = enabled or auto, 1 = disabled; dies on an invalid value
+    case ${NATIVE_MARBLE_TOOLS,,} in
+        false|0|no|off) return 1 ;;
+        auto|true|1|yes) return 0 ;;
+        *) die "NATIVE_MARBLE_TOOLS=${NATIVE_MARBLE_TOOLS} is invalid (auto, true or false)" ;;
+    esac
+}
+
+# Bluetooth Audio AIDL bridge (A17 framework -> legacy HIDL backend), including
+# the LHDC v5 companion, the stale-port audio HAL and the audio policy patch.
+# Builds from tools/bluetooth_audio_aidl_bridge/rom_integration.
+bluetooth_audio_fix() {
+    local logf="$WORK/bluetooth_audio.log" line cargo seven
+    native_marble_tools_mode || { log "bt-audio: skipped (NATIVE_MARBLE_TOOLS=$NATIVE_MARBLE_TOOLS)"; return 0; }
+    if [[ ! -f $P_FS/system/system/apex/com.android.bt.apex ]]; then
+        log "bt-audio: the donor has no system/apex/com.android.bt.apex, skipped"; return 0
+    fi
+    if [[ ! -f $B_FS/vendor/etc/audio/sku_ukee_qssi/audio_policy_configuration.xml ]]; then
+        log "bt-audio: the marble vendor has no sku_ukee_qssi audio policy, skipped"; return 0
+    fi
+    if [[ -z ${ANDROID_NDK:-} || ! -d ${ANDROID_NDK:-} ]]; then
+        if is_true "$NATIVE_MARBLE_TOOLS"; then die "bt-audio: ANDROID_NDK is required (NATIVE_MARBLE_TOOLS=true)"; fi
+        log "bt-audio: skipped (ANDROID_NDK not set)"; return 0
+    fi
+    cargo=$(command -v "${CARGO:-cargo}" 2>/dev/null || true)
+    if [[ -n ${SEVEN_ZIP:-} ]]; then
+        seven=$(command -v "$SEVEN_ZIP" 2>/dev/null || true)
+    else
+        seven=$(command -v 7zz 2>/dev/null || command -v 7z 2>/dev/null || true)
+    fi
+    if [[ -z $cargo || -z $seven ]]; then
+        if is_true "$NATIVE_MARBLE_TOOLS"; then
+            die "bt-audio: cargo and 7z are required (cargo=${cargo:-missing} 7z=${seven:-missing})"
+        fi
+        log "bt-audio: skipped (cargo/7z not available)"; return 0
+    fi
+    if ! bash "$SCRIPT_DIR/../tools/bluetooth_audio_aidl_bridge/rom_integration/build_and_install.sh" \
+            "$ANDROID_NDK" "$cargo" "$seven" "$B_FS" "$P_FS/system/system" "$P_FS/config" \
+            "$TARGET_DEVICE" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "bt-audio: Bluetooth Audio AIDL bridge install failed (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "bt-audio: $line"; done < "$logf"
+    ok "bt-audio: Bluetooth Audio AIDL bridge installed"
+}
+
+# Dolby AC-4 OMX compatibility: keep the marble vendor decoder usable on the
+# newer framework. Builds from tools/ac4_compat.
+ac4_compat_fix() {
+    local logf="$WORK/ac4_compat.log" line sdk
+    native_marble_tools_mode || { log "ac4: skipped (NATIVE_MARBLE_TOOLS=$NATIVE_MARBLE_TOOLS)"; return 0; }
+    if [[ ! -f $B_FS/vendor/lib/libstagefright_soft_ac4dec.so ]]; then
+        log "ac4: the marble vendor has no AC-4 decoder, skipped"; return 0
+    fi
+    if [[ -z ${ANDROID_NDK:-} || ! -d ${ANDROID_NDK:-} ]]; then
+        if is_true "$NATIVE_MARBLE_TOOLS"; then die "ac4: ANDROID_NDK is required (NATIVE_MARBLE_TOOLS=true)"; fi
+        log "ac4: skipped (ANDROID_NDK not set)"; return 0
+    fi
+    sdk=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
+    if [[ ! $sdk =~ ^[0-9]+$ ]]; then
+        if is_true "$NATIVE_MARBLE_TOOLS"; then die "ac4: cannot read the donor SDK from system/system/build.prop"; fi
+        log "ac4: skipped (donor SDK unknown)"; return 0
+    fi
+    if ! bash "$SCRIPT_DIR/../tools/ac4_compat/build.sh" \
+            "$ANDROID_NDK" "$B_FS/vendor" "$sdk" "$TARGET_DEVICE" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "ac4: AC-4 compatibility install failed (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "ac4: $line"; done < "$logf"
+    ok "ac4: Dolby AC-4 decoder kept with the compatibility wrapper"
+}
+
 # Label the marble IR AIDL bridge (devices/marble/vendor): the stock vendor
 # policy already allows hal_ir_default to register hal_ir_service and use
 # /dev/ir_spi, so only the vendor fs_config/file_contexts entries are needed;
@@ -1828,6 +1945,108 @@ micharge_bridge_fix() {
     ok "micharge-bridge: vendor AIDL IMiCharge/default service included"
 }
 
+# Label the bundled vendor libraries (devices/marble/vendor/lib64, e.g. the
+# libvideoservice*.so files) copied by
+# apply_device_files; see scripts/vendor_lib_fix.py.
+vendor_lib_fix() {
+    local logf="$WORK/vendor_lib.log" line
+    if ! python3 "$SCRIPT_DIR/vendor_lib_fix.py" "$B_FS" "$DEVICE_FILES_DIR" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "vendor-lib: cannot label the bundled vendor libraries (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "vendor-lib: bundled vendor libraries labeled (same_process_hal_file)"
+}
+
+# Remove the marble runtime tweak scripts/rc (devices/marble/vendor/etc) that
+# apply_device_files copies into the base vendor tree. Runtime device tweaks
+# (thermal sconfig=0, mq-deadline, package disable) are disabled even when
+# EXTRA_PROPS is enabled, so init never loads an unlabeled service and the
+# vendor policy/SELinux tree never gets the marble_tweaks domain.
+marble_tweaks_fix() {
+    rm -f "$B_FS/vendor/etc/init/marble-tweaks.rc" \
+          "$B_FS/vendor/etc/marble-tweaks.sh" \
+          "$B_FS/vendor/etc/marble-tweaks-pm.sh"
+    log "marble-tweaks: skipped (runtime device tweaks are disabled for extra props; EXTRA_PROPS=${EXTRA_PROPS:-off}; thermal sconfig, I/O scheduler and package disable are not included)"
+}
+
+GPU_DRIVER=${GPU_DRIVER:-true}   # true = overlay the bundled Adreno driver, false = keep the base one
+# Copy the bundled Adreno GPU driver (devices/marble/gpu_driver/vendor) over the
+# base vendor tree, then label its files and append them to the runtime
+# vendor_file_contexts. See
+# scripts/gpu_driver_fix.py.
+gpu_driver_fix() {
+    local mode=${GPU_DRIVER,,} src="$DEVICE_FILES_DIR/gpu_driver" logf="$WORK/gpu_driver.log" line f n=0
+    case $mode in
+        false|0|no|off) log "gpu-driver: disabled (GPU_DRIVER=$GPU_DRIVER)"; return 0 ;;
+        true|1|yes|on|"") ;;
+        *) warn "gpu-driver: GPU_DRIVER '$GPU_DRIVER' unknown (true|false), keeping the base driver"; return 0 ;;
+    esac
+    if [[ ! -d $src/vendor ]]; then log "gpu-driver: no driver files in $src/vendor, skipped"; return 0; fi
+    if [[ ! -d $B_FS/vendor ]]; then warn "gpu-driver: vendor not extracted, skipped"; return 0; fi
+    while IFS= read -r -d '' f; do
+        mkdir -p "$B_FS/vendor/$(dirname "$f")"
+        cp -f "$src/vendor/$f" "$B_FS/vendor/$f"
+        n=$((n + 1))
+    done < <(cd "$src/vendor" && find . -type f -print0)
+    if ! python3 "$SCRIPT_DIR/gpu_driver_fix.py" "$B_FS" "$src" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "gpu-driver: cannot label the vendor tree (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "gpu-driver: Adreno GPU driver applied ($n files)"
+}
+
+# 1000NitsUnlock marble panel fix (devices/marble/vendor/etc): the module's
+# two mdss_dsi XMLs are copied over the base vendor tree by apply_device_files;
+# this verifies the modded brightness values and labels both files. See
+# scripts/nits_unlock_fix.py.
+nits_unlock_fix() {
+    local f logf="$WORK/nits_unlock.log" line
+    for f in "$DEVICE_FILES_DIR/vendor/etc/mdss_dsi_m16t_36_02_0a_dsc_vid_mi.xml" \
+             "$DEVICE_FILES_DIR/vendor/etc/mdss_dsi_m16t_36_0d_0b_dsc_vid_mi.xml"; do
+        if [[ ! -f $f ]]; then
+            log "nits-unlock: $(basename "$f") missing, skipped"
+            return 0
+        fi
+    done
+    if ! python3 "$SCRIPT_DIR/nits_unlock_fix.py" "$B_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "nits-unlock: cannot apply/label the marble panel XMLs (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "nits-unlock: 1000NitsUnlock marble panel XMLs installed"
+}
+
+# GPU stability: disable KGSL preemption in the
+# vendor post-boot script and allow graphicsengine to read the hwservicemanager
+# property (Vulkan pipeline cache). The frame-limit props are written when
+# DISPLAY_FRAME_UNLOCK is true (default); see scripts/gpu_stability_fix.py.
+gpu_stability_fix() {
+    local logf="$WORK/gpu_stability.log" line extra=()
+    if is_true "$DISPLAY_FRAME_UNLOCK"; then extra+=(--display-unlock); fi
+    if ! python3 "$SCRIPT_DIR/gpu_stability_fix.py" "$B_FS" "$P_FS" "${extra[@]}" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "gpu-fix: cannot patch the GPU stability settings (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "gpu-fix: KGSL preemption disabled and Vulkan property rule applied"
+}
+
+# Marble parity: keep MGLRU, remove the duplicate
+# swapon_all, add the TurboSched property rules and refresh the system_ext
+# sepolicy hash. Runs after gpu_stability_fix so the hash includes its rule.
+# See scripts/marble_parity_fix.py.
+marble_parity_fix() {
+    local logf="$WORK/marble_parity.log" line
+    if ! python3 "$SCRIPT_DIR/marble_parity_fix.py" "$B_FS" "$P_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "parity-fix: cannot apply the MGLRU/swapon/TurboSched parity fixes (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "parity-fix: MGLRU kept, swapon_all disabled, TurboSched rules + sepolicy hash updated"
+}
+
 # A17 donor: GMS runs in its own gmscore_app domain, which the base vendor
 # policy omits from vendor_hal_qspmhal_client (only dontaudit rules exist).
 # libadreno_app_profiles.so cannot find the stock HIDL QSPM HAL in that domain
@@ -1840,6 +2059,39 @@ qspm_fix() {
     fi
     while IFS= read -r line; do log "$line"; done < "$logf"
     ok "qspm-fix: gmscore_app allowed to use HIDL vendor_hal_qspmhal"
+}
+
+# A17 donor: HyperOSCustFeatureResolve lives in system_server and is labelled
+# hyperos_cust_feature_resolve_service in system_ext, but the donor policy only
+# grants find to untrusted_app_all. Platform/vendor app domains get SELinux
+# find denials and an NPE fallback on every call. Only domains declared in the
+# base/port policy CIL are patched so a different donor cannot make the policy
+# fail to compile; see scripts/cust_feature_resolve_fix.py.
+cust_feature_resolve_fix() {
+    local logf="$WORK/cust_feature_resolve_fix.log" line
+    if ! python3 "$SCRIPT_DIR/cust_feature_resolve_fix.py" "$B_FS" "$P_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "cust-feature-fix: cannot patch system_ext sepolicy (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    if grep -q 'skipped' "$logf"; then
+        warn "cust-feature-fix: skipped (see log); app domains may still fall back on HyperOSCustFeatureResolve"
+        return 0
+    fi
+    ok "cust-feature-fix: platform/vendor app domains allowed to find HyperOSCustFeatureResolve"
+}
+
+# The donor FOD props describe the donor's fingerprint sensor. Drop them
+# from the ported donor build.props so marble's stock vendor settings win; see
+# scripts/fod_prop_cleanup.py.
+fod_prop_cleanup() {
+    local logf="$WORK/fod_prop_cleanup.log" line
+    if ! python3 "$SCRIPT_DIR/fod_prop_cleanup.py" "$P_FS" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        die "fod-prop: cannot clean donor FOD properties (do not flash this build)"
+    fi
+    while IFS= read -r line; do log "$line"; done < "$logf"
+    ok "fod-prop: donor FOD properties cleaned"
 }
 
 # ------------------------------------------------------------------ patch: vendor
@@ -2103,11 +2355,13 @@ boot_compat() { # base.img custom.img
 }
 
 # ------------------------------------------------------------------ installer base (xiaomi.eu)
-installer_mode() { # -> base | ours
+installer_mode() { # -> base | ours | shell
     case $INSTALLER in
         base) [[ -d $WORK/base_META-INF ]] || die "INSTALLER=base but the base ROM has no META-INF"; echo base ;;
         ours) echo ours ;;
-        *)    if [[ -d $WORK/base_META-INF ]]; then echo base; else echo ours; fi ;;
+        shell) echo shell ;;
+        auto) if [[ -d $WORK/base_META-INF ]]; then echo base; else echo ours; fi ;;
+        *) die "INSTALLER must be auto, base, ours or shell, not '$INSTALLER'" ;;
     esac
 }
 
@@ -2225,8 +2479,19 @@ PY
     done
 }
 
-# guarantee: META-INF only flashes. Format / wipe / data-wipe commands are neutralized,
-# the build fails if any remain.
+# drop recovery.img from the package when RECOVERY_IMG is empty (keep phone recovery)
+drop_recovery_when_unset() { # pkg
+    local pkg=$1
+    if [[ -z $RECOVERY_IMG ]]; then
+        rm -f "$pkg/images/recovery.img"
+        log "recovery.img not included (the phone recovery is not overwritten)"
+    fi
+}
+
+# guarantee: META-INF only flashes and clears the standard app/dalvik cache dirs.
+# Any other format / wipe / data / internal-storage wipe and bootloader lock/unlock
+# command is neutralized; only the exact safe cache cleanup line is allowed.
+# The build fails if any unsafe commands remain.
 installer_no_wipe() { # pkg
     local pkg=$1 res fixed left line
     python3 "$SCRIPT_DIR/installer_sanitize.py" "$pkg/META-INF" > "$WORK/installer_sanitize.log"
@@ -2235,12 +2500,12 @@ installer_no_wipe() { # pkg
     done < "$WORK/installer_sanitize.log"
     res=$(sed -n 's/^RESULT //p' "$WORK/installer_sanitize.log" | tail -n1)
     fixed=${res%% *}; left=${res##* }
-    if [[ ! ${fixed:-x} =~ ^[0-9]+$ || ! ${left:-x} =~ ^[0-9]+$ ]]; then die "installer: data-wipe check failed to run"; fi
-    if (( left > 0 )); then die "installer: $left data wipe/format commands remain in META-INF (see LEFT above)"; fi
+    if [[ ! ${fixed:-x} =~ ^[0-9]+$ || ! ${left:-x} =~ ^[0-9]+$ ]]; then die "installer: safety check failed to run"; fi
+    if (( left > 0 )); then die "installer: $left unsafe data-wipe/format/bootloader-lock commands remain in META-INF (see LEFT above)"; fi
     if (( fixed > 0 )); then
-        ok "installer: $fixed data wipe/format commands neutralized -> the zip only flashes, data untouched"
+        ok "installer: $fixed unsafe data-wipe/format/bootloader-lock commands neutralized -> the zip only flashes and clears app/dalvik cache, data and bootloader untouched"
     else
-        ok "installer: no format/wipe/data-wipe commands -> the zip only flashes, data untouched"
+        ok "installer: no unsafe data-wipe/format/bootloader-lock commands -> the zip only flashes and clears app/dalvik cache, data and bootloader untouched"
     fi
 }
 
@@ -2324,14 +2589,20 @@ apply_base_installer() { # pkg
 }
 
 # ------------------------------------------------------------------ recovery zip
-# write_recovery_pkg <pkg_dir> <port_ver>
-#   zip contents: META-INF/com/google/android/{update-binary,updater-script}
-#            images/*.img (+ super.img / super.img.zst), META-INF/zstd (zst mode)
+# write_recovery_pkg <pkg_dir> <port_ver> [style]
+#   shell zip: META-INF/com/google/android/update-binary (no updater-script),
+#               images/*.img, root super.img.zst (zst) + bin/zstd
+#   ours zip:   META-INF/com/google/android/{update-binary,updater-script},
+#               images/*.img (+ images/super.img or images/super.img.zst),
+#               META-INF/zstd (zst mode)
 write_recovery_pkg() {
-    local dir=$1 ver=$2 f p ab=() nonab="cust rescue persist" late="boot init_boot vendor_boot dtbo recovery vbmeta_system vbmeta" ub
+    local dir=$1 ver=$2 style=${3:-${INSTALLER:-ours}} f p
+    local ab=() nonab="cust rescue persist" late="boot init_boot vendor_boot dtbo recovery vbmeta_system vbmeta" ub tmpl
+    [[ $style == shell || $style == ours ]] || die "write_recovery_pkg: unknown installer style '$style'"
     for f in "$dir"/images/*.img; do
         p=$(basename "$f" .img)
-        if [[ $p == super ]] || in_list "$p" "$late $nonab"; then continue; fi
+        # shellcheck disable=SC2086  # in_list word-splits its list arguments
+        if [[ $p == super ]] || in_list "$p" $late $nonab; then continue; fi
         ab+=("$p")
     done
     for p in $late; do
@@ -2345,8 +2616,27 @@ write_recovery_pkg() {
     local flash_rec=false
     if [[ -n $RECOVERY_IMG ]]; then flash_rec=true; fi
 
+    if [[ $style == shell ]]; then
+        if [[ $RECOVERY_SUPER == zst ]]; then
+            if [[ ! -f $dir/super.img.zst && -f $dir/images/super.img.zst ]]; then
+                mv -f "$dir/images/super.img.zst" "$dir/super.img.zst"
+            fi
+            [[ -f $dir/super.img.zst ]] || die "shell zst installer requires super.img.zst at the zip root"
+        else
+            [[ -f $dir/images/super.img ]] || die "shell raw installer requires images/super.img"
+        fi
+    fi
+
     mkdir -p "$dir/META-INF/com/google/android"
     ub="$dir/META-INF/com/google/android/update-binary"
+    if [[ $style == shell ]]; then
+        tmpl="$SCRIPT_DIR/update-binary-shell.in"
+        rm -f "$dir/META-INF/com/google/android/updater-script"
+    else
+        tmpl="$SCRIPT_DIR/update-binary.in"
+    fi
+    local author=${ROM_AUTHOR:-Yudharn}
+    author=${author//[\"|\\]/}
     sed -e "s|@TARGET_DEVICE@|$TARGET_DEVICE|g" \
         -e "s|@PORT_VERSION@|$ver|g" \
         -e "s|@ANTI_VER@|${ANTI_VER:-}|g" \
@@ -2355,18 +2645,27 @@ write_recovery_pkg() {
         -e "s|@FLASH_RECOVERY@|$flash_rec|g" \
         -e "s|@AB_IMAGES@|${ab[*]}|g" \
         -e "s|@NONAB_IMAGES@|$nonab_found|g" \
-        -e "s|@ROM_AUTHOR@|${ROM_AUTHOR//[\"|\\]/}|g" \
-        "$SCRIPT_DIR/update-binary.in" > "$ub"
+        -e "s|@ROM_AUTHOR@|$author|g" \
+        "$tmpl" > "$ub"
     if grep -q '@[A-Z_]*@' "$ub"; then die "update-binary placeholder not filled in"; fi
     chmod 0755 "$ub"
-    echo '# dummy - installation is handled by update-binary (shell)' \
-        > "$dir/META-INF/com/google/android/updater-script"
+    if [[ $style == ours ]]; then
+        echo '# dummy - installation is handled by update-binary (shell)' \
+            > "$dir/META-INF/com/google/android/updater-script"
+    fi
 
     if [[ $RECOVERY_SUPER == zst ]]; then
         [[ -f $TOOLS_DIR/bin/flash/zstd ]] || die "zstd arm64 (bin/flash/zstd) missing from the toolkit"
-        cp "$TOOLS_DIR/bin/flash/zstd" "$dir/META-INF/zstd"
-        chmod 0755 "$dir/META-INF/zstd"
+        if [[ $style == shell ]]; then
+            mkdir -p "$dir/bin"
+            cp "$TOOLS_DIR/bin/flash/zstd" "$dir/bin/zstd"
+            chmod 0755 "$dir/bin/zstd"
+        else
+            cp "$TOOLS_DIR/bin/flash/zstd" "$dir/META-INF/zstd"
+            chmod 0755 "$dir/META-INF/zstd"
+        fi
     fi
+    log "installer: $style"
     log "slot A+B : ${ab[*]}"
     log "non-AB   : ${nonab_found:-(none)}"
     log "recovery : $( [[ $flash_rec == true ]] && echo "replaced (RECOVERY_IMG)" || echo "not flashed (phone recovery kept)")"
@@ -2389,7 +2688,7 @@ main() {
     mkdir -p "$OUT_IMG_TMP"
 
     # base partitions extracted then rebuilt: vendor & odm always (patched),
-    # vendor_dlkm only if EXT4 is requested (otherwise used as-is from the base)
+    # vendor_dlkm if EXT4 is requested
     BASE_REBUILD="vendor odm"
     if in_list vendor_dlkm "$EXT4_PARTITIONS"; then BASE_REBUILD+=" vendor_dlkm"; fi
     for p in $EXT4_PARTITIONS; do
@@ -2455,17 +2754,27 @@ main() {
         fi
     done
     if in_list vendor_dlkm "$EXT4_PARTITIONS" && [[ ! -f $B_IMG/vendor_dlkm.img ]]; then
-        die "ext4_partitions includes vendor_dlkm but the base ROM has no vendor_dlkm.img"
+        die "the base ROM has no vendor_dlkm.img (required by EXT4_PARTITIONS)"
     fi
-    # INSTALLER=base needs META-INF from the base zip: check now, not after a 20 minute build
+    # reject unknown installer mode early, and check INSTALLER=base's META-INF now,
+    # not after a 20 minute build
+    case $INSTALLER in
+        auto|base|ours|shell) ;;
+        *) die "INSTALLER must be auto, base, ours or shell, not '$INSTALLER'" ;;
+    esac
     if [[ $INSTALLER == base && ! -d $WORK/base_META-INF ]]; then
-        die "INSTALLER=base but the base ROM has no META-INF (fastboot .tgz / OTA payload has no recovery installer). Use the xiaomi.eu marble zip, or set INSTALLER: ours in the workflow"
+        die "INSTALLER=base but the base ROM has no META-INF (fastboot .tgz / OTA payload has no recovery installer). Use the xiaomi.eu marble zip, or set INSTALLER: shell or ours in the workflow"
     fi
 
     # ---------------- 2. PORT
     group_start "2/7 Port ROM (donor)"
     port_file=$(fetch "$PORT_ROM" "$WORK/dl" port_rom)
-    unpack_rom "$port_file" "$P_IMG" port "${PORT_PARTITIONS// /,}"
+    local port_unpack
+    port_unpack=$(donor_unpack_partitions)
+    if [[ $port_unpack != "${PORT_PARTITIONS// /,}" ]]; then
+        log "also unpacking the donor vendor/odm images for the hw-codec variant scan"
+    fi
+    unpack_rom "$port_file" "$P_IMG" port "$port_unpack"
     for p in $PORT_PARTITIONS; do
         if [[ ! -f $P_IMG/$p.img ]]; then
             if [[ $p == mi_ext ]]; then
@@ -2531,6 +2840,7 @@ main() {
     DEBLOAT_KEEP=$(debloat_keep)
     if is_true "$PROP_MERGE"; then merge_device_props; fi
     patch_props "$donor" "$base_dev"
+    fod_prop_cleanup  # drop donor FOD props, marble vendor fingerprint settings win
     sync_security_patch  # vendor security patch date = the donor system one
     props_effective
     iorapd_fix    # A17 donor: persist.sys.stability.PrereadEnable=false (no /dev/iorap_dev on 5.10)
@@ -2541,11 +2851,21 @@ main() {
     gms_from_base   # donor without GMS/Play Store -> copy from the base product (GMS_FROM_BASE=auto|true|false)
     patch_port_resources
     apply_device_files
+    patch_base_overlays  # eye-care integer=4 + credential provider -> com.miui.passwords when installed
     vibrator_bridge_fix  # label devices/marble/vendor vibrator bridge + add its vendor CIL rule (issue #4)
     ir_bridge_fix  # label devices/marble/vendor IR AIDL service (issue #1)
     micharge_bridge_fix  # label devices/marble/vendor AIDL IMiCharge bridge
+    marble_tweaks_fix  # strip devices/marble/vendor runtime tweaks (disabled for extra props)
+    gpu_driver_fix  # label the Adreno GPU driver files
+    vendor_lib_fix  # label bundled vendor libs (libvideoservice*.so) copied by apply_device_files
+    nits_unlock_fix  # 1000NitsUnlock marble panel XMLs + labels
     qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
+    cust_feature_resolve_fix  # A17 donor: allow app domains to find HyperOSCustFeatureResolve
+    gpu_stability_fix  # KGSL preemption off + Vulkan property rule (optional 120 Hz frame-limit props)
+    marble_parity_fix  # keep MGLRU, drop swapon_all, TurboSched rules + sepolicy hash
     hw_codec_fix  # HWCodecFix v1.7: patch vendor codec XMLs + create the requested variant XML(s)
+    bluetooth_audio_fix  # BT Audio AIDL bridge + LHDC v5 (needs NDK, Rust, 7z)
+    ac4_compat_fix  # Dolby AC-4 OMX compatibility (needs NDK)
     # The donor vendor/odm images were only a source for hw_codec_fix; the port
     # keeps the base vendor/odm partitions, so drop the temporary donor images.
     if ! in_list vendor "$PORT_PARTITIONS"; then rm -f "$P_IMG/vendor.img"; fi
@@ -2554,6 +2874,7 @@ main() {
     apps_from_url      # default YouTube/YouTube Music + Gallery/Editor/Camera from URLs (APPS_FROM_URL), overrides debloat, devices/ and the base
     systemui_plugin_install  # default HyperOS 3/4 MIUISystemUIPlugin from prebuilts (no option), replaces the donor plugin
     framework_sigpatch_install  # build-time APK signature bypass patch (framework.jar, services.jar, miui-services.jar)
+    powerkeeper_fps_fix  # PowerKeeper FPS/refresh caps removed (FPS Limitations Patcher v4.0, PowerKeeper part)
     default_apps_install  # default system APKs: launcher (HyperOS 3/4), Security Center, Theme Manager, Package Installer, AppVault
     lunaris_dolby_install  # optional (LUNARIS_DOLBY=off|true, default off): Lunaris Dolby Atmos from CraftyOS
     browser_fallback   # after debloat: ROM without a browser -> install Chrome (BROWSER_FALLBACK=auto|true|false)
@@ -2568,11 +2889,12 @@ main() {
     unlock_device_features
     material_props     # HyperOS 4 "Advanced textures" / "Visual style" (issue #5)
     disable_setupwizard_pai  # hide Play "More apps" (VPA/PAI) screen during Google SetupWizard
-    extra_props        # optional extra prop tweaks (issue #9, EXTRA_PROPS=off|true, default off)
+    extra_props        # Extra Prop (issue #9, EXTRA_PROPS=off|true, default off)
     hide_ai_key        # marble has no AI key: hide the donor Settings entry (issue #6)
     drop_rear_screen   # marble has no second display: drop the donor rear-screen app (issue #7)
     cellbroadcast_from_base  # donor without the cell broadcast receiver -> take the base one (issue #8)
     files_from_base
+    dax_default_install
     remove_updater
     if donor_is_eu; then eu_fixes; fi
     rom_branding   # "by xiaomi.eu" in About phone -> "by $ROM_AUTHOR" (empty ROM_AUTHOR = disabled)
@@ -2661,10 +2983,7 @@ main() {
         ok "recovery.img replaced: $(basename "$RECOVERY_IMG")"
     fi
     if [[ -n $BOOT_IMG ]]; then replace_boot "$pkg/images/boot.img"; fi
-    if [[ -z $RECOVERY_IMG ]]; then
-        rm -f "$pkg/images/recovery.img"
-        log "recovery.img not included (the phone recovery is not overwritten)"
-    fi
+    drop_recovery_when_unset "$pkg"
     if [[ $mode == base ]]; then
         if ! is_true "$SUPER_SINGLE"; then match_super_layout "$pkg"; fi
         rm -rf "$pkg/META-INF"; cp -a "$WORK/base_META-INF" "$pkg/META-INF"
@@ -2674,10 +2993,15 @@ main() {
         installer_branding "$pkg" "$port_ver"
     else
         if [[ $RECOVERY_SUPER == zst ]]; then
-            log "compress super.img -> super.img.zst"
-            zstd -q -T0 -"${ZSTD_LEVEL:-3}" --rm "$pkg/images/super.img" -o "$pkg/images/super.img.zst"
+            if [[ $mode == shell ]]; then
+                log "compress super.img -> super.img.zst (zip root)"
+                zstd -q -T0 -"${ZSTD_LEVEL:-3}" --rm "$pkg/images/super.img" -o "$pkg/super.img.zst"
+            else
+                log "compress super.img -> super.img.zst"
+                zstd -q -T0 -"${ZSTD_LEVEL:-3}" --rm "$pkg/images/super.img" -o "$pkg/images/super.img.zst"
+            fi
         fi
-        write_recovery_pkg "$pkg" "$port_ver"
+        write_recovery_pkg "$pkg" "$port_ver" "$mode"
     fi
     installer_no_wipe "$pkg"
     local stamp name

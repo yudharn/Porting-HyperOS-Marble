@@ -162,10 +162,31 @@ jobs:
         # Issue #1: own vendor AIDL IConsumerIr/default service over the stock
         # consumerir.qcom.so module, file labels and runtime file_contexts.
         run: bash tests/test_ir_bridge.sh
+      - name: Micharge AIDL bridge regression test
+        # Android 17 AIDL IMiCharge/default bridge over the stock charging
+        # sysfs, labels, service context, vendor CIL rules and stale policy removal.
+        run: bash tests/test_micharge_bridge.sh
       - name: QSPM HIDL client regression test
         # A17 GMS core runs in gmscore_app, which the base vendor policy omits
         # from vendor_hal_qspmhal_client; add it so Adreno app profiles work.
         run: bash tests/test_qspm_fix.sh
+      - name: HyperOSCustFeatureResolve SELinux find regression test
+        # A17 donor system_ext policy only grants find to untrusted_app_all;
+        # add narrow allow rules for the platform/vendor app domains and drop
+        # stale precompiled policies so the service stops NPE-falling back.
+        run: bash tests/test_cust_feature_fix.sh
+      - name: Donor FOD prop cleanup regression test
+        # Drop the donor fingerprint-on-display props from the ported
+        # donor build.props so marble's stock vendor fingerprint settings win.
+        run: bash tests/test_fod_prop_cleanup.sh
+      - name: Marble prop/feature additions regression test
+        # Adoptable storage forced off; safe marble device features present;
+        # identity/branding and network-hiding features not copied.
+        run: bash tests/test_marble_props.sh
+      - name: Base overlay resource patch regression test
+        # MiuiFrameworkResOverlay eye-care version 4 and
+        # AospFrameworkResOverlay credential provider -> com.miui.passwords.
+        run: bash tests/test_overlay_resource_patch.sh
       - name: Hardware codec fix regression test
         # HWCodecFix v1.7: rank hardware decoders first, software last, create
         # every donor codec variant XML (props, donor vendor/odm XMLs, binary
@@ -176,6 +197,23 @@ jobs:
         # values: prop_merge must not overwrite or add them and props_effective
         # must not drop them from donor partitions.
         run: bash tests/test_cpulevel_preserve.sh
+      - name: GPU stability fix regression test
+        # KGSL preemption off, Vulkan hwservicemanager property CIL rule with
+        # stale precompiled policy removal, 120 Hz frame-limit props on by default.
+        run: bash tests/test_gpu_stability.sh
+      - name: Adreno GPU driver regression test
+        # Bundled GPU driver overlay labels/fs_config/runtime contexts,
+        # GPU_DRIVER gating and idempotence.
+        run: bash tests/test_gpu_driver.sh
+      - name: VNDK APEX fallback regression test
+        # The base is the preferred VNDK source; a prebuilt in
+        # VNDK_FALLBACK_DIR is used when the base lacks the needed version.
+        run: bash tests/test_vndk_fallback.sh
+      - name: Native marble tools wiring regression test
+        # Bluetooth Audio AIDL bridge / AC-4 OMX run automatically when the
+        # NDK toolchain is present, and are skipped (or fail loudly in true
+        # mode) otherwise.
+        run: bash tests/test_native_marble_tools.sh
       - name: Output ROM name / rom_version regression test
         # The artifact is HyperYDOS_...; the optional rom_version input appends
         # -<version> and unsafe values fail the build.
@@ -183,16 +221,30 @@ jobs:
       - name: Extra prop tweaks regression test
         run: bash tests/test_extra_props.sh
 
+      - name: Dolby DAX default config regression test
+        run: bash tests/test_dax_default.sh
+
       - name: HyperYDOS branding regression test
         # Always-on About phone logo RRO generated from the donor Settings
         # drawables; the OS version line is left untouched.
         run: bash tests/test_ydos_branding.sh
+
+      - name: Bootanimation regression test
+        # bootanimation.zip is bundled in prebuilts/bootanimation (copied to
+        # product/media by files_from_base); BOOT_ANIM overrides it, the
+        # base ROM copy is the fallback.
+        run: bash tests/test_bootanimation.sh
 
       - name: Debloat keep/remove reconciliation regression test
         # Requested features (Accessibility, Mi Share, Gallery, Global Calendar,
         # IR Remote, Play Store, donor Joyose, patched AppVault) must not be
         # removed by the default debloat list.
         run: bash tests/test_debloat_reconcile.sh
+
+      - name: Device runtime tweaks regression test
+        # marble_tweaks SELinux domain for the sysfs writes, shell-domain pm
+        # service, device scripts and the label/CIL helper.
+        run: bash tests/test_marble_tweaks.sh
 
       - name: Requested feature status documentation test
         # README must cover every requested changelog item and mark unbundled
@@ -203,10 +255,25 @@ jobs:
         # Default-installed apps with no workflow input/toggle.
         run: bash tests/test_default_apps.sh
 
+      - name: 1000NitsUnlock marble panel fix regression test
+        # Bundled vendor panel XMLs, modded brightness value checks and labels.
+        run: bash tests/test_nits_unlock.sh
+
       - name: Framework signature bypass regression test
         # Build-time smali patches for framework.jar / services.jar /
         # miui-services.jar (v4.2ApkProtectionRemove @kashis_cringey_stuffs).
         run: bash tests/test_framework_sigpatch.sh
+
+      - name: PowerKeeper FPS patch regression test
+        # The PowerKeeper part of FPS Limitations Patcher v4.0 is applied at
+        # build time: signature-matched smali remakes, path/debuggable edits,
+        # idempotence and missing-version handling.
+        run: bash tests/test_powerkeeper_fps.sh
+
+      - name: UI extras regression test
+        # Radius.apk is a static RRO for framework (25dp rounded popups) and the
+        # framework-res theme file removes the navigation bar space.
+        run: bash tests/test_ui_extras.sh
 
       - name: Settings APK logo patch regression test
         # Zip-level About phone logo swap (no apktool rebuild) used by the
@@ -220,6 +287,16 @@ jobs:
         # boot_img boolean -> Melt-Rebase 5.10.276 URL with the epoll_pwait2
         # backport, selected by the boot_img boolean.
         run: bash tests/test_boot_img.sh
+
+      - name: META-INF installer regression test
+        # generated shell installer option, English/Yudharn branding,
+        # root super.img.zst + bin/zstd layout and safe installer sanitizer.
+        run: bash tests/test_installer.sh
+
+      - name: Marble parity regression test
+        # MGLRU kept, swapon_all removed, TurboSched rules + sepolicy hash,
+        # ro.millet.netlink fallback and the bundled libvideoservice*.so labels.
+        run: bash tests/test_marble_parity.sh
 
       - name: MiSound donor regression test
         # MiSound is kept from the donor (not replaced with the base one).

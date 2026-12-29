@@ -5,6 +5,7 @@
 #
 #  Default (no workflow input/option):
 #    MIUISystemUIPlugin -> miui.systemui.plugin (HyperOS 3 or HyperOS 4 bundled APK, always installed)
+#    Screenshot (Kashi) -> com.miui.screenshot       (bundled APK, always installed)
 #    YOUTUBE_APK        -> com.google.android.youtube            (Morphe YouTube, always installed)
 #    YOUTUBE_MUSIC_APK  -> app.morphe.android.apps.youtube.music (Morphe YouTube Music, always installed)
 #    GALLERY_APK        -> com.miui.gallery     (empty = HyperOS 4 donors get GALLERY_OS4_APK, others keep the donor/base gallery)
@@ -132,7 +133,12 @@ apps_install() {
         if is_true "${APPS_FORCE:-false}"; then
             warn "Apps: $label has package '$pkg', not $want (APPS_FORCE=true, installing anyway)"
         else
-            APPS_INSTALL_SKIPPED=1; warn "Apps: $label has package '$pkg', not $want -> probably the wrong URL, donor app left alone. APPS_FORCE=true to force it"
+            APPS_INSTALL_SKIPPED=1
+            if [[ $label == youtube_music ]]; then
+                log "Apps: $label has package '$pkg', not $want -> probably the wrong URL, donor app left alone. APPS_FORCE=true to force it"
+            else
+                warn "Apps: $label has package '$pkg', not $want -> probably the wrong URL, donor app left alone. APPS_FORCE=true to force it"
+            fi
             rm -rf "$tmp"; return 0
         fi
     fi
@@ -241,8 +247,12 @@ systemui_plugin_install() {
 #   XiaomiEUExt (OS3) or HyperLauncherExt (OS4) + KashiMiuiHomeOverlay fallback
 #   Security Center (com.miui.securitycenter) with libs + privapp allowlist
 #   Theme Manager (com.android.thememanager) with libs
-#   Package Installer: MiuiPackageInstaller + GooglePackageInstaller with allowlist
+#   Package Installer: InstallerX Revived (latest) + GooglePackageInstaller
+#   (privileged allowlists generated from each APK)
+#   Weather: global com.miui.weather2 APK from its release URL, replacing the
+#   debloated CN Weather folder
 #   AppVault (com.miui.personalassistant) with libs + privapp allowlist
+#   Screenshot (com.miui.screenshot) with libs, Kashi HyperOS Screenshot mod
 # All APKs are bundled byte-for-byte under prebuilts/default_apps/ and installed
 # after debloat/devices, independently of APPS_FROM_URL. Missing files are skipped
 # with a warning; a missing launcher APK for the detected donor generation fails
@@ -338,11 +348,11 @@ default_apps_install() {
     fi
 
     # ---- Package Installer: Miui + Google ----
-    src="$pre/package_installer/MiuiPackageInstaller.apk"
+    src="$pre/package_installer/InstallerX-Revived.apk"
     if [[ -s $src ]]; then
-        apps_install package_installer_miui com.miui.packageinstaller "$src" product/priv-app/MiuiPackageInstaller
+        apps_install package_installer_revived com.rosan.installer.x.revived "$src" product/priv-app/InstallerXRevived
     else
-        warn "default_apps: MiuiPackageInstaller APK missing ($src), skipped"
+        warn "default_apps: InstallerX-Revived APK missing ($src), skipped"
     fi
     src="$pre/package_installer/GooglePackageInstaller.apk"
     if [[ -s $src ]]; then
@@ -350,7 +360,14 @@ default_apps_install() {
     else
         warn "default_apps: GooglePackageInstaller APK missing ($src), skipped"
     fi
-    install_privapp_xml "$pre/package_installer/privapp_whitelist_kashi.miuipkginstaller.xml" product
+
+    # ---- Weather (global APK; the CN product/priv-app/Weather is debloated) ----
+    src=${WEATHER_APK_URL:-https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/Weather_G-18.0.1.6-R.apk}
+    if [[ -n $src ]]; then
+        apps_install weather com.miui.weather2 "$src" product/priv-app/Weather
+    else
+        warn "default_apps: WEATHER_APK_URL empty, global Weather skipped"
+    fi
 
     # ---- AppVault ----
     src="$pre/appvault/AppVault.apk"
@@ -359,6 +376,14 @@ default_apps_install() {
         install_privapp_xml "$pre/appvault/privapp_whitelist_com.miui.personalassistant.xml" product
     else
         warn "default_apps: AppVault APK missing ($src), skipped"
+    fi
+
+    # ---- Screenshot (Kashi HyperOS Screenshot mod) ----
+    src="$pre/screenshot/MIUIScreenshot.apk"
+    if [[ -s $src ]]; then
+        apps_install screenshot com.miui.screenshot "$src" product/app/MIUIScreenshot
+    else
+        warn "default_apps: Screenshot APK missing ($src), skipped"
     fi
 }
 

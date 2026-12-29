@@ -1,0 +1,26 @@
+# Marble runtime tweaks (see scripts/marble_tweaks_fix.py).
+#
+# marble-tweaks writes sysfs (thermal profile, I/O scheduler), so it runs in the
+# dedicated vendor domain marble_tweaks: a coredomain such as shell is not
+# allowed to write sysfs.
+service marble-tweaks /vendor/etc/marble-tweaks.sh
+    class late_start
+    user root
+    group root
+    seclabel u:r:marble_tweaks:s0
+    oneshot
+    disabled
+
+# Package disabling needs the package manager, which is reachable from the
+# shell domain (the same path as `adb shell pm`).
+service marble-tweaks-pm /system/bin/sh /vendor/etc/marble-tweaks-pm.sh
+    class late_start
+    user shell
+    group shell
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
+on property:sys.boot_completed=1
+    start marble-tweaks
+    start marble-tweaks-pm

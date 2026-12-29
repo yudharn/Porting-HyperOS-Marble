@@ -804,6 +804,26 @@
     <!-- Game ADD: WildBoost Support -->
     <bool name="support_wild_boost">true</bool>
     <!-- END WildBoost Support -->
+<integer name="aon_screen_off_fps">0</integer>
+<bool name="config_celluar_shared_support">true</bool>
+<integer name="default_eyecare_mode">2</integer>
+<bool name="enable_eyecare_wave_render">true</bool>
+<bool name="is_ltpo_screen">false</bool>
+<bool name="is_rhythmic_mode_v2_supported">true</bool>
+<bool name="screen_compat_supported">true</bool>
+<bool name="support_blue_spectrum_hardware_read">true</bool>
+<bool name="support_brightness_curve_pull_down_optimize_policy">true</bool>
+<bool name="support_displayfeature_gamemode_HDR">true</bool>
+<bool name="support_gallery_hdr">true</bool>
+<bool name="support_game_dim">true</bool>
+<bool name="support_hdr_enhance">true</bool>
+<bool name="support_low_power_mode_decrease_brightness">true</bool>
+<bool name="support_night_wakeup_mode_setting">true</bool>
+<bool name="support_qingshan_eyecare">true</bool>
+<bool name="support_smart_eyecare">true</bool>
+<bool name="support_video_dfps">true</bool>
+<bool name="support_videobox_cinema_adapt_ce">true</bool>
+<bool name="support_wild_boost_bat_perf">true</bool>
 </features>
 <!-- END Adapt_MIUIAdaptFrame-->
 

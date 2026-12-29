@@ -160,14 +160,21 @@ check "overlay light lite logo stays dark" \
     grep -q 'android:fillColor="#FF000000"' "$src/res/drawable/xiaomi_os_logo_new_lite.xml"
 check "overlay night lite logo uses target night color" \
     grep -q 'android:fillColor="#FF202020"' "$src/res/drawable-night-v8/xiaomi_os_logo_new_lite.xml"
-check "overlay logo has three outlines (Hyper, YDOS, By Yudharn)" \
-    test "$(grep -c 'pathData=' "$src/res/drawable/xiaomi_os_logo.xml")" -eq 3
-check "overlay logo subtitle reuses the accent color" \
-    bash -c "test \$(grep -c 'fillColor=\"#FF2655FF\"' '$src/res/drawable/xiaomi_os_logo.xml') -eq 2"
-check "overlay logo pathData is the YDOS outline" \
+check "overlay logo has four outlines (Hyper, YD, OS, By Yudharn)" \
+    test "$(grep -c 'pathData=' "$src/res/drawable/xiaomi_os_logo.xml")" -eq 4
+check "overlay logo colors: Hyper/OS primary, YD/subtitle accent" \
+    python3 - "$src/res/drawable/xiaomi_os_logo.xml" <<'PY'
+import re, sys
+fills = re.findall(r'android:fillColor="([^"]+)"', open(sys.argv[1]).read())
+assert fills == ["#FF000000", "#FF2655FF", "#FF000000", "#FF2655FF"], fills
+PY
+check "overlay logo pathData is the scaled logo outline" \
     python3 - "$repo/scripts/ydos_logo.xml" "$src/res/drawable/xiaomi_os_logo.xml" <<'PY'
 import re, sys
-want = re.search(r'pathData="([^"]+)"', open(sys.argv[1]).read()).group(1)
+sys.path.insert(0, sys.argv[1].rsplit("/", 1)[0])
+import ydos_branding as y
+want = re.search(r'pathData="([^"]+)"',
+                  y.scale_logo_xml(open(sys.argv[1]).read(), y.SCALE)).group(1)
 got = re.findall(r'pathData="([^"]+)"', open(sys.argv[2]).read())
 assert got and got[0] == want, (len(want), got[:1])
 PY
@@ -257,6 +264,74 @@ assert not any("gboard" in n.lower() or "youtube" in n.lower() for n in names), 
 print("ok: workflow_dispatch has %d inputs (<=25) and no YDOS/Gboard/YouTube toggle" % len(names))
 PY
 check "workflow input cap and no YDOS toggle" true
+
+# I: rom_version set -> the suffix is appended to the displayed OS version line
+make_case "$work/i"
+printf 'ro.product.test=1\nro.miui.cust_incremental=OS4.0.27.0.XFRCNXM\n' > "$work/i/p/product/etc/build.prop"
+printf 'ro.system_ext.test=1\nro.miui.cust_incremental=OS4.0.27.0.XFRCNXM\n' > "$work/i/p/system_ext/etc/build.prop"
+printf 'ro.base.vendor=1\nro.miui.cust_incremental=marble-vendor\n' > "$work/i/b/vendor/build.prop"
+ROM_VERSION=v9.9 ydos_branding > "$work/i.out" 2>&1
+check "rom_version: product version line appended" \
+    test "$(get_prop "$work/i/p/product/etc/build.prop" ro.miui.cust_incremental)" = "OS4.0.27.0.XFRCNXM (v9.9)"
+check "rom_version: system_ext version line appended" \
+    test "$(get_prop "$work/i/p/system_ext/etc/build.prop" ro.miui.cust_incremental)" = "OS4.0.27.0.XFRCNXM (v9.9)"
+check "rom_version: base vendor version line appended too" \
+    test "$(get_prop "$work/i/b/vendor/build.prop" ro.miui.cust_incremental)" = "marble-vendor (v9.9)"
+check "rom_version: unrelated props kept" \
+    bash -c "grep -q '^ro.product.test=1$' '$work/i/p/product/etc/build.prop' && grep -q '^ro.base.vendor=1$' '$work/i/b/vendor/build.prop'"
+check "rom_version: appended version logged" grep -q "rom_version 'v9.9' appended" "$work/i.out"
+ROM_VERSION=v9.9 ydos_branding > "$work/i2.out" 2>&1
+check "rom_version: second run does not duplicate the suffix" \
+    test "$(get_prop "$work/i/p/product/etc/build.prop" ro.miui.cust_incremental)" = "OS4.0.27.0.XFRCNXM (v9.9)"
+
+# K: the prop is not shipped at all -> it is created from the OS version
+make_case "$work/k"
+ROM_VERSION=v2 ydos_branding > "$work/k.out" 2>&1
+check "no cust_incremental: created from ro.mi.os.version.incremental" \
+    test "$(get_prop "$work/k/p/product/etc/build.prop" ro.miui.cust_incremental)" = "4.0.27.0.XFRCNXM (v2)"
+check "no cust_incremental: logged" grep -q "created as '4.0.27.0.XFRCNXM (v2)'" "$work/k.out"
+
+# J: unsafe rom_version is not written into a prop file
+make_case "$work/j"
+printf 'ro.miui.cust_incremental=OS4.0.27.0.XFRCNXM\n' > "$work/j/p/product/etc/build.prop"
+ROM_VERSION='../evil' ydos_branding > "$work/j.out" 2>&1
+check "unsafe rom_version: version line untouched" \
+    test "$(get_prop "$work/j/p/product/etc/build.prop" ro.miui.cust_incremental)" = "OS4.0.27.0.XFRCNXM"
+check "unsafe rom_version: warns" grep -q 'not filename-safe' "$work/j.out"
+
+# L: rom_version is drawn as extra vector outlines next to HyperYDOS
+make_case "$work/l"
+ROM_VERSION=v9.9 ydos_branding > "$work/l.out" 2>&1
+logo="$WORK/ydos_overlay_src/res/drawable/xiaomi_os_logo.xml"
+check "version: overlay logo has five outlines" \
+    test "$(grep -c 'pathData=' "$logo")" -eq 5
+check "version: text path uses the accent color" \
+    test "$(grep -c 'fillColor="#FF2655FF"' "$logo")" -eq 3
+check "version: logged" grep -q 'VERSION v9.9' "$work/l.out"
+check "version: path stays inside the scaled viewport" python3 - "$logo" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+paths = re.findall(r'pathData="([^"]+)"', text)
+assert len(paths) == 5, len(paths)
+m = re.search(r'android:viewportWidth="(\d+)"', text)
+w = float(m.group(1))
+m = re.search(r'android:viewportHeight="(\d+(?:\.\d+)?)"', text)
+h = float(m.group(1))
+nums = [float(n) for n in re.findall(r'-?\d+(?:\.\d+)?', paths[4])]
+assert len(nums) >= 4 and len(nums) % 2 == 0, len(nums)
+for i in range(0, len(nums), 2):
+    x, y = nums[i], nums[i + 1]
+    assert 0 <= x <= w, (x, w)
+    assert 0 <= y <= h, (y, h)
+print("ok: version path inside the viewport")
+PY
+check "version: font lookup can be empty" python3 - "$repo" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "scripts"))
+import ydos_branding as y
+assert y.find_font(["/nonexistent/font.ttf"]) is None
+PY
+check "version: fontless lookup returns None" true
 
 # License: MIT plus the YDOS branding condition (forks must keep the brand)
 check "LICENSE keeps MIT" grep -q '^MIT License' "$repo/LICENSE.txt"

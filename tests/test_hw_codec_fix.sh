@@ -625,6 +625,22 @@ check "include-only variant is not overwritten" \
     grep -q '<Include href="media_codecs_ukee.xml"' "$root20/vendor/etc/media_codecs_canoe_sku3.xml"
 
 # ---------------------------------------------------------------------------
+# 21. Missing donor vendor/odm image paths are reported instead of silently
+#     skipped, while the Android 17 fail-loud gate still refuses the build.
+root21="$work/b21"
+port21="$work/p21"
+make_base "$root21"
+mkdir -p "$port21/system/system"
+printf 'ro.build.version.sdk=37\nro.media.xml_variant.codecs=_ukee\n' \
+    > "$port21/system/system/build.prop"
+check "missing donor vendor/odm images fail loudly on Android 17" \
+    bash -c "! python3 '$repo/scripts/hw_codec_fix.py' --sku marble --donor-vendor '$work/missing-vendor.img' --donor-odm '$work/missing-odm.img' '$root21' '$port21' >'$work/missingimg.out' 2>&1"
+check "missing donor vendor image is reported" \
+    grep -q 'donor vendor image .*missing-vendor.img not found' "$work/missingimg.out"
+check "missing donor odm image is reported" \
+    grep -q 'donor odm image .*missing-odm.img not found' "$work/missingimg.out"
+
+# ---------------------------------------------------------------------------
 # wiring in port.sh
 check "port.sh defaults HW_CODEC_FIX to true" \
     grep -q '^HW_CODEC_FIX=\${HW_CODEC_FIX:-true}' "$repo/scripts/port.sh"
@@ -640,6 +656,20 @@ check "port.sh keeps donor images until hw_codec_fix has run" \
                { read -r b; test \"\$a\" -lt \"\$b\"; }; }"
 check "donor images are cleaned up after hw_codec_fix" \
     grep -q 'rm -f "$P_IMG/vendor.img"' "$repo/scripts/port.sh"
+eval "$(sed -n '/^is_true()/p;/^in_list()/p;/^donor_unpack_partitions()/,/^}/p' "$repo/scripts/port.sh")"
+parts_scan=$(PORT_PARTITIONS="system system_ext product mi_ext" HW_CODEC_FIX=true donor_unpack_partitions)
+parts_nofix=$(PORT_PARTITIONS="system system_ext product mi_ext" HW_CODEC_FIX=false donor_unpack_partitions)
+parts_listed=$(PORT_PARTITIONS="system vendor odm" HW_CODEC_FIX=true donor_unpack_partitions)
+check "port.sh unpacks donor vendor/odm images for hw_codec_fix even when not ported" \
+    bash -c "[[ ',$parts_scan,' == *,vendor,* && ',$parts_scan,' == *,odm,* ]]"
+check "port.sh keeps the configured donor partitions in the unpack list" \
+    bash -c "[[ ',$parts_scan,' == *,system,* && ',$parts_scan,' == *,mi_ext,* ]]"
+check "port.sh does not unpack extra donor images when HW_CODEC_FIX is off" \
+    bash -c "[[ ',$parts_nofix,' != *,vendor,* && ',$parts_nofix,' != *,odm,* ]]"
+check "port.sh does not duplicate donor vendor/odm already in PORT_PARTITIONS" \
+    test "$parts_listed" = "system,vendor,odm"
+check "port.sh uses donor_unpack_partitions for the donor unpack" \
+    grep -q 'unpack_rom "$port_file" "$P_IMG" port "$port_unpack"' "$repo/scripts/port.sh"
 check "validate workflow runs this test" \
     grep -q 'tests/test_hw_codec_fix.sh' "$repo/.github/workflows/validate.yml"
 

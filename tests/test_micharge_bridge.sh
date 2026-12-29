@@ -117,5 +117,7 @@ check "rc declares the AIDL interface" \
 check "VINTF fragment version 2" \
     grep -q '^        <version>2</version>$' \
     "$repo/devices/marble/vendor/etc/vintf/manifest/micharge-bridge.xml"
+check "validate workflow runs test_micharge_bridge.sh" \
+    grep -q 'bash tests/test_micharge_bridge.sh' "$repo/.github/workflows/validate.yml"
 
 exit "$fail"

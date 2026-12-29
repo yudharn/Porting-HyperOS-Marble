@@ -15,12 +15,13 @@
 #    material_props             HyperOS 4 material props (Advanced textures / Visual style), issue #5
 #    disable_setupwizard_pai    skip the Google SetupWizard "More apps" (Play VPA/PAI) step
 #    fix_provision_pai_overlay  static RRO on com.android.provision: no Play final hold / PAI-VPA installs
-#    extra_props                optional extra reference props, issue #9 (EXTRA_PROPS=off default)
+#    extra_props                Extra Prop, issue #9 (EXTRA_PROPS=off default)
 #    hide_ai_key                hide the donor "AI button" Settings entry, issue #6
 #    drop_rear_screen           drop the donor rear-screen payload, issue #7
 #    drop_autoinstall_packages  drop Play Auto Install (PAI/VPA) stubs and configs (android.autoinstalls.config.*)
 #    cellbroadcast_from_base    donor without the cell broadcast receiver -> take the base one, issue #8
-#    files_from_base            bootanimation, VoiceTrigger (base A15), light props (HyperOS-Port-Python)
+#    files_from_base            bootanimation (prebuilts/bootanimation), VoiceTrigger (base A15), light props (HyperOS-Port-Python)
+#    dax_default_install         replace base/donor dax-default.xml with prebuilts/dax-default.xml
 #    rom_branding               "by xiaomi.eu" / "by %s" in About phone -> "by $ROM_AUTHOR" (RRO overlay)
 #    ydos_branding              always-on "HyperYDOS" About phone logo (RRO)
 #    framework_sigpatch_install  build-time APK signature bypass patch for framework.jar/services.jar/miui-services.jar
@@ -237,6 +238,72 @@ PY
     ok "overlay merge: $label donor shell + base values ($summary)"
 }
 
+# ------------------------------------------------------------------ base overlay value patches
+# Base overlay tweaks applied after overlays_from_base / apply_device_files:
+# - MiuiFrameworkResOverlay.apk: set integer green_mountain_eyecare_version=4
+#   (the HyperOS 4 eye-care version; the merged base value is 3).
+# - AospFrameworkResOverlay.apk: when the port ships com.miui.passwords, point
+#   the framework credential provider string/arrays at
+#   com.miui.passwords/com.miui.passwords.credential.provider.XiaomiCredentialProviderService
+#   instead of the old com.miui.contentcatcher provider.
+# Rebuilds the APK with apk_tool; the later idmap/sign steps re-sign it.
+patch_base_overlays() {
+    local apk dec="$WORK/overlay_patch_dec" out="$WORK/overlay_patch_out.apk" summary logf
+    apk=$(find "$P_FS/product" -type f -name "MiuiFrameworkResOverlay.apk" 2>/dev/null | head -n1 || true)
+    if [[ -z $apk ]]; then
+        log "overlay patch: MiuiFrameworkResOverlay.apk not in the port, eye-care version skipped"
+    else
+        rm -rf "$dec" "$out"
+        logf="$WORK/overlay_patch_eyecare.log"
+        if ! apk_tool d "$apk" "$dec"; then
+            warn "overlay patch: MiuiFrameworkResOverlay.apk decode failed, overlay kept"
+        elif ! summary=$(python3 "$SCRIPT_DIR/overlay_resource_patch.py" eyecare "$dec" 2>"$logf"); then
+            warn "overlay patch: $(cat "$logf" 2>/dev/null) (MiuiFrameworkResOverlay.apk kept)"
+        elif [[ $summary == changed=0* ]]; then
+            ok "overlay patch: $summary"
+        else
+            rm -rf "$dec/original"
+            if ! apk_tool b "$dec" "$out"; then
+                warn "overlay patch: MiuiFrameworkResOverlay.apk rebuild failed, overlay kept"
+            else
+                rm -f "$apk.idsig"
+                cp -f "$out" "$apk"
+                chmod 0644 "$apk"
+                ok "overlay patch: MiuiFrameworkResOverlay.apk $summary"
+            fi
+        fi
+    fi
+
+    apk=$(find "$P_FS/product" -type f -name "AospFrameworkResOverlay.apk" 2>/dev/null | head -n1 || true)
+    if [[ -z $apk ]]; then
+        log "overlay patch: AospFrameworkResOverlay.apk not in the port, credential provider skipped"
+        return 0
+    fi
+    if ! python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" 2>/dev/null | cut -f1 | grep -qxF com.miui.passwords; then
+        log "overlay patch: com.miui.passwords not in the port, AospFrameworkResOverlay credential provider unchanged"
+        return 0
+    fi
+    rm -rf "$dec" "$out"
+    logf="$WORK/overlay_patch_credential.log"
+    if ! apk_tool d "$apk" "$dec"; then
+        warn "overlay patch: AospFrameworkResOverlay.apk decode failed, overlay kept"
+    elif ! summary=$(python3 "$SCRIPT_DIR/overlay_resource_patch.py" credential "$dec" 2>"$logf"); then
+        warn "overlay patch: $(cat "$logf" 2>/dev/null) (AospFrameworkResOverlay.apk kept)"
+    elif [[ $summary == changed=0* ]]; then
+        ok "overlay patch: $summary"
+    else
+        rm -rf "$dec/original"
+        if ! apk_tool b "$dec" "$out"; then
+            warn "overlay patch: AospFrameworkResOverlay.apk rebuild failed, overlay kept"
+        else
+            rm -f "$apk.idsig"
+            cp -f "$out" "$apk"
+            chmod 0644 "$apk"
+            ok "overlay patch: AospFrameworkResOverlay.apk $summary"
+        fi
+    fi
+}
+
 # ------------------------------------------------------------------ static RRO signatures
 # Android 16/17 PackageManager rejects static overlays that are unsigned or carry
 # only a v1 signature: "No APK Signature Scheme v2 signature" (issue #5). The base
@@ -420,8 +487,10 @@ PY
 # ro.millet.netlink = the netlink number the kernel registers for Millet (app freezing).
 # Must match the kernel in use. Set to the marble value, and removed from other donor
 # partitions so nothing overrides it (load order: system -> system_ext -> vendor -> odm -> product -> mi_ext).
+# The marble base normally defines it; if it is missing, fall back to 31
+# instead of keeping the donor value.
 millet_fix() {
-    local key=ro.millet.netlink val="" src="" f old
+    local key=ro.millet.netlink val="" src="" f old fallback=false
     is_true "$MILLET_FIX" || { log "Millet: disabled (MILLET_FIX=false)"; return 0; }
     for f in "$B_FS/product/etc/build.prop" "$B_FS/vendor/build.prop" "$B_FS"/odm/etc/*build.prop; do
         [[ -f $f ]] || continue
@@ -429,8 +498,8 @@ millet_fix() {
         if [[ -n $val ]]; then src=${f#"$B_FS"/}; break; fi
     done
     if [[ -z $val ]]; then
-        log "Millet: $key not found in the marble base (product/vendor/odm), donor value kept"
-        return 0
+        val=31
+        fallback=true
     fi
     old=$(cat "$P_FS/system/system/build.prop" "$P_FS/system_ext/etc/build.prop" \
               "$P_FS/product/etc/build.prop" "$P_FS/mi_ext/etc/build.prop" 2>/dev/null \
@@ -439,7 +508,11 @@ millet_fix() {
         if [[ -f $f ]]; then sed -i "/^${key//./\\.}=/d" "$f"; fi
     done
     set_prop "$P_FS/product/etc/build.prop" "$key" "$val"
-    ok "Millet: $key = $val (from base $src; donor: ${old:-empty})"
+    if [[ $fallback == true ]]; then
+        ok "Millet: $key = $val (fallback default; not in the marble base product/vendor/odm; donor: ${old:-empty})"
+    else
+        ok "Millet: $key = $val (from base $src; donor: ${old:-empty})"
+    fi
     log "Millet: with a custom BOOT_IMG kernel, this value must match the netlink that kernel registers"
 }
 
@@ -474,7 +547,7 @@ SETUPWIZARD_PAI_FIX=${SETUPWIZARD_PAI_FIX:-true}  # true | false: hide the Setup
 PROVISION_PAI_FIX=${PROVISION_PAI_FIX:-true}      # true | false: static RRO on com.android.provision (no Play final hold / PAI-VPA installs)
 AI_KEY_FIX=${AI_KEY_FIX:-auto}             # auto = marble only: hide the donor "AI button" Settings entry
 CELLBROADCAST_FROM_BASE=${CELLBROADCAST_FROM_BASE:-auto}  # auto = donor without the cell broadcast receiver -> take the base one
-EXTRA_PROPS=${EXTRA_PROPS:-off}            # off (default) | true: append the optional extra props (issue #9)
+EXTRA_PROPS=${EXTRA_PROPS:-off}            # off (default) | true: Extra Prop (issue #9)
 
 # set_port_prop KEY VALUE [TARGET]: write KEY=VALUE into TARGET (default
 # product/etc/build.prop) and keep every other build.prop that already carries KEY in
@@ -668,20 +741,18 @@ material_props() {
 }
 
 # ------------------------------------------------------------------ Extra props (issue #9)
-# A conservative subset of the optional extra build.prop tweaks (from the
-# reference CraftyOS RC1.0 list): scheduler/affinity/minfree, perf HAL / input
-# boost, audio HIFI/offload, and the haptics flags. Off by default;
-# EXTRA_PROPS=true (or the workflow input extra_props) applies the whole subset.
-# Deliberately NOT included, because they are flagged "not recommended" in issue
-# #9 or change a system limit/security/display behaviour:
-#   ro.control_privapp_permissions=log, debug.sf.hw, debug.egl.hw,
-#   debug.hwui.use_hint_manager, persist.sys.enable_templimit=false,
-#   persist.miui.density_v2=440, persist.sys.shutdown.mode=hibernate,
-#   ro.config.hw_quickpoweron, vendor.display.enable_dpps_dynamic_fps=0,
-#   ro.vendor.display.cwb.supported, ro.vendor.display.svi,
-#   vendor.display.enable_default_color_mode, video.disable.ubwc,
-#   audio.safemedia.bypass, the ro.surface_flinger.set_*_timer_ms overrides,
-#   and the reference CraftyOS identity/branding props.
+# The Extra Prop list: base scheduler/affinity/minfree, perf HAL/input boost,
+# audio HIFI/offload and haptics props, plus the additional build.prop list
+# requested for extra_props (density, millet, logging, marble memory/power/
+# radio, dex2oat, NFC, audio and misc props), plus the requested system.prop
+# audio and Bluetooth list.
+# Duplicate keys use the last value from the requested lists. The Vulkan UI
+# render prop (ro.hwui.use_vulkan) is removed and replaced by the SkiaGL render
+# props; runtime device tweaks (thermal sconfig=0, mq-deadline I/O scheduler,
+# package disable) are not applied/disabled.
+# Off by default; EXTRA_PROPS=true (or the workflow input extra_props) applies
+# the 229 props. EXTRA_PROPS=all is accepted as an alias for true for
+# compatibility.
 extra_props() {
     local mode=${EXTRA_PROPS,,} pp="$P_FS/product/etc/build.prop"
     local vb="$B_FS/vendor/build.prop" ob="" vendor_ok=1
@@ -689,6 +760,7 @@ extra_props() {
     case $mode in
         ""|off|false|0|no) log "extra props: disabled (EXTRA_PROPS=${EXTRA_PROPS:-off})"; return 0 ;;
         true|on|1|yes) ;;
+        all) log "extra props: EXTRA_PROPS=all is deprecated; applying the standard extra props" ;;
         *) warn "extra props: EXTRA_PROPS '$EXTRA_PROPS' unknown (off|true), keeping off"; return 0 ;;
     esac
     if [[ ! -f $pp ]]; then warn "extra props: $pp does not exist, skipped"; return 0; fi
@@ -698,9 +770,9 @@ extra_props() {
         # performance / scheduler / memory -> product
         "persist.sys.miui_animator_sched.sched_threads=2"
         "persist.sys.miui.sf_cores=4-7"
-        "ro.miui.affinity.sfui=4-6"
-        "ro.miui.affinity.sfre=4-6"
-        "ro.miui.affinity.sfuireset=0-6"
+        "ro.miui.affinity.sfui=4-7"
+        "ro.miui.affinity.sfre=4-7"
+        "ro.miui.affinity.sfuireset=4-7"
         "persist.sys.minfree_def=73728,92160,110592,154832,482560,579072"
         "persist.sys.minfree_6g=73728,92160,110592,258048,663552,903168"
         "persist.sys.minfree_8g=73728,92160,110592,387072,1105920,1451520"
@@ -716,7 +788,7 @@ extra_props() {
         "ro.vendor.qti.soc_name=sm7475"
         "ro.vendor.qti.soc_model=SM7475"
         # audio -> vendor (ro.vendor.audio.* / vendor.audio.*) and product (the rest)
-        "ro.vendor.audio.sfx.harmankardon=1"
+        "ro.vendor.audio.sfx.harmankardon=true"
         "ro.vendor.audio.speaker.surround.boost=110"
         "ro.vendor.audio.surround.support=true"
         "ro.vendor.audio.vocal.support=true"
@@ -733,7 +805,7 @@ extra_props() {
         "audio.offload.pcm.enable=true"
         "audio.offload.pcm.16bit.enable=true"
         "audio.offload.pcm.24bit.enable=true"
-        "audio.offload.gapless.enabled=false"
+        "audio.offload.gapless.enabled=true"
         "vendor.audio.offload.buffer.size.kb=64"
         "aaudio.mmap_policy=2"
         # haptics -> odm (ro.odm.*) and product
@@ -741,6 +813,227 @@ extra_props() {
         "sys.haptic.media=true"
         "sys.haptic.lowPowerMode=true"
         "sys.haptic.onetrack=true"
+        # additional props requested for extra_props (attached build.prop list;
+        # duplicate keys use the last value from that list)
+        # density
+        "persist.miui.density_v2=440"
+        "ro.sf.lcd_density=440"
+        # first frame acceleration
+        "persist.sys.first.frame.accelerates=true"
+        # millet
+        "persist.sys.powmillet.enable=true"
+        "persist.sys.brightmillet.enable=true"
+        "persist.sys.millet.handshake=true"
+        "persist.sys.millet.newversion=true"
+        "ro.millet.netlink=30"
+        # aptX adaptive
+        "persist.vendor.qcom.bluetooth.aptxadaptiver2_2_support=true"
+        # network voice helper
+        "ro.vendor.audio.voip.assistant=false"
+        "ro.vendor.audio.voiceopti=false"
+        # logd / logging disabled
+        "vendor.bluetooth.startbtlogger=false"
+        "persist.sys.offlinelog.kernel=false"
+        "persist.sys.offlinelog.logcat=false"
+        "persist.sys.offlinelog.logcatkernel=false"
+        "ro.logdumpd.enabled=0"
+        "ro.lmk.debug=false"
+        "ro.kernel.android.checkjni=0"
+        "ro.kernel.checkjni=0"
+        "sys.miui.ndcd=off"
+        "persist.logd.limit=OFF"
+        "persist.logd.size=65536"
+        "persist.logd.size.crash=1M"
+        "persist.logd.size.radio=1M"
+        "persist.logd.size.system=1M"
+        "persist.mm.enable.prefetch=false"
+        "log.tag.stats_log=OFF"
+        "ro.logd.size=64K"
+        "ro.logd.size.stats=64K"
+        # marble port memory / power / radio props
+        "persist.sys.debug.enable_scout_memory_monitor=true"
+        "persist.sys.debug.enable_scout_memory_resume=true"
+        "persist.sys.debug.scout_memory_disable_kgsl=true"
+        "persist.sys.scout_dumpbysocket=true"
+        "persist.sys.scout_binder_gki=true"
+        "persist.sys.device_config_gki=true"
+        "persist.sys.mmms.lowmem.wmark.boost.factor=1"
+        "persist.sys.mms.compact_enable=true"
+        "persist.sys.spc.enabled=true"
+        "persist.sys.spc.gamepay.protect.enabled=true"
+        "persist.sys.use_mi_new_strategy=true"
+        "persist.sys.mmms.switch=true"
+        "persist.sys.mms.bg_apps_limit=96"
+        "persist.sys.mmms.throttled.thread=8960"
+        "persist.sys.spc.protect.critical.count=2"
+        "persist.miui.miperf.enable=true"
+        "ro.miui.notch=1"
+        "persist.miui.extm.enable=1"
+        "persist.miui.extm.version=3.0"
+        "persist.lm.em.per_flush_quota_low=20000"
+        "persist.lm.em.per_flush_quota_medium=12000"
+        "persist.lm.em.per_flush_quota_high=8000"
+        "persist.lm.em.flush_zram_usedrate=30"
+        "persist.em.low_flush_level=5"
+        "persist.em.medium_flush_level=4"
+        "persist.em.high_flush_level=3"
+        "persist.sys.use_boot_compact=true"
+        "persist.sys.stability.abreuse_status=on"
+        "persist.sys.enable_templimit=true"
+        "ro.vendor.radio.5g=3"
+        "ro.vendor.radio.features_common=3"
+        "ro.miui.vicegwsd=true"
+        "persist.vendor.radio.enable_temp_dds=true"
+        "ro.vendor.radio.fastdormancy=true"
+        "ro.display.screen_type=1"
+        "persist.sys.smartpower.display.enable=true"
+        "persist.sys.testTrimMemActivityBg.wk.enable=true"
+        "persist.sys.extra_buffer_num=1"
+        "persist.sys.memory_standard.enable=true"
+        "persist.sys.expend_heap_size=268435456"
+        "persist.sys.expend_min_ram_limit=4"
+        "persist.sys.memory_standard.appheap.enable=true"
+        "persist.sys.memory_standard.handle.time=300000"
+        "persist.sys.smartpower.display_camera_fps_enable=true"
+        "bluetooth.profile.asha.central.enabled=true"
+        "persist.sys.adoptable=force_off"
+        # game audio effect
+        "ro.vendor.audio.game.effect=true"
+        # speaker cleaner
+        "ro.vendor.audio.clean_speaker=true"
+        # dynamic memory / memory management
+        "persist.sys.xring_extm.enable=false"
+        "persist.miui.extm.dm_opt.enable=true"
+        "persist.sys.umms=false"
+        "persist.sys.mms.ufs_swap=false"
+        "persist.sys.umms.v2=false"
+        "persist.sys.mimd.reclaim.enable=false"
+        "persist.lm.em.flush_interval_limit=1000"
+        "persist.sys.stability.swapEnable=true"
+        "persist.sys.mmms.pre.previous.memavailable.thread=171520"
+        "persist.sys.mmms.lower.pre.previous.memavailable.thread=171520"
+        "persist.sys.mmms.file.thrashing.percentage=20"
+        # high accuracy location
+        "persist.vendor.gnss.hpLocSetUI=1"
+        # fast charge acceleration
+        "persist.vendor.accelerate.charge=true"
+        # NFC read reminder 2.0
+        "ro.vendor.nfc.dispatch_optim=2"
+        # dex2oat
+        "persist.miui.dexopt.first_use=true"
+        "dalvik.vm.enable_pr_dexopt=true"
+        "dalvik.vm.boot-dex2oat-cpu-set=0,1,2,3,4,5,6,7"
+        "dalvik.vm.background-dex2oat-cpu-set=0,1,2,3,4,5,6,7"
+        # audio effects
+        "ro.vendor.audio.fweffect=true"
+        "ro.vendor.audio.bose.effect.enable=true"
+        # thumbnail codec preference
+        "media.stagefright.thumbnail.prefer_hw_codecs=false"
+        # NFC touch share
+        "ro.vendor.nfc.mitouch=1"
+        # CPU cores / affinity
+        "persist.sys.miui_animator_sched.bigcores=4-6"
+        "persist.sys.miui_animator_sched.big_prime_cores=4-7"
+        "ro.miui.surfaceflinger_affinity=4-7"
+        # hide PWM switch
+        "ro.display.enable_pwm_switch=false"
+        # SkiaGL renderer
+        "debug.hwui.renderer=skiagl"
+        "debug.renderengine.backend=skiaglthreaded"
+        # iorapd
+        "persist.iorapd.log.verbose=false"
+        "persist.sys.stability.PrereadEnable=false"
+        "persist.sys.stability.PtePrereadEnable=false"
+        # custom wake word
+        "ro.vendor.audio.soundtrigger.wakeupword=2"
+        # privacy shield
+        "ro.sf.support_privacy_shield=false"
+        # attached system.prop list: audio and Bluetooth props
+        # Processing & Offload
+        "audio.offload.disable=false"
+        "audio.deep_buffer.media=true"
+        "audio.safx.pbe.enabled=true"
+        "audio.safx.pbe.hd=true"
+        # Hi-Fi / Hi-Res Defaults
+        "persist.vendor.audio.hifi=true"
+        "persist.vendor.audio.hifi.mode=1"
+        "persist.vendor.audio.hifi.volume=1"
+        "persist.vendor.audio.hires=true"
+        # Stereo / Spatial Simulation
+        "persist.vendor.audio.spk.stereo=1"
+        "persist.vendor.audio.spk.stereo.wide=1"
+        "persist.vendor.audio.spk.stereo.virtualizer=1"
+        "persist.vendor.audio.spk.surround.enable=1"
+        "persist.vendor.audio.spk.stage.width=5"
+        "persist.vendor.audio.spk.stage.depth=3"
+        # Dynamic Range / Loudness
+        "persist.vendor.audio.drc.enable=true"
+        "persist.vendor.audio.drc.mode=2"
+        "persist.vendor.audio.drc.boost=5"
+        "persist.vendor.audio.adaptive.drc=true"
+        "persist.vendor.audio.limiter.enable=false"
+        # Anti Distortion
+        "persist.vendor.audio.noise.reduction=true"
+        "persist.vendor.audio.anti.distortion=true"
+        # Buffer & Resampling
+        "persist.vendor.audio.hw.resample.quality=5"
+        "ro.audio.samplerate=192000"
+        "ro.vendor.audio.sdk.fluencetype=fluencepro"
+        "af.fast_track_multiplier=1"
+        "audio.offload.video=true"
+        "audio.offload.track.enable=true"
+        "audio.offload.pcm.32bit.enable=true"
+        "aaudio.mmap_exclusive_policy=2"
+        "aaudio.hw_burst_min_usec=2000"
+        "ro.audio.flinger_standby_time_ms=3000"
+        "ro.audio.monitorRotation=true"
+        "audio.offload.min.duration.secs=15"
+        "ro.audio.spatializer_enabled=true"
+        "persist.bluetooth.a2dp_ldac.default_quality_mode=0"
+        "persist.bluetooth.opus.enabled=true"
+        "vendor.audio.hal.output.suspend.supported=false"
+        # (Improve Bluetooth)
+        "bluetooth.profile.a2dp.source.enabled=true"
+        "bluetooth.profile.bap.broadcast.assist.enabled=true"
+        "bluetooth.profile.bap.broadcast.source.enabled=true"
+        "bluetooth.profile.bap.unicast.client.enabled=true"
+        "bluetooth.profile.ccp.server.enabled=true"
+        "bluetooth.profile.csip.set_coordinator.enabled=true"
+        "bluetooth.profile.hap.client.enabled=true"
+        "bluetooth.profile.mcp.server.enabled=true"
+        "bluetooth.profile.vcp.controller.enabled=true"
+        "persist.bluetooth.a2dp_aac_abr.enable=false"
+        "persist.bluetooth.bluetooth_audio_hal.disabled=false"
+        "persist.bluetooth.dualconnection.supported=true"
+        "persist.bt.a2dp.aac_disable=false"
+        "persist.bt.a2dp.aptx_hd_disable=false"
+        "persist.bt.power.down=false"
+        "persist.bt.sbc_hd_enabled=1"
+        "persist.service.btui.use_aptx=1"
+        "persist.sys.fflag.override.settings_bluetooth_hearing_aid=true"
+        "persist.vendor.audio.sys.a2h_delay_for_a2dp=50"
+        "persist.vendor.bluetooth.prefferedrole=master"
+        "persist.vendor.bt.a2dp.aac_whitelist=false"
+        "persist.vendor.bt.splita2dp.44_1_war=true"
+        "persist.vendor.btstack.enable.lpa=false"
+        "persist.vendor.qcom.bluetooth.a2dp_mcast_test.enabled=false"
+        "persist.vendor.qcom.bluetooth.aac_frm_ctl.enabled=true"
+        "persist.vendor.qcom.bluetooth.aac_vbr_ctl.enabled=true"
+        "persist.vendor.qcom.bluetooth.aptxadaptiver2_1_support=true"
+        "persist.vendor.qcom.bluetooth.dualmode_transport_support=true"
+        "persist.vendor.qcom.bluetooth.enable.swb=true"
+        "persist.vendor.qcom.bluetooth.enable.swbpm=true"
+        "persist.vendor.qcom.bluetooth.lossless_aptx_adaptive_le.enabled=true"
+        "persist.vendor.qcom.bluetooth.twsp_state.enabled=false"
+        "ro.vendor.audio.btsamplerate.adaptive=true"
+        "ro.vendor.bluetooth.csip_qti=true"
+        "vendor.bluetooth.ldac.abr=false"
+        "vendor.media.audiohal.btwbs=true"
+        # (Bluetooth audio optimization)
+        "persist.bluetooth.a2dp_aac.vbr_supported=true"
+        "vendor.btstack.absolute_volume=false"
+        "persist.vendor.btstack.absolute_volume=false"
+        "persist.vendor.btstack.absvolfeature=false"
     )
     for kv in "${props[@]}"; do
         k=${kv%%=*}; v=${kv#*=}
@@ -757,7 +1050,7 @@ extra_props() {
         n=$((n + 1))
     done
     ok "extra props: $n applied (EXTRA_PROPS=$EXTRA_PROPS)"
-    log "extra props: not included (not recommended or risky in issue #9): privapp=log, debug.*, thermal limit, density 440, hibernate/fast poweron, dpps, display cwb/svi/color mode, ubwc, safemedia bypass, surface_flinger timers, branding"
+    log "extra props: Extra Prop applied (base + attached build.prop/system.prop lists); runtime device tweaks are excluded"
 }
 
 # ------------------------------------------------------------------ AI key entry (issue #6)
@@ -789,7 +1082,7 @@ hide_ai_key() {
         if grep -qE '<bool[[:space:]]+name="input_shortcut_support_ai_key"[[:space:]]*>false</bool>' "$f"; then
             ok "ai key: input_shortcut_support_ai_key=false in ${f#"$P_FS"/} (marble has no AI key)"
         else
-            warn "ai key: ${f#"$P_FS"/} still does not set input_shortcut_support_ai_key=false (the element may use another type), left as is"
+            log "ai key: ${f#"$P_FS"/} still does not set input_shortcut_support_ai_key=false (the element may use another type), left as is"
         fi
     done < <(find "$P_FS" -type f -path '*/cust_features/device_features.xml' -print0 2>/dev/null)
     if [[ $found -eq 0 ]]; then log "ai key: the donor has no cust_features/device_features.xml, nothing to hide"; fi
@@ -887,7 +1180,7 @@ cellbroadcast_from_base() {
     python3 "$SCRIPT_DIR/apk_index.py" "$B_FS" > "$bid" 2>/dev/null || true
     rel=$(awk -F'\t' -v p="$pkg" '$1 == p {print $2; exit}' "$bid")
     if [[ -z $rel ]]; then
-        warn "cellbroadcast: the donor has no $pkg and the base ROM has none either -> emergency alerts will not work"
+        log "cellbroadcast: the donor has no $pkg and the base ROM has none either -> emergency alerts will not work"
         return 0
     fi
     rm -rf "${P_FS:?}/$rel"
@@ -899,14 +1192,27 @@ cellbroadcast_from_base() {
 
 # ------------------------------------------------------------------ from base (HyperOS-Port-Python)
 # replacements.json + props.py toraidl/HyperOS-Port-Python:
-# - bootanimation.zip from the base
+# - bootanimation.zip from prebuilts/bootanimation (repo), or BOOT_ANIM override; base copy as last resort
 # - VoiceTrigger from the base if base Android < 16 and the donor is HyperOS 3+ (donor VoiceTrigger crashes on A15)
 # - drop ro.miui.density.primaryscale (UI scale of the donor screen)
 # - ro.miui.cust_erofs=0 if the base does not set it (marble cust is not erofs)
 files_from_base() {
-    local b p d bver pver f n=0
-    b="$B_FS/product/media/bootanimation.zip"; p="$P_FS/product/media/bootanimation.zip"
-    if [[ -f $b ]]; then mkdir -p "$(dirname "$p")"; cp -f "$b" "$p"; ok "bootanimation.zip from the base"; fi
+    local b p src n=0
+    p="$P_FS/product/media/bootanimation.zip"
+    src=${BOOT_ANIM:-}
+    [[ -n $src ]] || src="$(dirname "$SCRIPT_DIR")/prebuilts/bootanimation/bootanimation.zip"
+    if [[ $src =~ ^https?:// ]]; then
+        src=$(fetch "$src" "$WORK" bootanimation.zip)
+    fi
+    if [[ -f $src ]]; then
+        mkdir -p "$(dirname "$p")"; cp -f "$src" "$p"
+        ok "bootanimation.zip from $src"
+    elif [[ -f "$B_FS/product/media/bootanimation.zip" ]]; then
+        mkdir -p "$(dirname "$p")"; cp -f "$B_FS/product/media/bootanimation.zip" "$p"
+        ok "bootanimation.zip from the base"
+    else
+        log "bootanimation.zip not found (no $src and no base copy)"
+    fi
 
     bver=$(get_prop "$B_FS/product/etc/build.prop" ro.product.build.version.release); bver=${bver%%.*}
     pver=$(cat "$P_FS/mi_ext/etc/build.prop" "$P_FS/product/etc/build.prop" "$P_FS/system/system/build.prop" 2>/dev/null \
@@ -929,6 +1235,40 @@ files_from_base() {
     if [[ -z $(get_prop "$B_FS/product/etc/build.prop" ro.miui.cust_erofs) ]]; then
         set_prop "$P_FS/product/etc/build.prop" ro.miui.cust_erofs 0
         log "props: ro.miui.cust_erofs=0"
+    fi
+}
+
+# ------------------------------------------------------------------ Dolby DAX default config
+# Always use the bundled prebuilts/dax-default.xml instead of the base ROM or
+# donor copy: replace every existing dax-default.xml in the base/port trees and
+# create vendor/etc/dax-default.xml when the base has none.
+dax_default_install() {
+    local src="$SCRIPT_DIR/../prebuilts/dax-default.xml" f rel n=0
+    if [[ ! -s $src ]]; then
+        warn "dax-default: bundled $src missing, skipped"
+        return 0
+    fi
+    while IFS= read -r -d '' f; do
+        cp -f "$src" "$f"
+        chmod 0644 "$f"
+        rel=${f#"$P_FS"/}
+        [[ $rel == "$f" ]] && rel=${f#"$B_FS"/}
+        ok "dax-default: bundled config -> $rel"
+        n=$((n + 1))
+    done < <(find "$B_FS/vendor" "$B_FS/odm" "$P_FS/system" "$P_FS/system_ext" \
+                  "$P_FS/product" "$P_FS/mi_ext" -type f -name 'dax-default.xml' \
+                  -print0 2>/dev/null)
+    if [[ $n -eq 0 ]]; then
+        if [[ ! -d $B_FS/vendor ]]; then
+            warn "dax-default: base vendor not extracted, bundled config skipped"
+            return 0
+        fi
+        mkdir -p "$B_FS/vendor/etc"
+        cp -f "$src" "$B_FS/vendor/etc/dax-default.xml"
+        chmod 0644 "$B_FS/vendor/etc/dax-default.xml"
+        ok "dax-default: bundled config -> vendor/etc/dax-default.xml"
+    else
+        ok "dax-default: bundled config applied ($n file(s), base/donor copies replaced)"
     fi
 }
 
@@ -1008,12 +1348,46 @@ rom_branding() {
 #
 # MiuiVersionCard draws the title from drawable/xiaomi_os_logo* (vector XML, not a
 # string). The logo is replaced by a static RRO overlay (Settings.apk stays untouched,
-# platform signature stays). The version line is NOT touched: HyperOS 4 shows
-# ro.miui.cust_incremental as the OS version, so writing "By Yudharn" there replaced
-# the real version ("Versi OS: ByYudharn.D02").
+# platform signature stays). HyperOS 4 shows ro.miui.cust_incremental as the OS
+# version line: the optional rom_version suffix is APPENDED to it (never replaced, so
+# the real OS version stays visible). The old "By Yudharn" write there replaced the
+# real version ("Versi OS: ByYudharn.D02").
 ydos_branding() {
-    local src out logf apk dir line
+    local src out logf apk dir line ver f v n=0
     local logo_ok=0
+
+    ver=${ROM_VERSION:-}
+    if [[ -n $ver ]]; then
+        if [[ $ver =~ ^[A-Za-z0-9._-]+$ ]]; then
+            while IFS= read -r -d '' f; do
+                v=$(get_prop "$f" ro.miui.cust_incremental)
+                [[ -n $v && $v != *" ($ver)" ]] || continue
+                set_prop "$f" ro.miui.cust_incremental "$v ($ver)"
+                log "YDOS branding: rom_version '$ver' appended to ro.miui.cust_incremental in ${f#"$P_FS"/}"
+                n=$((n + 1))
+            done < <(find "$P_FS" "$B_FS/vendor" "$B_FS/odm" \( -type f -o -type l \) -name '*.prop' -print0 2>/dev/null)
+            if [[ $n -gt 0 ]]; then
+                ok "YDOS branding: rom_version '$ver' appended to the OS version line ($n file(s))"
+            else
+                # The donor does not ship the prop: create it from the OS version so
+                # the suffix is visible, keeping the real version in the value.
+                local target="$P_FS/product/etc/build.prop" osver=""
+                [[ -f $target ]] || target="$P_FS/system/system/build.prop"
+                osver=$(get_prop "$P_FS/mi_ext/etc/build.prop" ro.mi.os.version.incremental)
+                [[ -n $osver ]] || osver=$(get_prop "$target" ro.mi.os.version.incremental)
+                [[ -n $osver ]] || osver=$(get_prop "$target" ro.build.version.incremental)
+                if [[ -f $target && -n $osver ]]; then
+                    osver=${osver#OS}
+                    set_prop "$target" ro.miui.cust_incremental "$osver ($ver)"
+                    log "YDOS branding: ro.miui.cust_incremental not shipped, created as '$osver ($ver)' in ${target#"$P_FS"/}"
+                else
+                    log "YDOS branding: rom_version '$ver' set, no ro.miui.cust_incremental and no OS version to build it from"
+                fi
+            fi
+        else
+            warn "YDOS branding: rom_version '$ver' is not filename-safe (letters, digits, . _ - only), not appended to the OS version line"
+        fi
+    fi
 
     rm -f "$P_FS/product/overlay/YdosSettingsOverlay.apk"
     apk=""
@@ -1028,7 +1402,7 @@ ydos_branding() {
     else
         src="$WORK/ydos_overlay_src"; out="$WORK/YdosSettingsOverlay.apk"; logf="$WORK/ydos_overlay.log"
         rm -rf "$src" "$out"
-        if ! python3 "$SCRIPT_DIR/ydos_branding.py" --settings "$apk" --out "$src" > "$logf" 2>&1; then
+        if ! python3 "$SCRIPT_DIR/ydos_branding.py" --settings "$apk" --out "$src" --version "$ver" > "$logf" 2>&1; then
             while IFS= read -r line; do log "YDOS branding: $line"; done < "$logf"
             warn "YDOS branding: xiaomi_os_logo drawable not found in ${apk#"$P_FS"/} -> About phone logo NOT changed"
         else
@@ -1057,6 +1431,59 @@ ydos_branding() {
         die "YDOS branding: not applied (logo=$logo_ok) - the 'HyperYDOS' About phone brand is mandatory in this port, see LICENSE.txt"
     fi
     ok "YDOS branding: verified (product/overlay/YdosSettingsOverlay.apk)"
+}
+
+# ------------------------------------------------------------------ PowerKeeper FPS limits
+# FPS Limitations Patcher v4.0 (@kashis_cringey_stuffs, public domain),
+# PowerKeeper part only: the build-time dex patch in
+# scripts/powerkeeper_fps_fix.py removes the refresh-rate caps, the thermal
+# display cap, the battery-saver CPU cap and the exported cloud-test handler.
+# Joyose is not patched (it is debloated). auto = patch when PowerKeeper is in
+# the port and java + smali are available, true = fail when it cannot patch,
+# false = skip.
+POWERKEEPER_FPS_FIX=${POWERKEEPER_FPS_FIX:-auto}
+powerkeeper_fps_fix() {
+    local mode=${POWERKEEPER_FPS_FIX,,} apk bj sj api work logf line res
+    case $mode in
+        ""|auto) mode=auto ;;
+        true|1|yes) mode=true ;;
+        false|0|no|off) log "powerkeeper FPS patch: disabled (POWERKEEPER_FPS_FIX=$POWERKEEPER_FPS_FIX)"; return 0 ;;
+        *) warn "powerkeeper FPS patch: POWERKEEPER_FPS_FIX '$POWERKEEPER_FPS_FIX' unknown (auto|true|false), using auto"; mode=auto ;;
+    esac
+    apk=$(find "$P_FS" -type f \( -path '*/priv-app/PowerKeeper/*.apk' -o -path '*/app/PowerKeeper/*.apk' \) 2>/dev/null | head -n1 || true)
+    if [[ -z $apk ]]; then
+        if [[ $mode == true ]]; then die "powerkeeper FPS patch: PowerKeeper.apk not found in the port"; fi
+        log "powerkeeper FPS patch: PowerKeeper.apk not in the port, skipped"; return 0
+    fi
+    bj="$TOOLS_DIR/bin/apktool/baksmali-3.0.5.jar"
+    sj="$TOOLS_DIR/bin/apktool/smali-3.0.5.jar"
+    if ! command -v java >/dev/null || [[ ! -f $bj || ! -f $sj ]]; then
+        if [[ $mode == true ]]; then die "powerkeeper FPS patch: java / baksmali / smali not available in $TOOLS_DIR/bin/apktool/"; fi
+        warn "powerkeeper FPS patch: java / smali not available -> PowerKeeper NOT patched"; return 0
+    fi
+    api=$(get_prop "$P_FS/system/system/build.prop" ro.build.version.sdk)
+    work="$WORK/powerkeeper_fps"; logf="$WORK/powerkeeper_fps.log"
+    if ! python3 "$SCRIPT_DIR/powerkeeper_fps_fix.py" --apk "$apk" --baksmali "$bj" --smali "$sj" \
+            --api "${api:-34}" --work "$work" > "$logf" 2>&1; then
+        cat "$logf" >&2
+        if [[ $mode == true ]]; then die "powerkeeper FPS patch: dex patch failed"; fi
+        warn "powerkeeper FPS patch: dex patch failed, PowerKeeper left unchanged"; return 0
+    fi
+    while IFS= read -r line; do log "powerkeeper FPS patch: $line"; done < "$logf"
+    res=$(sed -n 's/^RESULT //p' "$logf" | tail -n1)
+    case $res in
+        patched*)
+            apk_sign "$apk"
+            # pre-optimized artifacts were built from the old dex
+            find "$(dirname "$apk")" -type f \( -name '*.odex' -o -name '*.vdex' -o -name '*.oat' \) -delete 2>/dev/null || true
+            ok "powerkeeper FPS patch: PowerKeeper FPS/refresh caps removed (${apk#"$P_FS"/}, re-signed)" ;;
+        notfound*)
+            if [[ $mode == true ]]; then die "powerkeeper FPS patch: no matching PowerKeeper class/method (version not supported)"; fi
+            warn "powerkeeper FPS patch: no matching PowerKeeper class/method, PowerKeeper left unchanged" ;;
+        *)
+            if [[ $mode == true ]]; then die "powerkeeper FPS patch: unexpected result '${res:-none}'"; fi
+            warn "powerkeeper FPS patch: unexpected result '${res:-none}', PowerKeeper left unchanged" ;;
+    esac
 }
 
 # ------------------------------------------------------------------ Framework signature bypass (build-time)

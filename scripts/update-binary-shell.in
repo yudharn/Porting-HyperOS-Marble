@@ -1,0 +1,124 @@
+#!/sbin/bash
+# =============================================================================
+set -o pipefail
+#  update-binary - HyperYDOS @PORT_VERSION@ port for @TARGET_DEVICE@
+#  Shell installer: bin/zstd + super.img.zst at the zip root.
+#  English messages, Yudharn branding. Flash only: no lock/unlock or data wipes;
+#  clears the standard app/dalvik cache directories after flashing.
+#  Generated automatically by port.sh.
+# =============================================================================
+OUTFD=/proc/self/fd/$2
+ZIPFILE="$3"
+ZIPNAME=${ZIPFILE##*/}
+SUPER_FORMAT="@SUPER_FORMAT@"
+FLASH_RECOVERY="@FLASH_RECOVERY@"
+TARGET="@TARGET_DEVICE@"
+SUPER_BYTES="@SUPER_BYTES@"
+ui_print() {
+    echo -e "ui_print $1\nui_print" > "$OUTFD"
+}
+
+abort() {
+    ui_print "! $1"
+    ui_print "! Flash aborted."
+    exit 1
+}
+
+package_extract_file() {
+    unzip -p "$ZIPFILE" "$1" > "$2"
+}
+
+package_extract_zstd() {
+    unzip -p "$ZIPFILE" "$1" | /tmp/bin/zstd -k -d > "$2"
+}
+
+PartitionFilePath=/dev/block/bootdevice/by-name/
+[ -d "$PartitionFilePath" ] || PartitionFilePath=/dev/block/by-name/
+[ -d "$PartitionFilePath" ] || abort "by-name folder not found"
+
+# device and super size check, before anything is written
+dev_ok=0
+for prop in ro.product.device ro.product.vendor.device ro.build.product ro.product.name; do
+    val=$(getprop "$prop" 2>/dev/null)
+    case "$val" in
+        "$TARGET"|"$TARGET"_*|"$TARGET"in) dev_ok=1 ;;
+    esac
+done
+[ "$dev_ok" = 1 ] || abort "Device is not $TARGET ($(getprop ro.product.device))"
+[ -e "${PartitionFilePath}super" ] || abort "super partition not found"
+real=$(blockdev --getsize64 "${PartitionFilePath}super" 2>/dev/null)
+if [ -n "$real" ] && [ "$real" != "$SUPER_BYTES" ]; then
+    abort "Super size mismatch: phone $real, ROM $SUPER_BYTES"
+fi
+
+for m in /system_root /system /system_ext /product /vendor /odm /mi_ext /vendor_dlkm /system_dlkm; do
+    umount "$m" >/dev/null 2>&1
+done
+
+if [ "$SUPER_FORMAT" = "zst" ]; then
+    mkdir -p /tmp/bin
+    unzip -p "$ZIPFILE" bin/zstd > /tmp/bin/zstd || abort "bin/zstd cannot be read from the zip"
+    chmod 0755 /tmp/bin/zstd
+    [ -s /tmp/bin/zstd ] && [ -x /tmp/bin/zstd ] || abort "zstd is empty or not executable in /tmp/bin"
+fi
+
+ui_print " "
+ui_print "$ZIPNAME"
+ui_print "HyperYDOS @PORT_VERSION@ port for @TARGET_DEVICE@"
+ui_print "Script by Yudharn"
+ui_print "ROM by @ROM_AUTHOR@"
+ui_print "Starting flash"
+
+flash_partition() {
+    local partition=$1
+    ui_print "Flashing $partition partition"
+    local slot
+    for slot in a b; do
+        if [ ! -e "${PartitionFilePath}/${partition}_${slot}" ]; then
+            ui_print "  - skip ${partition}_${slot} (partition missing)"
+            continue
+        fi
+        package_extract_file "images/$partition.img" "${PartitionFilePath}/${partition}_${slot}" \
+            || abort "failed to write ${partition}_${slot}"
+    done
+}
+
+for partition in @AB_IMAGES@; do
+    if [ "$partition" = "recovery" ] && [ "$FLASH_RECOVERY" != "true" ]; then
+        ui_print "Skipping recovery partition (custom recovery kept)"
+        continue
+    fi
+    flash_partition "$partition"
+done
+
+ui_print "Flashing super partition"
+if [ "$SUPER_FORMAT" = "zst" ]; then
+    package_extract_zstd "super.img.zst" "${PartitionFilePath}/super" || abort "failed to write super"
+else
+    package_extract_file "images/super.img" "${PartitionFilePath}/super" || abort "failed to write super"
+fi
+
+for partition in @NONAB_IMAGES@; do
+    ui_print "Flashing $partition partition"
+    if [ ! -e "${PartitionFilePath}/$partition" ]; then
+        ui_print "  - skip $partition (partition missing)"
+        continue
+    fi
+    package_extract_file "images/$partition.img" "${PartitionFilePath}/$partition" \
+        || abort "failed to write $partition"
+done
+
+# super only fills slot A, so slot A must be active
+if command -v bootctl >/dev/null 2>&1 && bootctl set-active-boot-slot 0 >/dev/null 2>&1; then
+    ui_print "Active slot: A"
+else
+    ui_print "! Could not set slot A, pick Slot A in the Reboot menu"
+fi
+
+ui_print "Clearing cache"
+rm -rf /data/cache /data/dalvik-cache /data/system/package_cache
+
+ui_print " "
+ui_print "Flash complete"
+ui_print "Reboot to system"
+exit 0
