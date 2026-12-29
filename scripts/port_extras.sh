@@ -21,6 +21,7 @@
 #    drop_autoinstall_packages  drop Play Auto Install (PAI/VPA) stubs and configs (android.autoinstalls.config.*)
 #    cellbroadcast_from_base    donor without the cell broadcast receiver -> take the base one, issue #8
 #    files_from_base            bootanimation (prebuilts/bootanimation), VoiceTrigger (base A15), light props (HyperOS-Port-Python)
+#    dax_default_install         replace base/donor dax-default.xml with prebuilts/dax-default.xml
 #    rom_branding               "by xiaomi.eu" / "by %s" in About phone -> "by $ROM_AUTHOR" (RRO overlay)
 #    ydos_branding              always-on "HyperYDOS" About phone logo (RRO)
 #    framework_sigpatch_install  build-time APK signature bypass patch for framework.jar/services.jar/miui-services.jar
@@ -743,12 +744,13 @@ material_props() {
 # The Extra Prop list: base scheduler/affinity/minfree, perf HAL/input boost,
 # audio HIFI/offload and haptics props, plus the additional build.prop list
 # requested for extra_props (density, millet, logging, marble memory/power/
-# radio, dex2oat, NFC, audio and misc props).
-# Duplicate keys use the last value from the requested list. The SkiaGL render
+# radio, dex2oat, NFC, audio and misc props), plus the requested system.prop
+# audio and Bluetooth list.
+# Duplicate keys use the last value from the requested lists. The SkiaGL render
 # props and runtime device tweaks (thermal sconfig=0, mq-deadline I/O
 # scheduler, package disable) are not applied/disabled.
 # Off by default; EXTRA_PROPS=true (or the workflow input extra_props) applies
-# the 153 props. EXTRA_PROPS=all is accepted as an alias for true for
+# the 228 props. EXTRA_PROPS=all is accepted as an alias for true for
 # compatibility.
 extra_props() {
     local mode=${EXTRA_PROPS,,} pp="$P_FS/product/etc/build.prop"
@@ -802,7 +804,7 @@ extra_props() {
         "audio.offload.pcm.enable=true"
         "audio.offload.pcm.16bit.enable=true"
         "audio.offload.pcm.24bit.enable=true"
-        "audio.offload.gapless.enabled=false"
+        "audio.offload.gapless.enabled=true"
         "vendor.audio.offload.buffer.size.kb=64"
         "aaudio.mmap_policy=2"
         # haptics -> odm (ro.odm.*) and product
@@ -944,6 +946,92 @@ extra_props() {
         "ro.vendor.audio.soundtrigger.wakeupword=2"
         # privacy shield
         "ro.sf.support_privacy_shield=false"
+        # attached system.prop list: audio and Bluetooth props
+        # Processing & Offload
+        "audio.offload.disable=false"
+        "audio.deep_buffer.media=true"
+        "audio.safx.pbe.enabled=true"
+        "audio.safx.pbe.hd=true"
+        # Hi-Fi / Hi-Res Defaults
+        "persist.vendor.audio.hifi=true"
+        "persist.vendor.audio.hifi.mode=1"
+        "persist.vendor.audio.hifi.volume=1"
+        "persist.vendor.audio.hires=true"
+        # Stereo / Spatial Simulation
+        "persist.vendor.audio.spk.stereo=1"
+        "persist.vendor.audio.spk.stereo.wide=1"
+        "persist.vendor.audio.spk.stereo.virtualizer=1"
+        "persist.vendor.audio.spk.surround.enable=1"
+        "persist.vendor.audio.spk.stage.width=5"
+        "persist.vendor.audio.spk.stage.depth=3"
+        # Dynamic Range / Loudness
+        "persist.vendor.audio.drc.enable=true"
+        "persist.vendor.audio.drc.mode=2"
+        "persist.vendor.audio.drc.boost=5"
+        "persist.vendor.audio.adaptive.drc=true"
+        "persist.vendor.audio.limiter.enable=false"
+        # Anti Distortion
+        "persist.vendor.audio.noise.reduction=true"
+        "persist.vendor.audio.anti.distortion=true"
+        # Buffer & Resampling
+        "persist.vendor.audio.hw.resample.quality=5"
+        "ro.audio.samplerate=192000"
+        "ro.vendor.audio.sdk.fluencetype=fluencepro"
+        "af.fast_track_multiplier=1"
+        "audio.offload.video=true"
+        "audio.offload.track.enable=true"
+        "audio.offload.pcm.32bit.enable=true"
+        "aaudio.mmap_exclusive_policy=2"
+        "aaudio.hw_burst_min_usec=2000"
+        "ro.audio.flinger_standby_time_ms=3000"
+        "ro.audio.monitorRotation=true"
+        "audio.offload.min.duration.secs=15"
+        "ro.audio.spatializer_enabled=true"
+        "persist.bluetooth.a2dp_ldac.default_quality_mode=0"
+        "persist.bluetooth.opus.enabled=true"
+        "vendor.audio.hal.output.suspend.supported=false"
+        # (Improve Bluetooth)
+        "bluetooth.profile.a2dp.source.enabled=true"
+        "bluetooth.profile.bap.broadcast.assist.enabled=true"
+        "bluetooth.profile.bap.broadcast.source.enabled=true"
+        "bluetooth.profile.bap.unicast.client.enabled=true"
+        "bluetooth.profile.ccp.server.enabled=true"
+        "bluetooth.profile.csip.set_coordinator.enabled=true"
+        "bluetooth.profile.hap.client.enabled=true"
+        "bluetooth.profile.mcp.server.enabled=true"
+        "bluetooth.profile.vcp.controller.enabled=true"
+        "persist.bluetooth.a2dp_aac_abr.enable=false"
+        "persist.bluetooth.bluetooth_audio_hal.disabled=false"
+        "persist.bluetooth.dualconnection.supported=true"
+        "persist.bt.a2dp.aac_disable=false"
+        "persist.bt.a2dp.aptx_hd_disable=false"
+        "persist.bt.power.down=false"
+        "persist.bt.sbc_hd_enabled=1"
+        "persist.service.btui.use_aptx=1"
+        "persist.sys.fflag.override.settings_bluetooth_hearing_aid=true"
+        "persist.vendor.audio.sys.a2h_delay_for_a2dp=50"
+        "persist.vendor.bluetooth.prefferedrole=master"
+        "persist.vendor.bt.a2dp.aac_whitelist=false"
+        "persist.vendor.bt.splita2dp.44_1_war=true"
+        "persist.vendor.btstack.enable.lpa=false"
+        "persist.vendor.qcom.bluetooth.a2dp_mcast_test.enabled=false"
+        "persist.vendor.qcom.bluetooth.aac_frm_ctl.enabled=true"
+        "persist.vendor.qcom.bluetooth.aac_vbr_ctl.enabled=true"
+        "persist.vendor.qcom.bluetooth.aptxadaptiver2_1_support=true"
+        "persist.vendor.qcom.bluetooth.dualmode_transport_support=true"
+        "persist.vendor.qcom.bluetooth.enable.swb=true"
+        "persist.vendor.qcom.bluetooth.enable.swbpm=true"
+        "persist.vendor.qcom.bluetooth.lossless_aptx_adaptive_le.enabled=true"
+        "persist.vendor.qcom.bluetooth.twsp_state.enabled=false"
+        "ro.vendor.audio.btsamplerate.adaptive=true"
+        "ro.vendor.bluetooth.csip_qti=true"
+        "vendor.bluetooth.ldac.abr=false"
+        "vendor.media.audiohal.btwbs=true"
+        # (Bluetooth audio optimization)
+        "persist.bluetooth.a2dp_aac.vbr_supported=true"
+        "vendor.btstack.absolute_volume=false"
+        "persist.vendor.btstack.absolute_volume=false"
+        "persist.vendor.btstack.absvolfeature=false"
     )
     for kv in "${props[@]}"; do
         k=${kv%%=*}; v=${kv#*=}
@@ -960,7 +1048,7 @@ extra_props() {
         n=$((n + 1))
     done
     ok "extra props: $n applied (EXTRA_PROPS=$EXTRA_PROPS)"
-    log "extra props: Extra Prop applied (base + attached list); SkiaGL render props and runtime device tweaks are excluded"
+    log "extra props: Extra Prop applied (base + attached build.prop/system.prop lists); SkiaGL render props and runtime device tweaks are excluded"
 }
 
 # ------------------------------------------------------------------ AI key entry (issue #6)
@@ -1145,6 +1233,40 @@ files_from_base() {
     if [[ -z $(get_prop "$B_FS/product/etc/build.prop" ro.miui.cust_erofs) ]]; then
         set_prop "$P_FS/product/etc/build.prop" ro.miui.cust_erofs 0
         log "props: ro.miui.cust_erofs=0"
+    fi
+}
+
+# ------------------------------------------------------------------ Dolby DAX default config
+# Always use the bundled prebuilts/dax-default.xml instead of the base ROM or
+# donor copy: replace every existing dax-default.xml in the base/port trees and
+# create vendor/etc/dax-default.xml when the base has none.
+dax_default_install() {
+    local src="$SCRIPT_DIR/../prebuilts/dax-default.xml" f rel n=0
+    if [[ ! -s $src ]]; then
+        warn "dax-default: bundled $src missing, skipped"
+        return 0
+    fi
+    while IFS= read -r -d '' f; do
+        cp -f "$src" "$f"
+        chmod 0644 "$f"
+        rel=${f#"$P_FS"/}
+        [[ $rel == "$f" ]] && rel=${f#"$B_FS"/}
+        ok "dax-default: bundled config -> $rel"
+        n=$((n + 1))
+    done < <(find "$B_FS/vendor" "$B_FS/odm" "$P_FS/system" "$P_FS/system_ext" \
+                  "$P_FS/product" "$P_FS/mi_ext" -type f -name 'dax-default.xml' \
+                  -print0 2>/dev/null)
+    if [[ $n -eq 0 ]]; then
+        if [[ ! -d $B_FS/vendor ]]; then
+            warn "dax-default: base vendor not extracted, bundled config skipped"
+            return 0
+        fi
+        mkdir -p "$B_FS/vendor/etc"
+        cp -f "$src" "$B_FS/vendor/etc/dax-default.xml"
+        chmod 0644 "$B_FS/vendor/etc/dax-default.xml"
+        ok "dax-default: bundled config -> vendor/etc/dax-default.xml"
+    else
+        ok "dax-default: bundled config applied ($n file(s), base/donor copies replaced)"
     fi
 }
 

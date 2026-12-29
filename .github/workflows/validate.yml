@@ -221,6 +221,9 @@ jobs:
       - name: Extra prop tweaks regression test
         run: bash tests/test_extra_props.sh
 
+      - name: Dolby DAX default config regression test
+        run: bash tests/test_dax_default.sh
+
       - name: HyperYDOS branding regression test
         # Always-on About phone logo RRO generated from the donor Settings
         # drawables; the OS version line is left untouched.

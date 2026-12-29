@@ -2,10 +2,11 @@
 # Regression test for extra_props (port_extras.sh).
 #
 # Issue #9: optional extra build.prop tweaks. EXTRA_PROPS defaults to off;
-# true applies 151 Extra Prop props: the 42 base props plus the 109 additional
-# props from the requested attached build.prop list (after
-# last-value-wins deduplication). SkiaGL render props and runtime device tweaks
-# are not applied; EXTRA_PROPS=all is kept as a compatibility alias for true.
+# true applies 228 Extra Prop props: the 42 base props plus the 109 additional
+# props from the requested attached build.prop list plus the 77 new audio and
+# Bluetooth props from the attached system.prop list (after last-value-wins
+# deduplication). SkiaGL render props and runtime device tweaks are not applied;
+# EXTRA_PROPS=all is kept as a compatibility alias for true.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -48,7 +49,7 @@ pp_props=(persist.sys.miui_animator_sched.sched_threads persist.sys.miui.sf_core
     sys.haptic.media sys.haptic.lowPowerMode sys.haptic.onetrack)
 pp_vals=(2 4-7 4-7 4-7 4-7 "73728,92160,110592,154832,482560,579072"
     "73728,92160,110592,258048,663552,903168" "73728,92160,110592,387072,1105920,1451520"
-    8 speed true true 87 true true true true false 2 true true true)
+    8 speed true true 87 true true true true true 2 true true true)
 
 vb_props=(vendor.mm.enable.qcom_parser persist.vendor.display.miui.composer_boost
     persist.vendor.qti.input_boost_freq persist.vendor.qti.input_boost_ms
@@ -94,6 +95,18 @@ added_pp_props=(
     persist.sys.miui_animator_sched.big_prime_cores ro.miui.surfaceflinger_affinity
     ro.display.enable_pwm_switch ro.hwui.use_vulkan persist.iorapd.log.verbose
     persist.sys.stability.PrereadEnable persist.sys.stability.PtePrereadEnable ro.sf.support_privacy_shield
+    audio.offload.disable audio.deep_buffer.media audio.safx.pbe.enabled
+    audio.safx.pbe.hd ro.audio.samplerate af.fast_track_multiplier
+    audio.offload.video audio.offload.track.enable audio.offload.pcm.32bit.enable
+    aaudio.mmap_exclusive_policy aaudio.hw_burst_min_usec ro.audio.flinger_standby_time_ms
+    ro.audio.monitorRotation audio.offload.min.duration.secs ro.audio.spatializer_enabled
+    persist.bluetooth.a2dp_ldac.default_quality_mode persist.bluetooth.opus.enabled bluetooth.profile.a2dp.source.enabled
+    bluetooth.profile.bap.broadcast.assist.enabled bluetooth.profile.bap.broadcast.source.enabled bluetooth.profile.bap.unicast.client.enabled
+    bluetooth.profile.ccp.server.enabled bluetooth.profile.csip.set_coordinator.enabled bluetooth.profile.hap.client.enabled
+    bluetooth.profile.mcp.server.enabled bluetooth.profile.vcp.controller.enabled persist.bluetooth.a2dp_aac_abr.enable
+    persist.bluetooth.bluetooth_audio_hal.disabled persist.bluetooth.dualconnection.supported persist.bt.a2dp.aac_disable
+    persist.bt.a2dp.aptx_hd_disable persist.bt.power.down persist.bt.sbc_hd_enabled
+    persist.service.btui.use_aptx persist.sys.fflag.override.settings_bluetooth_hearing_aid persist.bluetooth.a2dp_aac.vbr_supported
 )
 added_pp_vals=(
     "440" "440" "true" "true" "true" "true" "true" "30" "false" "false" "false" "0" "false" "0" "0" "off"
@@ -103,6 +116,10 @@ added_pp_vals=(
     "true" "true" "force_off" "false" "true" "false" "false" "false" "false" "1000" "true" "171520" "171520"
     "20" "true" "true" "0,1,2,3,4,5,6,7" "0,1,2,3,4,5,6,7" "false" "4-6" "4-7" "4-7" "false" "true" "false"
     "false" "false" "false"
+    "false" "true" "true" "true" "192000" "1" "true" "true" "true" "2"
+    "2000" "3000" "true" "15" "true" "0" "true" "true" "true" "true"
+    "true" "true" "true" "true" "true" "true" "false" "false" "true" "false"
+    "false" "false" "1" "1" "true" "true"
 )
 added_vb_props=(
     persist.vendor.qcom.bluetooth.aptxadaptiver2_2_support ro.vendor.audio.voip.assistant
@@ -111,9 +128,28 @@ added_vb_props=(
     ro.vendor.audio.game.effect ro.vendor.audio.clean_speaker persist.vendor.gnss.hpLocSetUI
     persist.vendor.accelerate.charge ro.vendor.nfc.dispatch_optim ro.vendor.audio.fweffect
     ro.vendor.audio.bose.effect.enable ro.vendor.nfc.mitouch ro.vendor.audio.soundtrigger.wakeupword
+    persist.vendor.audio.hifi persist.vendor.audio.hifi.mode persist.vendor.audio.hifi.volume
+    persist.vendor.audio.hires persist.vendor.audio.spk.stereo persist.vendor.audio.spk.stereo.wide
+    persist.vendor.audio.spk.stereo.virtualizer persist.vendor.audio.spk.surround.enable persist.vendor.audio.spk.stage.width
+    persist.vendor.audio.spk.stage.depth persist.vendor.audio.drc.enable persist.vendor.audio.drc.mode
+    persist.vendor.audio.drc.boost persist.vendor.audio.adaptive.drc persist.vendor.audio.limiter.enable
+    persist.vendor.audio.noise.reduction persist.vendor.audio.anti.distortion persist.vendor.audio.hw.resample.quality
+    ro.vendor.audio.sdk.fluencetype vendor.audio.hal.output.suspend.supported persist.vendor.audio.sys.a2h_delay_for_a2dp
+    persist.vendor.bluetooth.prefferedrole persist.vendor.bt.a2dp.aac_whitelist persist.vendor.bt.splita2dp.44_1_war
+    persist.vendor.btstack.enable.lpa persist.vendor.qcom.bluetooth.a2dp_mcast_test.enabled persist.vendor.qcom.bluetooth.aac_frm_ctl.enabled
+    persist.vendor.qcom.bluetooth.aac_vbr_ctl.enabled persist.vendor.qcom.bluetooth.aptxadaptiver2_1_support persist.vendor.qcom.bluetooth.dualmode_transport_support
+    persist.vendor.qcom.bluetooth.enable.swb persist.vendor.qcom.bluetooth.enable.swbpm persist.vendor.qcom.bluetooth.lossless_aptx_adaptive_le.enabled
+    persist.vendor.qcom.bluetooth.twsp_state.enabled ro.vendor.audio.btsamplerate.adaptive ro.vendor.bluetooth.csip_qti
+    vendor.bluetooth.ldac.abr vendor.media.audiohal.btwbs vendor.btstack.absolute_volume
+    persist.vendor.btstack.absolute_volume persist.vendor.btstack.absvolfeature
 )
 added_vb_vals=(
     "true" "false" "false" "false" "3" "3" "true" "true" "true" "true" "1" "true" "2" "true" "true" "1" "2"
+    "true" "1" "1" "true" "1" "1" "1" "1" "5" "3"
+    "true" "2" "5" "true" "false" "true" "true" "5" "fluencepro" "false"
+    "50" "master" "false" "true" "false" "false" "true" "true" "true" "true"
+    "true" "true" "true" "false" "true" "true" "false" "true" "false" "false"
+    "false"
 )
 added_odm_props=(
 )
@@ -137,7 +173,7 @@ P_FS="$work/no" B_FS="$work/no/base" EXTRA_PROPS=bogus extra_props >"$work/bogus
 check "unknown value: warns and stays off" grep -q 'unknown (off|true)' "$work/bogus.out"
 check "unknown value: product untouched" cmp -s "$work/no.before.product" "$work/no/product/etc/build.prop"
 
-# C: true -> the 151 props land in their partitions, conflicts on kept keys corrected
+# C: true -> the 228 props land in their partitions, conflicts on kept keys corrected
 make_tree "$work/on"
 P_FS="$work/on" B_FS="$work/on/base" EXTRA_PROPS=true extra_props >"$work/on.out" 2>&1
 i=0
@@ -171,26 +207,30 @@ check "kept existing aaudio value corrected" test "$(get_prop "$work/on/base/ven
 check "unrelated product prop kept" grep -q '^ro.product.test=1$' "$work/on/product/etc/build.prop"
 check "unrelated vendor prop kept" grep -q '^ro.vendor.vendor_test=1$' "$work/on/base/vendor/build.prop"
 check "unrelated odm prop kept" grep -q '^ro.odm.odm_test=1$' "$work/on/base/odm/etc/build.prop"
-check "Prop.txt audio addition not applied (product)" bash -c "! grep -q '^ro.audio.spatializer_enabled=' '$work/on/product/etc/build.prop'"
-check "Prop.txt audio addition not applied (vendor)" bash -c "! grep -q '^persist.vendor.audio.hifi=' '$work/on/base/vendor/build.prop'"
-check "Prop.txt offload addition not applied (product)" bash -c "! grep -q '^audio.offload.disable=' '$work/on/product/etc/build.prop'"
+check "system.prop audio addition applied (product)" test "$(get_prop "$work/on/product/etc/build.prop" ro.audio.spatializer_enabled)" = true
+check "system.prop audio addition applied (vendor)" test "$(get_prop "$work/on/base/vendor/build.prop" persist.vendor.audio.hifi)" = true
+check "system.prop offload addition applied (product)" test "$(get_prop "$work/on/product/etc/build.prop" audio.offload.disable)" = false
 check "Prop.txt media addition not applied" bash -c "! grep -q '^ro.vendor.media.video.frc.support=' '$work/on/base/vendor/build.prop'"
-check "Prop.txt Bluetooth addition not applied" bash -c "! grep -q '^bluetooth.profile.a2dp.source.enabled=' '$work/on/product/etc/build.prop'"
+check "system.prop Bluetooth addition applied" test "$(get_prop "$work/on/product/etc/build.prop" bluetooth.profile.a2dp.source.enabled)" = true
 check "Prop.txt USB audio addition not applied" bash -c "! grep -q '^vendor.audio.usb.perio=' '$work/on/base/vendor/build.prop'"
 check "Prop.txt UX addition not applied" bash -c "! grep -q '^view.scroll_friction=' '$work/on/product/etc/build.prop'"
 check "Prop.txt dalvik addition not applied" bash -c "! grep -q '^persist.sys.dalvik.multithread=' '$work/on/product/etc/build.prop'"
 check "SkiaGL renderer not applied" bash -c "! grep -q '^debug.hwui.renderer=' '$work/on/product/etc/build.prop'"
 check "SkiaGL backend not applied" bash -c "! grep -q '^debug.renderengine.backend=' '$work/on/product/etc/build.prop'"
 check "existing audio surround boost value preserved" test "$(get_prop "$work/on/base/vendor/build.prop" ro.vendor.audio.speaker.surround.boost)" = 110
-check "existing offload gapless value preserved" test "$(get_prop "$work/on/product/etc/build.prop" audio.offload.gapless.enabled)" = false
+check "existing offload gapless overridden by system.prop" test "$(get_prop "$work/on/product/etc/build.prop" audio.offload.gapless.enabled)" = true
 check "duplicate flush levels use last value (low)" test "$(get_prop "$work/on/product/etc/build.prop" persist.em.low_flush_level)" = 5
 check "duplicate flush levels use last value (medium)" test "$(get_prop "$work/on/product/etc/build.prop" persist.em.medium_flush_level)" = 4
 check "duplicate flush levels use last value (high)" test "$(get_prop "$work/on/product/etc/build.prop" persist.em.high_flush_level)" = 3
 check "added vendor prop not written to product" bash -c "! grep -q '^ro.vendor.audio.game.effect=' '$work/on/product/etc/build.prop'"
 check "added product prop not written to vendor" bash -c "! grep -q '^persist.miui.density_v2=' '$work/on/base/vendor/build.prop'"
-check "applied count logged" grep -q 'extra props: 151 applied' "$work/on.out"
-check "deduplicated count not raw" bash -c "! grep -q 'extra props: 172 applied' '$work/on.out'"
-check "Extra Prop behavior logged" grep -q 'Extra Prop applied (base + attached list)' "$work/on.out"
+check "applied count logged" grep -q 'extra props: 228 applied' "$work/on.out"
+check "deduplicated count not raw" bash -c "! grep -q 'extra props: 236 applied' '$work/on.out'"
+check "Extra Prop behavior logged" grep -q 'Extra Prop applied (base + attached build.prop/system.prop lists)' "$work/on.out"
+check "system.prop audio vendor prop applied" test "$(get_prop "$work/on/base/vendor/build.prop" persist.vendor.audio.hifi)" = true
+check "system.prop product prop applied" test "$(get_prop "$work/on/product/etc/build.prop" audio.offload.disable)" = false
+check "system.prop Bluetooth vendor prop applied" test "$(get_prop "$work/on/base/vendor/build.prop" persist.vendor.qcom.bluetooth.enable.swb)" = true
+check "system.prop Bluetooth product prop applied" test "$(get_prop "$work/on/product/etc/build.prop" bluetooth.profile.mcp.server.enabled)" = true
 
 # D: the not-recommended / risky props are never written and keep their current values
 check "privapp enforcement stays enforce" test "$(get_prop "$work/on/system/system/build.prop" ro.control_privapp_permissions)" = enforce
@@ -224,7 +264,7 @@ check "no vendor build.prop: warns" grep -q 'does not exist' "$work/nov.out"
 check "no vendor build.prop: product prop still applied" test "$(get_prop "$work/nov/product/etc/build.prop" sys.haptic.media)" = true
 check "no vendor build.prop: vendor prop skipped" bash -c "! grep -q 'vendor.audio.offload.buffer.size.kb' '$work/nov/product/etc/build.prop'"
 
-# F: all is a compatibility alias for true and applies the same 151 props
+# F: all is a compatibility alias for true and applies the same 228 props
 make_tree "$work/all"
 P_FS="$work/all" B_FS="$work/all/base" EXTRA_PROPS=all extra_props >"$work/all.out" 2>&1
 ap="$work/all/product/etc/build.prop"; av="$work/all/base/vendor/build.prop"
@@ -232,7 +272,7 @@ check "all: compatibility alias logs deprecation" grep -q 'EXTRA_PROPS=all is de
 check "all: original prop applied" test "$(get_prop "$ap" ro.miui.affinity.sfui)" = 4-7
 check "all: vendor original prop applied" test "$(get_prop "$av" vendor.mm.enable.qcom_parser)" = 16776951
 check "all: added prop applied" test "$(get_prop "$ap" persist.miui.density_v2)" = 440
-check "all: count is 151" grep -q 'extra props: 151 applied' "$work/all.out"
+check "all: count is 228" grep -q 'extra props: 228 applied' "$work/all.out"
 check "all: count is not 255" bash -c "! grep -q 'extra props: 255 applied' '$work/all.out'"
 check "all: SurfaceFlinger addition not applied" bash -c "! grep -q '^debug.sf.hw=' '$ap'"
 check "all: HDR addition not applied" bash -c "! grep -q '^ro.surface_flinger.has_HDR_display=' '$ap'"

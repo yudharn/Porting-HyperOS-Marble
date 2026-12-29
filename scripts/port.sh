@@ -3004,6 +3004,7 @@ main() {
     drop_rear_screen   # marble has no second display: drop the donor rear-screen app (issue #7)
     cellbroadcast_from_base  # donor without the cell broadcast receiver -> take the base one (issue #8)
     files_from_base
+    dax_default_install
     remove_updater
     if donor_is_eu; then eu_fixes; fi
     rom_branding   # "by xiaomi.eu" in About phone -> "by $ROM_AUTHOR" (empty ROM_AUTHOR = disabled)
