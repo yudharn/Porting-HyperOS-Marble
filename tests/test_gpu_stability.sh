@@ -3,7 +3,8 @@
 #   - KGSL preemption is disabled once in the vendor post-boot script
 #   - the Vulkan property CIL rule is added only when the policy declares the types
 #   - the stale precompiled policy is removed so init compiles the updated CIL
-#   - the frame-limit display props are on by default (DISPLAY_FRAME_UNLOCK=false disables)
+#   - the frame-limit display props are opt-in (DISPLAY_FRAME_UNLOCK=true enables them)
+#   - --no-stability skips only the KGSL/Vulkan patches
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -55,6 +56,18 @@ check "existing display prop replaced" \
 check "other props kept" grep -qx 'ro.product.test=1' "$root/p/product/etc/build.prop"
 check "SF idle timer written" grep -qx 'debug.sf.set_idle_timer_ms=2147483647' "$root/p/product/etc/build.prop"
 
+# --- display unlock alone leaves the stability patches untouched
+root="$work/donly"; make_tree "$root"
+run "$root/b" "$root/p" --display-unlock --no-stability > "$work/donly.out" 2>&1
+check "display-only: preemption block not appended" \
+    bash -c "! grep -q 'kgsl-3d0/preemption' '$root/b/vendor/bin/init.qcom.post_boot.sh'"
+check "display-only: CIL rule not appended" \
+    bash -c "! grep -q 'graphicsengine hwservicemanager_prop' '$root/p/system_ext/etc/selinux/system_ext_sepolicy.cil'"
+check "display-only: precompiled policy kept" \
+    test -f "$root/b/vendor/etc/selinux/precompiled_sepolicy"
+check "display-only: display props written" \
+    grep -qx 'ro.vendor.display.default_fps=120' "$root/p/product/etc/build.prop"
+
 # --- policy without the graphics types: skip the rule, keep the precompiled policy
 root2="$work/b"; make_tree "$root2"
 printf '(type otherdomain)\n' > "$root2/p/system_ext/etc/selinux/system_ext_sepolicy.cil"
@@ -71,12 +84,72 @@ rm -f "$root3/b/vendor/bin/init.qcom.post_boot.sh"
 check "missing post_boot still succeeds" run "$root3/b" "$root3/p"
 
 # --- port.sh wiring
-check "port.sh defaults DISPLAY_FRAME_UNLOCK to true" \
-    grep -q '^DISPLAY_FRAME_UNLOCK=${DISPLAY_FRAME_UNLOCK:-true}' "$repo/scripts/port.sh"
+check "port.sh defaults GPU_STABILITY to false" \
+    grep -q '^GPU_STABILITY=${GPU_STABILITY:-false}' "$repo/scripts/port.sh"
+check "port.sh defaults DISPLAY_FRAME_UNLOCK to false" \
+    grep -q '^DISPLAY_FRAME_UNLOCK=${DISPLAY_FRAME_UNLOCK:-false}' "$repo/scripts/port.sh"
 check "port.sh calls gpu_stability_fix" \
     grep -q '^    gpu_stability_fix' "$repo/scripts/port.sh"
 check "port.sh passes --display-unlock when enabled" \
     grep -q -- '--display-unlock' "$repo/scripts/port.sh"
+
+# --- port.sh toggle behavior
+eval "$(sed -n '/^is_true()/,/^}/p' "$repo/scripts/port.sh")"
+eval "$(sed -n '/^gpu_stability_fix()/,/^}/p' "$repo/scripts/port.sh")"
+log()  { printf 'LOG %s\n' "$*"; }
+ok()   { printf 'OK %s\n' "$*"; }
+warn() { printf 'WARN %s\n' "$*"; }
+die()  { printf 'DIE %s\n' "$*"; exit 1; }
+# shellcheck disable=SC2034
+SCRIPT_DIR="$repo/scripts"
+WORK="$work/gatework"; mkdir -p "$WORK"
+
+groot="$work/gate-off"; make_tree "$groot"
+# shellcheck disable=SC2034
+B_FS="$groot/b" P_FS="$groot/p" GPU_STABILITY=false DISPLAY_FRAME_UNLOCK=false \
+    gpu_stability_fix > "$work/gate-off.out" 2>&1
+check "port.sh off: stability skipped" \
+    bash -c "! grep -q 'kgsl-3d0/preemption' '$groot/b/vendor/bin/init.qcom.post_boot.sh'"
+check "port.sh off: CIL rule skipped" \
+    bash -c "! grep -q 'graphicsengine hwservicemanager_prop' '$groot/p/system_ext/etc/selinux/system_ext_sepolicy.cil'"
+check "port.sh off: display props skipped" \
+    bash -c "! grep -q 'set_idle_timer_ms' '$groot/p/product/etc/build.prop'"
+check "port.sh off: logged disabled" grep -q 'gpu-fix: disabled' "$work/gate-off.out"
+
+groot="$work/gate-stability"; make_tree "$groot"
+# shellcheck disable=SC2034
+B_FS="$groot/b" P_FS="$groot/p" GPU_STABILITY=true DISPLAY_FRAME_UNLOCK=false \
+    gpu_stability_fix > "$work/gate-stability.out" 2>&1
+check "port.sh stability only: preemption appended" \
+    grep -q 'kgsl-3d0/preemption' "$groot/b/vendor/bin/init.qcom.post_boot.sh"
+check "port.sh stability only: display props skipped" \
+    bash -c "! grep -q 'set_idle_timer_ms' '$groot/p/product/etc/build.prop'"
+
+groot="$work/gate-display"; make_tree "$groot"
+# shellcheck disable=SC2034
+B_FS="$groot/b" P_FS="$groot/p" GPU_STABILITY=false DISPLAY_FRAME_UNLOCK=true \
+    gpu_stability_fix > "$work/gate-display.out" 2>&1
+check "port.sh display only: display props written" \
+    grep -qx 'ro.vendor.display.default_fps=120' "$groot/p/product/etc/build.prop"
+check "port.sh display only: preemption skipped" \
+    bash -c "! grep -q 'kgsl-3d0/preemption' '$groot/b/vendor/bin/init.qcom.post_boot.sh'"
+
+# --- workflow wiring
+check "workflow exposes gpu_stability default false" \
+    python3 - "$repo/.github/workflows/port-hyperos.yml" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+for name in ("gpu_stability", "display_frame_unlock"):
+    m = re.search(rf"^      {name}:\n((?:        .*\n)+)", text, re.M)
+    assert m, name
+    block = m.group(1)
+    assert re.search(r"^        default: false$", block, re.M), (name, block)
+    assert re.search(r"^        type: boolean$", block, re.M), (name, block)
+PY
+check "workflow passes GPU_STABILITY to port.sh" \
+    grep -qF 'GPU_STABILITY: ${{ inputs.gpu_stability }}' "$repo/.github/workflows/port-hyperos.yml"
+check "workflow passes DISPLAY_FRAME_UNLOCK to port.sh" \
+    grep -qF 'DISPLAY_FRAME_UNLOCK: ${{ inputs.display_frame_unlock }}' "$repo/.github/workflows/port-hyperos.yml"
 check "validate workflow runs this test" \
     grep -q 'tests/test_gpu_stability.sh' "$repo/.github/workflows/validate.yml"
 

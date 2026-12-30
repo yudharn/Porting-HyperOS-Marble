@@ -18,10 +18,12 @@ bridge installation.
 
 The shell-level findings from the same repository are integrated in the port:
 
-- `scripts/gpu_stability_fix.py`: KGSL preemption disabled in the vendor
-  post-boot script, the Vulkan `hwservicemanager_prop` CIL rule (only when the
-  policy declares the types, with the stale precompiled policy removed) and
-  the 120 Hz frame-limit props (on by default; `DISPLAY_FRAME_UNLOCK=false` disables them).
+- `scripts/gpu_stability_fix.py`: opt-in GPU stability patches. With
+  `GPU_STABILITY=true`, KGSL preemption is disabled in the vendor post-boot
+  script and the Vulkan `hwservicemanager_prop` CIL rule is added (only when
+  the policy declares the types, with the stale precompiled policy removed).
+  `DISPLAY_FRAME_UNLOCK=true` writes the 120 Hz frame-limit props; both are off
+  by default.
 - `VNDK_FALLBACK_DIR` (`prebuilts/vndk`): a prebuilt
   `com.android.vndk.v32.apex` is used when the base ROM does not ship the VNDK
   version the marble vendor links against.

@@ -199,7 +199,7 @@ jobs:
         run: bash tests/test_cpulevel_preserve.sh
       - name: GPU stability fix regression test
         # KGSL preemption off, Vulkan hwservicemanager property CIL rule with
-        # stale precompiled policy removal, 120 Hz frame-limit props on by default.
+        # stale precompiled policy removal, and opt-in 120 Hz frame-limit props.
         run: bash tests/test_gpu_stability.sh
       - name: Adreno GPU driver regression test
         # Bundled GPU driver overlay labels/fs_config/runtime contexts,

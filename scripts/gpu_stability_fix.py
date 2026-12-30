@@ -14,12 +14,14 @@ policy of this port (system_ext + vendor/odm CIL); otherwise the policy would
 not compile and the phone would bootloop. The stale precompiled policy is
 removed so init compiles the updated CIL.
 
+The KGSL/SELinux patches are skipped with --no-stability.
+
 The --display-unlock frame-limit props are written to the product build.prop:
 they keep SurfaceFlinger at the 120 Hz maximum instead of going idle. That is
-smoother but uses more battery; port.sh enables them by default and
-DISPLAY_FRAME_UNLOCK=false disables them.
+smoother but uses more battery; port.sh only passes --display-unlock when
+DISPLAY_FRAME_UNLOCK=true.
 
-Usage: gpu_stability_fix.py <base_fs_root> <port_fs_root> [--display-unlock]
+Usage: gpu_stability_fix.py <base_fs_root> <port_fs_root> [--display-unlock] [--no-stability]
 """
 import glob
 import os
@@ -152,14 +154,18 @@ def patch_display(port_root):
 
 
 def main(argv):
-    args = [a for a in argv[1:] if not a.startswith("--")]
-    display = "--display-unlock" in argv[1:]
+    opts = argv[1:]
+    args = [a for a in opts if not a.startswith("--")]
+    display = "--display-unlock" in opts
+    stability = "--no-stability" not in opts
     if len(args) != 2:
         print(__doc__, file=sys.stderr)
         return 2
     base_root, port_root = args
-    changed = patch_post_boot(base_root)
-    changed += patch_sepolicy(base_root, port_root)
+    changed = []
+    if stability:
+        changed += patch_post_boot(base_root)
+        changed += patch_sepolicy(base_root, port_root)
     if display:
         changed += patch_display(port_root)
     for line in changed:

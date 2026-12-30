@@ -107,6 +107,16 @@ on:
         required: false
         default: true
         type: boolean
+      gpu_stability:
+        description: "Apply the GPU stability patches: disable KGSL preemption in the vendor post-boot script and add the Vulkan hwservicemanager property SELinux rule. Default off."
+        required: false
+        default: false
+        type: boolean
+      display_frame_unlock:
+        description: "Write the SurfaceFlinger frame-limit props (pins at 120 Hz; smoother, more battery). Default off."
+        required: false
+        default: false
+        type: boolean
       camera_apk_url:
         description: "MiuiCamera APK URL. Empty = keep the camera from the base/donor"
         required: false
@@ -317,6 +327,8 @@ jobs:
           ARCH64_RUNTIME: ${{ inputs.arch64_runtime }}
           BOOT_IMG: ${{ inputs.boot_img && 'true' || '' }}
           GPU_DRIVER: ${{ inputs.gpu_driver }}
+          GPU_STABILITY: ${{ inputs.gpu_stability }}
+          DISPLAY_FRAME_UNLOCK: ${{ inputs.display_frame_unlock }}
           IORAPD: ${{ inputs.iorapd }}
           MATERIAL_PROPS: ${{ inputs.material_props }}
           EXTRA_PROPS: ${{ inputs.extra_props }}
@@ -418,6 +430,8 @@ jobs:
           EXTRA_PROPS: ${{ inputs.extra_props }}
           BOOT_IMG: ${{ inputs.boot_img }}
           GPU_DRIVER: ${{ inputs.gpu_driver }}
+          GPU_STABILITY: ${{ inputs.gpu_stability }}
+          DISPLAY_FRAME_UNLOCK: ${{ inputs.display_frame_unlock }}
           LUNARIS_DOLBY: ${{ inputs.lunaris_dolby }}
           FIT_FALLBACK_EROFS: ${{ inputs.fit_fallback_erofs }}
           SHARED_LIB_FIX: ${{ inputs.shared_lib_fix }}
@@ -442,6 +456,8 @@ jobs:
             echo "| extra props | ${EXTRA_PROPS:-off} |"
             echo "| Melt-Rebase boot.img | ${BOOT_IMG} |"
             echo "| GPU driver | ${GPU_DRIVER} |"
+            echo "| GPU stability | ${GPU_STABILITY} |"
+            echo "| display frame unlock | ${DISPLAY_FRAME_UNLOCK} |"
             echo "| Lunaris Dolby | ${LUNARIS_DOLBY} |"
             echo "| EROFS fit fallback | ${FIT_FALLBACK_EROFS} |"
             echo "| shared libs | ${SHARED_LIB_FIX:-auto} |"
