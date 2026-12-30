@@ -3,12 +3,13 @@
 #
 # Features that still rely on system packages must not be removed by the
 # default debloat list: Switch Access, MIUIAccessibility, Gallery + Global
-# Calendar, IR Remote, Play Store, and the apps main keeps (Gemini, Maps,
-# Photos, Gmail, YouTube, YouTube Music). TalkBack, Mi Share, Joyose, Google TV
-# and Mi Home were explicitly requested for removal, so they must be gone even
-# though older lists kept them. The donor NFC apps are removed and the base
-# NQNfcNci app replaces them (covered by tests/test_nfc_from_base.sh). The old
-# donor AppVault folder is removed before the bundled patched AppVault is
+# Calendar, Mi Account, IR Remote, Play Store, and the apps main keeps (Gemini,
+# Maps, Photos, Gmail, YouTube, YouTube Music). TalkBack, Mi Share, Joyose,
+# Google TV, Mi Home, BSGameCenter, TinyGame, MiRadio and Wallpaper Carousel
+# (MIGalleryLockscreen) were explicitly requested for removal, so they must be
+# gone even though older lists kept them. The donor NFC apps are removed and the
+# base NQNfcNci app replaces them (covered by tests/test_nfc_from_base.sh). The
+# old donor AppVault folder is removed before the bundled patched AppVault is
 # installed by default_apps_install (covered by tests/test_default_apps.sh).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -40,12 +41,15 @@ debloat_tokens | grep '^!' | sort -u > "$work/keep_tokens"
 
 # --- token-level checks: requested removals present, keep entries present
 for pkg in com.google.android.videos com.xiaomi.smarthome com.google.android.marvin.talkback \
-           com.miui.mishare.connectivity MiShare com.xiaomi.joyose XMNfcNci Nfc_st; do
+           com.miui.mishare.connectivity MiShare com.xiaomi.joyose XMNfcNci Nfc_st \
+           BSGameCenter TinyGame MiRadio MIGalleryLockscreen; do
     check "removed by request: $pkg" grep -qxF "$pkg" "$work/remove_tokens"
 done
+check "Wallpaper Carousel typo MiGalleryLockscreen is not present" absent MiGalleryLockscreen "$work/remove_tokens"
 for keep in com.google.android.accessibility.switchaccess \
             SwitchAccess com.miui.gallery \
             HyperGalleryPluginCn com.xiaomi.calendar MiuiCalendarGlobal \
+            com.xiaomi.account XiaomiAccount \
             com.duokan.phone.remotecontroller MiRemote com.miui.accessibility \
             com.google.android.apps.bard com.google.android.apps.maps \
             com.google.android.apps.photos com.google.android.gm \
@@ -99,6 +103,11 @@ apps = {
     "product/pangu/system/app/Nfc_st/Nfc_st.apk": "com.example.nfcst",
     "product/data-app/MIUINotes/MIUINotes.apk": "com.miui.notes",
     "product/app/MiuiCompass/MiuiCompass.apk": "com.miui.compass",
+    "product/data-app/BSGameCenter/BSGameCenter.apk": "com.xiaomi.gamecenter",
+    "product/data-app/TinyGame/TinyGame.apk": "com.xiaomi.minigame",
+    "product/data-app/MiRadio/MiRadio.apk": "com.miui.fm",
+    "product/data-app/MIGalleryLockscreen/MIGalleryLockscreen.apk": "com.miui.android.fashiongallery",
+    "product/priv-app/XiaomiAccount/XiaomiAccount.apk": "com.xiaomi.account",
 }
 for rel, pkg in apps.items():
     path = os.path.join(root, rel)
@@ -126,6 +135,11 @@ check "donor Nfc_st NFC app removed" test ! -e "$P_FS/product/pangu/system/app/N
 check "old donor AppVault removed before patched install" test ! -e "$P_FS/product/priv-app/PersonalAssistant"
 check "unwanted Notes still debloated" test ! -e "$P_FS/product/data-app/MIUINotes"
 check "unwanted Compass still debloated" test ! -e "$P_FS/product/app/MiuiCompass"
+check "BSGameCenter removed" test ! -e "$P_FS/product/data-app/BSGameCenter"
+check "TinyGame removed" test ! -e "$P_FS/product/data-app/TinyGame"
+check "MiRadio removed" test ! -e "$P_FS/product/data-app/MiRadio"
+check "MIGalleryLockscreen removed" test ! -e "$P_FS/product/data-app/MIGalleryLockscreen"
+check "Mi Account kept" test -f "$P_FS/product/priv-app/XiaomiAccount/XiaomiAccount.apk"
 check "debloat still reports removals" grep -q 'debloat:' "$work/debloat.out"
 
 exit "$fail"

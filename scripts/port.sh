@@ -80,7 +80,7 @@ SHARED_LIB_FIX=${SHARED_LIB_FIX:-auto}      # A17 strict multiArch check: auto =
 HW_CODEC_STOCK_VARIANT=${HW_CODEC_STOCK_VARIANT-}   # stock codec XML suffix to copy new variants from; empty = auto (marble: _ukee, the device's runtime variant)
 HW_CODEC_FIX=${HW_CODEC_FIX:-true}         # HWCodecFix v1.7: rank hardware codecs + create the vendor codec XML variant(s) the donor properties request
 DISPLAY_FRAME_UNLOCK=${DISPLAY_FRAME_UNLOCK:-false}  # true = pin SurfaceFlinger timers at 120 Hz (default false; smoother, more battery)
-GPU_STABILITY=${GPU_STABILITY:-false}                # true = disable KGSL preemption + add Vulkan property rule (default false)
+GPU_STABILITY=${GPU_STABILITY:-false}                # true = disable KGSL preemption (Vulkan property rule is always applied; default false)
 EXTRACT_EROFS=${EXTRACT_EROFS:-}           # optional: a newer extract.erofs (tried first)
 WORK=${WORK:-$PWD/work}
 OUT=${OUT:-$PWD/out}
@@ -2054,34 +2054,34 @@ nits_unlock_fix() {
     ok "nits-unlock: 1000NitsUnlock marble panel XMLs installed"
 }
 
-# GPU stability: disable KGSL preemption in the
-# vendor post-boot script and allow graphicsengine to read the hwservicemanager
-# property (Vulkan pipeline cache). Both patches are opt-in via GPU_STABILITY.
-# The frame-limit props are written only when DISPLAY_FRAME_UNLOCK is true; see
-# scripts/gpu_stability_fix.py.
+# GPU stability: allow graphicsengine to read the hwservicemanager property
+# (Vulkan pipeline cache) at build time; the SELinux rule is always applied.
+# KGSL preemption in the vendor post-boot script is disabled only when
+# GPU_STABILITY is true. The frame-limit props are written only when
+# DISPLAY_FRAME_UNLOCK is true; see scripts/gpu_stability_fix.py.
 gpu_stability_fix() {
     local logf="$WORK/gpu_stability.log" line extra=() mode do_stability=false display=false
     mode=${GPU_STABILITY:-false}; mode=${mode,,}
     case $mode in
         true|1|yes|on) do_stability=true ;;
         false|0|no|off|"") do_stability=false ;;
-        *) warn "gpu-fix: GPU_STABILITY '$GPU_STABILITY' unknown (true|false), skipping stability patches"; do_stability=false ;;
+        *) warn "gpu-fix: GPU_STABILITY '$GPU_STABILITY' unknown (true|false), skipping KGSL preemption patch"; do_stability=false ;;
     esac
     if is_true "$DISPLAY_FRAME_UNLOCK"; then display=true; extra+=(--display-unlock); fi
-    if [[ $do_stability != true && $display != true ]]; then
-        log "gpu-fix: disabled (GPU_STABILITY=$GPU_STABILITY, DISPLAY_FRAME_UNLOCK=$DISPLAY_FRAME_UNLOCK)"
-        return 0
-    fi
-    if [[ $do_stability != true ]]; then extra+=(--no-stability); fi
+    if [[ $do_stability != true ]]; then extra+=(--no-kgsl); fi
     if ! python3 "$SCRIPT_DIR/gpu_stability_fix.py" "$B_FS" "$P_FS" "${extra[@]}" > "$logf" 2>&1; then
         cat "$logf" >&2
         die "gpu-fix: cannot patch the GPU stability settings (do not flash this build)"
     fi
     while IFS= read -r line; do log "$line"; done < "$logf"
-    if [[ $do_stability == true ]]; then
+    if [[ $do_stability == true && $display == true ]]; then
+        ok "gpu-fix: KGSL preemption disabled, Vulkan property rule and display frame-limit props applied"
+    elif [[ $do_stability == true ]]; then
         ok "gpu-fix: KGSL preemption disabled and Vulkan property rule applied"
+    elif [[ $display == true ]]; then
+        ok "gpu-fix: Vulkan property rule and display frame-limit props applied"
     else
-        ok "gpu-fix: display frame-limit props applied"
+        ok "gpu-fix: Vulkan property rule applied"
     fi
 }
 
@@ -2778,7 +2778,7 @@ main() {
     if [[ -n $BOOT_IMG ]]; then check_url BOOT_IMG "$BOOT_IMG"; fi
     if [[ -n $GBOARD_APK ]]; then check_url GBOARD_APK "$GBOARD_APK"; fi
     if [[ -n ${CHROME_APK:-} ]]; then check_url CHROME_APK "$CHROME_APK"; fi
-    apps_check_urls   # default YouTube/YouTube Music + GALLERY_APK / MEDIAEDITOR_APK / CAMERA_APK (GALLERY_OS4_APK is resolved later)
+    apps_check_urls   # Calendar/Screen Recorder defaults + YouTube/YouTube Music + GALLERY_APK / MEDIAEDITOR_APK / CAMERA_APK (GALLERY_OS4_APK is resolved later)
     group_end
 
     group_start "1/7 Base ROM ($TARGET_DEVICE)"
@@ -2913,7 +2913,7 @@ main() {
     nits_unlock_fix  # 1000NitsUnlock marble panel XMLs + labels
     qspm_fix       # A17 gmscore_app -> vendor_hal_qspmhal_client (Adreno profiles via HIDL QSPM)
     cust_feature_resolve_fix  # A17 donor: allow app domains to find HyperOSCustFeatureResolve
-    gpu_stability_fix  # opt-in KGSL preemption off + Vulkan property rule + 120 Hz frame-limit props
+    gpu_stability_fix  # always Vulkan property rule + opt-in KGSL preemption off + 120 Hz frame-limit props
     marble_parity_fix  # keep MGLRU, drop swapon_all, TurboSched rules + sepolicy hash
     hw_codec_fix  # HWCodecFix v1.7: patch vendor codec XMLs + create the requested variant XML(s)
     bluetooth_audio_fix  # BT Audio AIDL bridge + LHDC v5 (needs NDK, Rust, 7z)

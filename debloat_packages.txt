@@ -136,6 +136,9 @@ DownloadProviderUi                         | Downloads app (the provider stays)
 PersonalAssistant                          | App Vault / home screen left widget
 TouchAssistant                             | Quick Ball
 FindDevice                                 | Find Device
+BSGameCenter                               | Game Center
+TinyGame                                   | Mini games
+MiRadio                                    | FM Radio
 Mirror                                     | Xiaomi screen mirroring
 MiLinkService                              | HyperConnect / cast
 MiConnectService                           | HyperConnect
@@ -146,7 +149,7 @@ MiuiBugReport
 XMNfcNci                                   | NFC (donor Xiaomi NCI app; base NQNfcNci replaces it)
 Nfc_st                                     | NFC service/stub (replaced by the base NQNfcNci app)
 MiuiCompass
-MiGalleryLockscreen                        | Wallpaper Carousel
+MIGalleryLockscreen                        | Wallpaper Carousel
 MiuiScanner
 SoundRecorder
 AiAsstVision
@@ -205,6 +208,8 @@ product/data-app/MiMediaEditor
 !HyperGalleryPluginCn                        | Gallery plugin
 !com.xiaomi.calendar                         | Global Calendar
 !MiuiCalendarGlobal                          | Global Calendar
+!com.xiaomi.account                          | Mi Account
+!XiaomiAccount                               | Mi Account
 !com.duokan.phone.remotecontroller           | IR Remote
 !MiRemote                                    | IR Remote APK folder
 !com.google.android.apps.bard                 | Gemini

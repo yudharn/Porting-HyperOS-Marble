@@ -9,19 +9,20 @@ Device-level tweaks applied by the port:
   * allow the graphics engine domain to read the hwservicemanager property,
     which Vulkan needs to generate its pipeline cache correctly.
 
-The SELinux rule is only added when both types are actually declared in the
-policy of this port (system_ext + vendor/odm CIL); otherwise the policy would
-not compile and the phone would bootloop. The stale precompiled policy is
-removed so init compiles the updated CIL.
+The Vulkan SELinux rule is always applied during the ROM build when both types
+are actually declared in the policy of this port (system_ext + vendor/odm CIL);
+otherwise the policy would not compile and the phone would bootloop. The stale
+precompiled policy is removed so init compiles the updated CIL.
 
-The KGSL/SELinux patches are skipped with --no-stability.
+The KGSL preemption patch is skipped with --no-kgsl (port.sh passes it unless
+GPU_STABILITY=true); the Vulkan SELinux rule is still applied.
 
 The --display-unlock frame-limit props are written to the product build.prop:
 they keep SurfaceFlinger at the 120 Hz maximum instead of going idle. That is
 smoother but uses more battery; port.sh only passes --display-unlock when
 DISPLAY_FRAME_UNLOCK=true.
 
-Usage: gpu_stability_fix.py <base_fs_root> <port_fs_root> [--display-unlock] [--no-stability]
+Usage: gpu_stability_fix.py <base_fs_root> <port_fs_root> [--display-unlock] [--no-kgsl]
 """
 import glob
 import os
@@ -157,15 +158,16 @@ def main(argv):
     opts = argv[1:]
     args = [a for a in opts if not a.startswith("--")]
     display = "--display-unlock" in opts
-    stability = "--no-stability" not in opts
+    kgsl = "--no-kgsl" not in opts
     if len(args) != 2:
         print(__doc__, file=sys.stderr)
         return 2
     base_root, port_root = args
     changed = []
-    if stability:
+    if kgsl:
         changed += patch_post_boot(base_root)
-        changed += patch_sepolicy(base_root, port_root)
+    # The Vulkan hwservicemanager property rule is always applied at build time.
+    changed += patch_sepolicy(base_root, port_root)
     if display:
         changed += patch_display(port_root)
     for line in changed:

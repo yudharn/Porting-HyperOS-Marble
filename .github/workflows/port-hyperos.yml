@@ -108,7 +108,7 @@ on:
         default: true
         type: boolean
       gpu_stability:
-        description: "Apply the GPU stability patches: disable KGSL preemption in the vendor post-boot script and add the Vulkan hwservicemanager property SELinux rule. Default off."
+        description: "Disable KGSL preemption in the vendor post-boot script (desktop Vulkan hang fix). The Vulkan hwservicemanager property SELinux rule is always applied during the build. Default off."
         required: false
         default: false
         type: boolean
@@ -143,9 +143,14 @@ on:
         default: true
         type: boolean
       rw_mount:
-        description: "Build EXT4 partitions writable (they still boot read-only: banking apps detect a rw system; set MOUNT_RW=true to mount rw at boot)."
+        description: "Build EXT4 partitions writable (free space, no shared blocks). They still boot read-only: banking apps detect a rw system; enable mount_rw to mount them rw at boot."
         required: false
         default: true
+        type: boolean
+      mount_rw:
+        description: "Mount the EXT4 partitions rw at boot. Off by default: banking apps detect a rw system partition and refuse to run."
+        required: false
+        default: false
         type: boolean
       debug_adb:
         description: "ADB enabled from boot (for logcat during a bootloop). Default OFF for release builds; set true only for debugging bootloops."
@@ -321,6 +326,7 @@ jobs:
           DEBLOAT: ${{ inputs.debloat }}
           DISABLE_ENCRYPTION: ${{ inputs.disable_encryption }}
           RW_MOUNT: ${{ inputs.rw_mount }}
+          MOUNT_RW: ${{ inputs.mount_rw }}
           DEBUG_ADB: ${{ inputs.debug_adb }}
           RECOVERY_IMG: ${{ inputs.recovery_img_url }}
           INSTALLER: ${{ inputs.installer }}
@@ -422,6 +428,7 @@ jobs:
           EXT4_PARTITIONS: ${{ inputs.ext4_partitions }}
           DISABLE_ENCRYPTION: ${{ inputs.disable_encryption }}
           RW_MOUNT: ${{ inputs.rw_mount }}
+          MOUNT_RW: ${{ inputs.mount_rw }}
           DEBUG_ADB: ${{ inputs.debug_adb }}
           INSTALLER: ${{ inputs.installer }}
           ARCH64_RUNTIME: ${{ inputs.arch64_runtime }}
@@ -447,7 +454,7 @@ jobs:
             echo "| EXT4 | ${EXT4_PARTITIONS} |"
             echo "| Encryption off | ${DISABLE_ENCRYPTION} |"
             echo "| RW images | ${RW_MOUNT} |"
-            echo "| Mount rw at boot | ${MOUNT_RW:-false} |"
+            echo "| Mount rw at boot | ${MOUNT_RW} |"
             echo "| Debug ADB | ${DEBUG_ADB} |"
             echo "| Installer | ${INSTALLER} |"
             echo "| arch64 runtime | ${ARCH64_RUNTIME:-auto} |"

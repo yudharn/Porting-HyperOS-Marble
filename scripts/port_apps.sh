@@ -7,7 +7,7 @@
 #    MIUISystemUIPlugin -> miui.systemui.plugin (HyperOS 3 or HyperOS 4 bundled APK, always installed)
 #    Screenshot (Kashi) -> com.miui.screenshot       (bundled APK, always installed)
 #    YOUTUBE_APK        -> com.google.android.youtube            (Morphe YouTube, always installed)
-#    YOUTUBE_MUSIC_APK  -> app.morphe.android.apps.youtube.music (Morphe YouTube Music, always installed)
+#    YOUTUBE_MUSIC_APK  -> com.google.android.apps.youtube.music (Morphe YouTube Music, always installed)
 #    GALLERY_APK        -> com.miui.gallery     (empty = HyperOS 4 donors get GALLERY_OS4_APK, others keep the donor/base gallery)
 #    MEDIAEDITOR_APK   -> com.miui.mediaeditor (empty = not installed; debloat removes it)
 #    CAMERA_APK        -> com.android.camera   (default Camera 6.7.000070.0)
@@ -34,10 +34,15 @@ GALLERY_APK=${GALLERY_APK-}
 GALLERY_OS4_APK=${GALLERY_OS4_APK:-https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/Gallery-5.4.2.10-0907-global-TECHMUKUL.apk}
 MEDIAEDITOR_APK=${MEDIAEDITOR_APK-}
 CAMERA_APK=${CAMERA_APK-https://github.com/Yudharmdn/boot-melt-rebase/releases/download/boot-melt-rebase/Camera_6.7.000070.0.apk}
+CALENDAR_APK_URL=${CALENDAR_APK_URL-https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/Calendar_G-18.0.13.apk}
+SCREENRECORDER_APK_URL=${SCREENRECORDER_APK_URL-https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/Rekam.Layar_4.16.3.9.1.apk}
 APPS_FROM_URL=${APPS_FROM_URL:-true}
 
 # check URLs early (called from stage 0 in port.sh), so a 404 shows up before a 20 minute build
 apps_check_urls() {
+    # Always-installed default apps (independent of APPS_FROM_URL).
+    check_url CALENDAR_APK_URL "$CALENDAR_APK_URL"
+    check_url SCREENRECORDER_APK_URL "$SCREENRECORDER_APK_URL"
     is_true "$APPS_FROM_URL" || return 0
     check_url YOUTUBE_APK "$YOUTUBE_APK"
     check_url YOUTUBE_MUSIC_APK "$YOUTUBE_MUSIC_APK"
@@ -177,6 +182,20 @@ apps_install() {
     rm -rf "$tmp"
 }
 
+# apps_drop_package <package> <reason> : remove every app folder whose APK has this package
+apps_drop_package() {
+    local pkg=$1 reason=$2 idx="$WORK/apps/drop_index.tsv" d n=0
+    mkdir -p "$WORK/apps"
+    python3 "$SCRIPT_DIR/apk_index.py" "$P_FS" > "$idx" 2>/dev/null || true
+    while IFS= read -r d; do
+        [[ -n $d && -d $P_FS/$d ]] || continue
+        rm -rf "${P_FS:?}/$d"
+        ok "Apps: $pkg -> $d removed (${reason})"
+        n=$((n + 1))
+    done < <(awk -F'\t' -v p="$pkg" '$1 == p {print $2}' "$idx" | sort -u)
+    if (( n == 0 )); then log "Apps: $pkg not present, nothing to remove"; fi
+}
+
 # The donor HyperOS major version decides which bundled MIUISystemUIPlugin is installed:
 # HyperOS 3 -> prebuilts/MIUISystemUIPlugin/HyperOS3-MIUISystemUIPlugin.apk
 # HyperOS 4 -> prebuilts/MIUISystemUIPlugin/HyperOS4-MIUISystemUIPlugin.apk
@@ -251,12 +270,17 @@ systemui_plugin_install() {
 #   (privileged allowlists generated from each APK)
 #   Weather: global com.miui.weather2 APK from its release URL, replacing the
 #   debloated CN Weather folder
+#   Calendar: global com.xiaomi.calendar APK from its release URL, replacing
+#   the donor CN calendar (com.android.calendar)
+#   Screen Recorder: com.miui.screenrecorder APK from its release URL
 #   AppVault (com.miui.personalassistant) with libs + privapp allowlist
 #   Screenshot (com.miui.screenshot) with libs, Kashi HyperOS Screenshot mod
-# All APKs are bundled byte-for-byte under prebuilts/default_apps/ and installed
-# after debloat/devices, independently of APPS_FROM_URL. Missing files are skipped
-# with a warning; a missing launcher APK for the detected donor generation fails
-# loudly because the wrong launcher must not be silently installed.
+# Most APKs are bundled byte-for-byte under prebuilts/default_apps/; Weather,
+# Calendar and Screen Recorder are downloaded from their release URLs. All are
+# installed after debloat/devices, independently of APPS_FROM_URL. Missing files
+# are skipped with a warning; a missing launcher APK for the detected donor
+# generation fails loudly because the wrong launcher must not be silently
+# installed.
 
 # install_overlay_apk <apk> [pkg] : copy a fallback overlay APK into product/overlay
 install_overlay_apk() {
@@ -369,6 +393,28 @@ default_apps_install() {
         warn "default_apps: WEATHER_APK_URL empty, global Weather skipped"
     fi
 
+    # ---- Calendar (global APK; replaces the donor CN com.android.calendar) ----
+    src=${CALENDAR_APK_URL:-}
+    if [[ -n $src ]]; then
+        APPS_INSTALL_SKIPPED=0
+        apps_install calendar com.xiaomi.calendar "$src" product/app/MiuiCalendarGlobal
+        if [[ ${APPS_INSTALL_SKIPPED:-0} == 1 ]]; then
+            warn "default_apps: Calendar could not be installed ($src); donor calendar left in place"
+        else
+            apps_drop_package com.android.calendar "replaced by global com.xiaomi.calendar"
+        fi
+    else
+        warn "default_apps: CALENDAR_APK_URL empty, calendar skipped"
+    fi
+
+    # ---- Screen Recorder (global APK replaces the donor com.miui.screenrecorder) ----
+    src=${SCREENRECORDER_APK_URL:-}
+    if [[ -n $src ]]; then
+        apps_install screenrecorder com.miui.screenrecorder "$src" product/data-app/MIUIScreenRecorder
+    else
+        warn "default_apps: SCREENRECORDER_APK_URL empty, screen recorder skipped"
+    fi
+
     # ---- AppVault ----
     src="$pre/appvault/AppVault.apk"
     if [[ -s $src ]]; then
@@ -413,7 +459,7 @@ apps_from_url() {
     if ! is_true "$APPS_FROM_URL"; then log "Apps: app replacement from URLs is disabled (APPS_FROM_URL=false)"; return 0; fi
     mkdir -p "$WORK/apps"
     apps_install youtube com.google.android.youtube "$YOUTUBE_APK" product/app/YouTube
-    apps_install youtube_music app.morphe.android.apps.youtube.music "$YOUTUBE_MUSIC_APK" product/app/YouTubeMusic
+    apps_install youtube_music com.google.android.apps.youtube.music "$YOUTUBE_MUSIC_APK" product/app/YouTubeMusic
     local gpick gallery
     gpick=$(gallery_source); gallery=${gpick#*|}
     if [[ -n $gpick && -n $gallery ]]; then

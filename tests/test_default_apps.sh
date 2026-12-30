@@ -12,9 +12,12 @@ check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then echo "ok: $d"; else e
 GBOARD_URL="https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/Gboard-18.8.3.1022711984-Morphe-5.1.0-NONROOT.apk"
 YT_URL="https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/YouTube-21.49.128-Morphe-2.7.0-dev.4-ROOT.apk"
 YTM_URL="https://github.com/yudharn/YouTube-Patched/releases/download/morphe-v2.7.0-dev.4-yt-21.49.128-ytm-9.50.51-gb-18.8.3.1022711984-p5.1.0/YouTube-Music-9.50.51-Morphe-2.7.0-dev.4-ROOT.apk"
+CAL_URL="https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/Calendar_G-18.0.13.apk"
+SR_URL="https://github.com/yudharn/Builder/releases/download/5.10.270-Melt-Rebase-20260915_2014/Rekam.Layar_4.16.3.9.1.apk"
 
 # defaults without any env override
 unset YOUTUBE_APK YOUTUBE_MUSIC_APK GALLERY_APK MEDIAEDITOR_APK CAMERA_APK APPS_FROM_URL
+unset CALENDAR_APK_URL SCREENRECORDER_APK_URL
 is_true() { [[ ${1,,} == true || $1 == 1 || ${1,,} == yes ]]; }
 log()  { printf 'LOG %s\n' "$*"; }
 ok()   { printf 'OK %s\n' "$*"; }
@@ -27,6 +30,8 @@ source "$repo/scripts/port_apps.sh"
 
 check "YouTube default URL" test "$YOUTUBE_APK" = "$YT_URL"
 check "YouTube Music default URL" test "$YOUTUBE_MUSIC_APK" = "$YTM_URL"
+check "Calendar default URL" test "$CALENDAR_APK_URL" = "$CAL_URL"
+check "Screen Recorder default URL" test "$SCREENRECORDER_APK_URL" = "$SR_URL"
 check "port.sh Gboard default URL" grep -qF "$GBOARD_URL" "$repo/scripts/port.sh"
 check "port.sh Gboard expected package is Morphe Gboard" \
     grep -q '^GBOARD_PACKAGE=${GBOARD_PACKAGE:-com.google.android.inputmethod.latin}' "$repo/scripts/port.sh"
@@ -38,6 +43,10 @@ check "YouTube URL checked at stage 0" \
     grep -qF "CHECK YOUTUBE_APK $YT_URL" "$work/urls.out"
 check "YouTube Music URL checked at stage 0" \
     grep -qF "CHECK YOUTUBE_MUSIC_APK $YTM_URL" "$work/urls.out"
+check "Calendar URL checked at stage 0" \
+    grep -qF "CHECK CALENDAR_APK_URL $CAL_URL" "$work/urls.out"
+check "Screen Recorder URL checked at stage 0" \
+    grep -qF "CHECK SCREENRECORDER_APK_URL $SR_URL" "$work/urls.out"
 check "Camera URL still checked" grep -q '^CHECK CAMERA_APK ' "$work/urls.out"
 check "empty Gallery/MediaEditor URLs not checked" \
     bash -c "! grep -qE 'CHECK (GALLERY|MEDIAEDITOR)_APK' '$work/urls.out'"
@@ -50,13 +59,18 @@ apps_from_url > "$work/apps.out"
 check "YouTube installed by default" \
     grep -qxF "INSTALL youtube|com.google.android.youtube|$YT_URL|product/app/YouTube" "$work/apps.out"
 check "YouTube Music installed by default" \
-    grep -qxF "INSTALL youtube_music|app.morphe.android.apps.youtube.music|$YTM_URL|product/app/YouTubeMusic" "$work/apps.out"
+    grep -qxF "INSTALL youtube_music|com.google.android.apps.youtube.music|$YTM_URL|product/app/YouTubeMusic" "$work/apps.out"
 check "camera still installed" grep -q '^INSTALL camera|com.android.camera|' "$work/apps.out"
 check "gallery/mediaeditor skipped when empty" \
     bash -c "! grep -qE '^INSTALL (gallery|mediaeditor)\\|' '$work/apps.out'"
 APPS_FROM_URL=false apps_from_url > "$work/apps-off.out"
 check "APPS_FROM_URL=false disables URL installs" \
     bash -c "! grep -q '^INSTALL ' '$work/apps-off.out'"
+APPS_FROM_URL=false apps_check_urls > "$work/urls-off.out"
+check "Calendar/Screen Recorder URLs still checked when APPS_FROM_URL=false" \
+    bash -c "grep -qF 'CHECK CALENDAR_APK_URL $CAL_URL' '$work/urls-off.out' && grep -qF 'CHECK SCREENRECORDER_APK_URL $SR_URL' '$work/urls-off.out'"
+check "YouTube URLs not checked when APPS_FROM_URL=false" \
+    bash -c "! grep -qE 'CHECK (YOUTUBE|YOUTUBE_MUSIC)_APK' '$work/urls-off.out'"
 
 # ------------------------------------------------------------------ Gallery default for HyperOS 4
 # HyperOS 4 donors always get the project's modded global Gallery; HyperOS 3
@@ -158,9 +172,14 @@ assert "gboard_apk_url" not in text
 assert "inputs.youtube" not in text.lower() and "inputs.gboard" not in text.lower()
 assert "GBOARD_APK: ${{" not in text
 assert "GBOARD_PACKAGE: com.google.android.inputmethod.latin" in text
+assert "mount_rw" in names, names
+assert text.count("MOUNT_RW: ${{ inputs.mount_rw }}") == 2, "MOUNT_RW must be wired in Port ROM and Summary"
+assert "Mount rw at boot | ${MOUNT_RW}" in text
 print("ok: no Gboard/YouTube workflow options, %d inputs" % len(names))
 PY
 check "workflow has no app options and stays under input cap" true
+check "workflow exposes mount_rw and wires MOUNT_RW" \
+    grep -q 'MOUNT_RW: \${{ inputs.mount_rw }}' "$repo/.github/workflows/port-hyperos.yml"
 
 # ------------------------------------------------------------------ default_apps_install (new default system APKs)
 # Stub apps_install + helpers to record calls, then verify default_apps_install
@@ -170,7 +189,10 @@ INSTALL_CALLS="$work/default_apps_calls"
 : > "$INSTALL_CALLS"
 apps_install() {
     printf 'INSTALL %s|%s|%s|%s\n' "$1" "$2" "$3" "$4" >> "$INSTALL_CALLS"
+    # shellcheck disable=SC2034  # read by default_apps_install()
+    if [[ ${FAIL_CALENDAR:-0} == 1 && $1 == calendar ]]; then APPS_INSTALL_SKIPPED=1; fi
 }
+apps_drop_package() { printf 'DROP %s|%s\n' "$1" "$2" >> "$INSTALL_CALLS"; }
 install_overlay_apk() { printf 'OVERLAY %s\n' "$1" >> "$INSTALL_CALLS"; }
 install_privapp_xml() { printf 'PRIVAPP_XML %s %s\n' "$1" "$2" >> "$INSTALL_CALLS"; }
 install_launcher_perms() { printf 'LAUNCHER_PERMS %s\n' "$1" >> "$INSTALL_CALLS"; }
@@ -179,7 +201,7 @@ donor_hyperos_major() { echo "$DONOR_MAJOR|fake build.prop key=value"; }
 
 log()  { :; }
 ok()   { :; }
-warn() { :; }
+warn() { printf 'WARN %s\n' "$*"; }
 die()  { echo "DIE $*" >&2; exit 1; }
 
 # Need P_FS + WORK for default_apps_install (it calls install_* helpers that use P_FS)
@@ -229,8 +251,23 @@ check "AppVault installed" \
     grep -q "INSTALL appvault|com.miui.personalassistant|.*/prebuilts/default_apps/appvault/AppVault.apk|product/priv-app/MIUIPersonalAssistantPhoneOS2NoBeta" "$INSTALL_CALLS"
 check "Screenshot (Kashi) installed" \
     grep -q "INSTALL screenshot|com.miui.screenshot|.*/prebuilts/default_apps/screenshot/MIUIScreenshot.apk|product/app/MIUIScreenshot" "$INSTALL_CALLS"
+check "global Calendar installed over the donor CN package" \
+    grep -qxF "INSTALL calendar|com.xiaomi.calendar|$CAL_URL|product/app/MiuiCalendarGlobal" "$INSTALL_CALLS"
+check "donor com.android.calendar dropped after Calendar install" \
+    grep -qxF "DROP com.android.calendar|replaced by global com.xiaomi.calendar" "$INSTALL_CALLS"
+check "Screen Recorder installed" \
+    grep -qxF "INSTALL screenrecorder|com.miui.screenrecorder|$SR_URL|product/data-app/MIUIScreenRecorder" "$INSTALL_CALLS"
 check "Privapp XMLs installed for security/package installer/appvault" \
     grep -qc 'PRIVAPP_XML' "$INSTALL_CALLS"
+
+# If the global Calendar cannot be installed, keep the donor CN calendar
+: > "$INSTALL_CALLS"
+FAIL_CALENDAR=1 DONOR_MAJOR=3 default_apps_install > "$work/calendar-fail.out" 2>&1 || true
+unset FAIL_CALENDAR
+check "failed Calendar install leaves com.android.calendar alone" \
+    bash -c "! grep -q '^DROP ' '$INSTALL_CALLS'"
+check "failed Calendar install warns" \
+    grep -q 'Calendar could not be installed' "$work/calendar-fail.out"
 
 # port.sh calls default_apps_install unconditionally
 check "port.sh calls default_apps_install" \
@@ -278,6 +315,51 @@ check "prebuilts: Kashi Screenshot APK present" test -s "$repo/prebuilts/default
 check "prebuilts: Kashi Screenshot APK is valid and com.miui.screenshot" \
     test "$(python3 "$repo/scripts/apk_index.py" --apk "$repo/prebuilts/default_apps/screenshot/MIUIScreenshot.apk")" = "com.miui.screenshot"
 check "prebuilts: obsolete XdConfig.smali removed" test ! -e "$repo/prebuilts/default_apps/DisableApkSignatureVerification/XdConfig.smali"
+
+# apps_drop_package() removes every folder whose APK has the given package
+# re-source the real function (the default_apps_install stub above replaced it)
+unset -f apps_drop_package
+eval "$(sed -n '/^apps_drop_package()/,/^}/p' "$repo/scripts/port_apps.sh")"
+log()  { printf 'LOG %s\n' "$*"; }
+ok()   { printf 'OK %s\n' "$*"; }
+warn() { printf 'WARN %s\n' "$*"; }
+python3 - "$work/old_calendar.apk" <<'PY'
+import struct, sys, zipfile
+
+def spool(strings):
+    data, offs = b"", []
+    for s in strings:
+        offs.append(len(data))
+        b = s.encode()
+        data += bytes([len(s), len(b)]) + b + b"\x00"
+    hsize = 28
+    total = hsize + 4 * len(strings) + len(data)
+    head = struct.pack("<HHIIIIII", 0x0001, hsize, total, len(strings), 0, 0x100,
+                       hsize + 4 * len(strings), 0)
+    return head + struct.pack("<%dI" % len(strings), *offs) + data
+
+strings = ["manifest", "package", "com.android.calendar"]
+pool = spool(strings)
+attr = struct.pack("<IIIHBBI", 0xffffffff, 1, 2, 8, 0, 3, 2)
+ext = struct.pack("<IIHHHHHH", 0xffffffff, 0, 20, 20, 1, 0, 0, 0)
+node = struct.pack("<II", 1, 0)
+elem = struct.pack("<HHI", 0x0102, 16, 8 + len(node) + len(ext) + len(attr)) + node + ext + attr
+manifest = struct.pack("<HHI", 0x0003, 8, 8 + len(pool) + len(elem)) + pool + elem
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("AndroidManifest.xml", manifest)
+PY
+DROP_FS="$work/drop_fs"
+mkdir -p "$DROP_FS/product/data-app/MIUICalendar" "$DROP_FS/product/app/KeepCalendar"
+cp "$work/old_calendar.apk" "$DROP_FS/product/data-app/MIUICalendar/MIUICalendar.apk"
+P_FS="$DROP_FS"
+WORK="$work/drop_work"; mkdir -p "$WORK/apps"
+apps_drop_package com.android.calendar "test replacement" > "$work/drop.out" 2>&1
+check "apps_drop_package removes the matching package folder" \
+    test ! -e "$DROP_FS/product/data-app/MIUICalendar"
+check "apps_drop_package leaves unrelated folders alone" \
+    test -d "$DROP_FS/product/app/KeepCalendar"
+check "apps_drop_package logs the removal" \
+    grep -q 'Apps: com.android.calendar -> product/data-app/MIUICalendar removed' "$work/drop.out"
 
 # prebuilts: permission XMLs present
 check "prebuilts: launcher perms XML (OS3)" test -s "$repo/prebuilts/default_apps/launcher/hyperos3/privapp-permissions-com.miui.home-kashi.xml"

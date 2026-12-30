@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Regression test for scripts/gpu_stability_fix.py:
 #   - KGSL preemption is disabled once in the vendor post-boot script
-#   - the Vulkan property CIL rule is added only when the policy declares the types
+#   - the Vulkan property CIL rule is always applied when the policy declares the types
 #   - the stale precompiled policy is removed so init compiles the updated CIL
 #   - the frame-limit display props are opt-in (DISPLAY_FRAME_UNLOCK=true enables them)
-#   - --no-stability skips only the KGSL/Vulkan patches
+#   - --no-kgsl skips only the KGSL preemption patch
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -56,15 +56,27 @@ check "existing display prop replaced" \
 check "other props kept" grep -qx 'ro.product.test=1' "$root/p/product/etc/build.prop"
 check "SF idle timer written" grep -qx 'debug.sf.set_idle_timer_ms=2147483647' "$root/p/product/etc/build.prop"
 
-# --- display unlock alone leaves the stability patches untouched
+# --- --no-kgsl skips only KGSL preemption; Vulkan rule is still applied
+root="$work/kgslskip"; make_tree "$root"
+run "$root/b" "$root/p" --no-kgsl > "$work/kgslskip.out" 2>&1
+check "no-kgsl: preemption block not appended" \
+    bash -c "! grep -q 'kgsl-3d0/preemption' '$root/b/vendor/bin/init.qcom.post_boot.sh'"
+check "no-kgsl: Vulkan CIL rule still appended" \
+    grep -qxF '(allow graphicsengine hwservicemanager_prop (file (read getattr map open)))' "$root/p/system_ext/etc/selinux/system_ext_sepolicy.cil"
+check "no-kgsl: stale precompiled policy removed" \
+    test ! -e "$root/b/vendor/etc/selinux/precompiled_sepolicy"
+check "no-kgsl: display props not written" \
+    bash -c "! grep -q 'set_idle_timer_ms' '$root/p/product/etc/build.prop'"
+
+# --- display unlock with --no-kgsl writes display props and still applies the Vulkan rule
 root="$work/donly"; make_tree "$root"
-run "$root/b" "$root/p" --display-unlock --no-stability > "$work/donly.out" 2>&1
+run "$root/b" "$root/p" --display-unlock --no-kgsl > "$work/donly.out" 2>&1
 check "display-only: preemption block not appended" \
     bash -c "! grep -q 'kgsl-3d0/preemption' '$root/b/vendor/bin/init.qcom.post_boot.sh'"
-check "display-only: CIL rule not appended" \
-    bash -c "! grep -q 'graphicsengine hwservicemanager_prop' '$root/p/system_ext/etc/selinux/system_ext_sepolicy.cil'"
-check "display-only: precompiled policy kept" \
-    test -f "$root/b/vendor/etc/selinux/precompiled_sepolicy"
+check "display-only: Vulkan CIL rule appended" \
+    grep -qxF '(allow graphicsengine hwservicemanager_prop (file (read getattr map open)))' "$root/p/system_ext/etc/selinux/system_ext_sepolicy.cil"
+check "display-only: precompiled policy removed" \
+    test ! -e "$root/b/vendor/etc/selinux/precompiled_sepolicy"
 check "display-only: display props written" \
     grep -qx 'ro.vendor.display.default_fps=120' "$root/p/product/etc/build.prop"
 
@@ -108,13 +120,13 @@ groot="$work/gate-off"; make_tree "$groot"
 # shellcheck disable=SC2034
 B_FS="$groot/b" P_FS="$groot/p" GPU_STABILITY=false DISPLAY_FRAME_UNLOCK=false \
     gpu_stability_fix > "$work/gate-off.out" 2>&1
-check "port.sh off: stability skipped" \
+check "port.sh off: KGSL preemption skipped" \
     bash -c "! grep -q 'kgsl-3d0/preemption' '$groot/b/vendor/bin/init.qcom.post_boot.sh'"
-check "port.sh off: CIL rule skipped" \
-    bash -c "! grep -q 'graphicsengine hwservicemanager_prop' '$groot/p/system_ext/etc/selinux/system_ext_sepolicy.cil'"
+check "port.sh off: Vulkan CIL rule still applied" \
+    grep -qxF '(allow graphicsengine hwservicemanager_prop (file (read getattr map open)))' "$groot/p/system_ext/etc/selinux/system_ext_sepolicy.cil"
 check "port.sh off: display props skipped" \
     bash -c "! grep -q 'set_idle_timer_ms' '$groot/p/product/etc/build.prop'"
-check "port.sh off: logged disabled" grep -q 'gpu-fix: disabled' "$work/gate-off.out"
+check "port.sh off: Vulkan rule logged" grep -q 'gpu-fix: Vulkan property rule applied' "$work/gate-off.out"
 
 groot="$work/gate-stability"; make_tree "$groot"
 # shellcheck disable=SC2034
@@ -122,6 +134,8 @@ B_FS="$groot/b" P_FS="$groot/p" GPU_STABILITY=true DISPLAY_FRAME_UNLOCK=false \
     gpu_stability_fix > "$work/gate-stability.out" 2>&1
 check "port.sh stability only: preemption appended" \
     grep -q 'kgsl-3d0/preemption' "$groot/b/vendor/bin/init.qcom.post_boot.sh"
+check "port.sh stability only: Vulkan CIL rule applied" \
+    grep -qxF '(allow graphicsengine hwservicemanager_prop (file (read getattr map open)))' "$groot/p/system_ext/etc/selinux/system_ext_sepolicy.cil"
 check "port.sh stability only: display props skipped" \
     bash -c "! grep -q 'set_idle_timer_ms' '$groot/p/product/etc/build.prop'"
 
@@ -133,6 +147,8 @@ check "port.sh display only: display props written" \
     grep -qx 'ro.vendor.display.default_fps=120' "$groot/p/product/etc/build.prop"
 check "port.sh display only: preemption skipped" \
     bash -c "! grep -q 'kgsl-3d0/preemption' '$groot/b/vendor/bin/init.qcom.post_boot.sh'"
+check "port.sh display only: Vulkan CIL rule applied" \
+    grep -qxF '(allow graphicsengine hwservicemanager_prop (file (read getattr map open)))' "$groot/p/system_ext/etc/selinux/system_ext_sepolicy.cil"
 
 # --- workflow wiring
 check "workflow exposes gpu_stability default false" \
