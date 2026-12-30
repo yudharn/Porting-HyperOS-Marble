@@ -82,7 +82,7 @@ on:
           - "true"
           - "false"
       extra_props:
-        description: "Extra Prop: off = nothing | true = 229 unique props (runtime device tweaks disabled)."
+        description: "Extra Prop: off = nothing | true = 215 unique props (runtime device tweaks disabled)."
         required: false
         default: "true"
         type: choice

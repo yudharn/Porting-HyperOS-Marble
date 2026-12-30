@@ -2,11 +2,12 @@
 # Regression test for extra_props (port_extras.sh).
 #
 # Issue #9: optional extra build.prop tweaks. EXTRA_PROPS defaults to off;
-# true applies 229 Extra Prop props: the 42 base props plus the 109 additional
-# props from the requested attached build.prop list plus the 77 new audio and
-# Bluetooth props from the attached system.prop list (after last-value-wins
-# deduplication). The Vulkan UI render prop is replaced by the SkiaGL render
-# props; runtime device tweaks are not applied; EXTRA_PROPS=all is kept as a
+# true applies 215 Extra Prop props: the 33 base props plus the 106 props from
+# the requested attached build.prop list plus the 76 audio and Bluetooth props
+# from the attached system.prop list. Battery-draining CPU/SurfaceFlinger/
+# input/fling/composer boost props and vendor.audio.hal.output.suspend.supported
+# are omitted. The Vulkan UI render prop is replaced by the SkiaGL render props;
+# runtime device tweaks are not applied; EXTRA_PROPS=all is kept as a
 # compatibility alias for true.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -40,32 +41,29 @@ make_tree() { # root
     printf 'ro.odm.odm_test=1\n' > "$root/base/odm/etc/build.prop"
 }
 
-pp_props=(persist.sys.miui_animator_sched.sched_threads persist.sys.miui.sf_cores
-    ro.miui.affinity.sfui ro.miui.affinity.sfre ro.miui.affinity.sfuireset
+pp_props=(persist.sys.miui_animator_sched.sched_threads
     persist.sys.minfree_def persist.sys.minfree_6g persist.sys.minfree_8g
     dalvik.vm.image-dex2oat-threads dalvik.vm.image-dex2oat-filter
     ro.audio.hifi persist.audio.hifi persist.audio.hifi.volume
     audio.offload.enable audio.offload.pcm.enable audio.offload.pcm.16bit.enable
     audio.offload.pcm.24bit.enable audio.offload.gapless.enabled aaudio.mmap_policy
     sys.haptic.media sys.haptic.lowPowerMode sys.haptic.onetrack)
-pp_vals=(2 4-7 4-7 4-7 4-7 "73728,92160,110592,154832,482560,579072"
+pp_vals=(2 "73728,92160,110592,154832,482560,579072"
     "73728,92160,110592,258048,663552,903168" "73728,92160,110592,387072,1105920,1451520"
     8 speed true true 87 true true true true true 2 true true true)
 
-vb_props=(vendor.mm.enable.qcom_parser persist.vendor.display.miui.composer_boost
-    persist.vendor.qti.input_boost_freq persist.vendor.qti.input_boost_ms
-    vendor.perf.gesture_fling_boost.enable persist.vendor.cpucore.device_level
+vb_props=(vendor.mm.enable.qcom_parser
     ro.vendor.qti.soc_name ro.vendor.qti.soc_model ro.vendor.audio.sfx.harmankardon
     ro.vendor.audio.speaker.surround.boost ro.vendor.audio.surround.support
     ro.vendor.audio.vocal.support ro.vendor.audio.bass.enhancer.enable
     ro.vendor.audio.virtualizer.enable ro.vendor.audio.volume.modeler.enable
     ro.vendor.audio.scenario.support ro.vendor.audio.voice.volume.boost
     ro.vendor.audio.ring.filter vendor.audio.offload.buffer.size.kb)
-vb_vals=(16776951 "4-7" "0:1382400 4:1804800 7:2016000" 120 true 3 sm7475 SM7475
+vb_vals=(16776951 sm7475 SM7475
     true 110 true true true true true true none false 64)
 
 added_pp_props=(
-    persist.miui.density_v2 ro.sf.lcd_density persist.sys.first.frame.accelerates persist.sys.powmillet.enable
+    persist.miui.density_v2 ro.sf.lcd_density persist.sys.powmillet.enable
     persist.sys.brightmillet.enable persist.sys.millet.handshake persist.sys.millet.newversion
     ro.millet.netlink persist.sys.offlinelog.kernel persist.sys.offlinelog.logcat
     persist.sys.offlinelog.logcatkernel ro.logdumpd.enabled ro.lmk.debug ro.kernel.android.checkjni
@@ -92,8 +90,7 @@ added_pp_props=(
     persist.sys.mmms.pre.previous.memavailable.thread persist.sys.mmms.lower.pre.previous.memavailable.thread
     persist.sys.mmms.file.thrashing.percentage persist.miui.dexopt.first_use dalvik.vm.enable_pr_dexopt
     dalvik.vm.boot-dex2oat-cpu-set dalvik.vm.background-dex2oat-cpu-set
-    media.stagefright.thumbnail.prefer_hw_codecs persist.sys.miui_animator_sched.bigcores
-    persist.sys.miui_animator_sched.big_prime_cores ro.miui.surfaceflinger_affinity
+    media.stagefright.thumbnail.prefer_hw_codecs
     ro.display.enable_pwm_switch debug.hwui.renderer debug.renderengine.backend persist.iorapd.log.verbose
     persist.sys.stability.PrereadEnable persist.sys.stability.PtePrereadEnable ro.sf.support_privacy_shield
     audio.offload.disable audio.deep_buffer.media audio.safx.pbe.enabled
@@ -110,12 +107,12 @@ added_pp_props=(
     persist.service.btui.use_aptx persist.sys.fflag.override.settings_bluetooth_hearing_aid persist.bluetooth.a2dp_aac.vbr_supported
 )
 added_pp_vals=(
-    "440" "440" "true" "true" "true" "true" "true" "30" "false" "false" "false" "0" "false" "0" "0" "off"
+    "440" "440" "true" "true" "true" "true" "30" "false" "false" "false" "0" "false" "0" "0" "off"
     "OFF" "65536" "1M" "1M" "1M" "false" "OFF" "64K" "64K" "true" "true" "true" "true" "true"
     "true" "1" "true" "true" "true" "true" "true" "96" "8960" "2" "true" "1" "1" "3.0" "20000" "12000" "8000"
     "30" "5" "4" "3" "true" "on" "true" "true" "1" "true" "true" "1" "true" "268435456" "4" "true" "300000"
     "true" "true" "force_off" "false" "true" "false" "false" "false" "false" "1000" "true" "171520" "171520"
-    "20" "true" "true" "0,1,2,3,4,5,6,7" "0,1,2,3,4,5,6,7" "false" "4-6" "4-7" "4-7" "false" "skiagl" "skiaglthreaded" "false"
+    "20" "true" "true" "0,1,2,3,4,5,6,7" "0,1,2,3,4,5,6,7" "false" "false" "skiagl" "skiaglthreaded" "false"
     "false" "false" "false"
     "false" "true" "true" "true" "192000" "1" "true" "true" "true" "2"
     "2000" "3000" "true" "15" "true" "0" "true" "true" "true" "true"
@@ -135,7 +132,7 @@ added_vb_props=(
     persist.vendor.audio.spk.stage.depth persist.vendor.audio.drc.enable persist.vendor.audio.drc.mode
     persist.vendor.audio.drc.boost persist.vendor.audio.adaptive.drc persist.vendor.audio.limiter.enable
     persist.vendor.audio.noise.reduction persist.vendor.audio.anti.distortion persist.vendor.audio.hw.resample.quality
-    ro.vendor.audio.sdk.fluencetype vendor.audio.hal.output.suspend.supported persist.vendor.audio.sys.a2h_delay_for_a2dp
+    ro.vendor.audio.sdk.fluencetype persist.vendor.audio.sys.a2h_delay_for_a2dp
     persist.vendor.bluetooth.prefferedrole persist.vendor.bt.a2dp.aac_whitelist persist.vendor.bt.splita2dp.44_1_war
     persist.vendor.btstack.enable.lpa persist.vendor.qcom.bluetooth.a2dp_mcast_test.enabled persist.vendor.qcom.bluetooth.aac_frm_ctl.enabled
     persist.vendor.qcom.bluetooth.aac_vbr_ctl.enabled persist.vendor.qcom.bluetooth.aptxadaptiver2_1_support persist.vendor.qcom.bluetooth.dualmode_transport_support
@@ -147,7 +144,7 @@ added_vb_props=(
 added_vb_vals=(
     "true" "false" "false" "false" "3" "3" "true" "true" "true" "true" "1" "true" "2" "true" "true" "1" "2"
     "true" "1" "1" "true" "1" "1" "1" "1" "5" "3"
-    "true" "2" "5" "true" "false" "true" "true" "5" "fluencepro" "false"
+    "true" "2" "5" "true" "false" "true" "true" "5" "fluencepro"
     "50" "master" "false" "true" "false" "false" "true" "true" "true" "true"
     "true" "true" "true" "false" "true" "true" "false" "true" "false" "false"
     "false"
@@ -174,7 +171,7 @@ P_FS="$work/no" B_FS="$work/no/base" EXTRA_PROPS=bogus extra_props >"$work/bogus
 check "unknown value: warns and stays off" grep -q 'unknown (off|true)' "$work/bogus.out"
 check "unknown value: product untouched" cmp -s "$work/no.before.product" "$work/no/product/etc/build.prop"
 
-# C: true -> the 229 props land in their partitions, conflicts on kept keys corrected
+# C: true -> the 215 props land in their partitions, conflicts on kept keys corrected
 make_tree "$work/on"
 P_FS="$work/on" B_FS="$work/on/base" EXTRA_PROPS=true extra_props >"$work/on.out" 2>&1
 i=0
@@ -203,7 +200,7 @@ for k in "${added_odm_props[@]}"; do
     i=$((i + 1))
 done
 check "odm: haptic support" test "$(get_prop "$work/on/base/odm/etc/build.prop" ro.odm.mm.vibrator.audio_haptic_support)" = true
-check "kept existing affinity prop corrected" test "$(get_prop "$work/on/product/etc/build.prop" ro.miui.affinity.sfui)" = 4-7
+check "excluded affinity boost prop untouched" test "$(get_prop "$work/on/product/etc/build.prop" ro.miui.affinity.sfui)" = 0-5
 check "kept existing aaudio value corrected" test "$(get_prop "$work/on/base/vendor/build.prop" aaudio.mmap_policy)" = 2
 check "unrelated product prop kept" grep -q '^ro.product.test=1$' "$work/on/product/etc/build.prop"
 check "unrelated vendor prop kept" grep -q '^ro.vendor.vendor_test=1$' "$work/on/base/vendor/build.prop"
@@ -226,8 +223,8 @@ check "duplicate flush levels use last value (medium)" test "$(get_prop "$work/o
 check "duplicate flush levels use last value (high)" test "$(get_prop "$work/on/product/etc/build.prop" persist.em.high_flush_level)" = 3
 check "added vendor prop not written to product" bash -c "! grep -q '^ro.vendor.audio.game.effect=' '$work/on/product/etc/build.prop'"
 check "added product prop not written to vendor" bash -c "! grep -q '^persist.miui.density_v2=' '$work/on/base/vendor/build.prop'"
-check "applied count logged" grep -q 'extra props: 229 applied' "$work/on.out"
-check "deduplicated count not raw" bash -c "! grep -q 'extra props: 236 applied' '$work/on.out'"
+check "applied count logged" grep -q 'extra props: 215 applied' "$work/on.out"
+check "old count not logged" bash -c "! grep -qE 'extra props: (229|236) applied' '$work/on.out'"
 check "Extra Prop behavior logged" grep -q 'Extra Prop applied (base + attached build.prop/system.prop lists)' "$work/on.out"
 check "system.prop audio vendor prop applied" test "$(get_prop "$work/on/base/vendor/build.prop" persist.vendor.audio.hifi)" = true
 check "system.prop product prop applied" test "$(get_prop "$work/on/product/etc/build.prop" audio.offload.disable)" = false
@@ -255,7 +252,12 @@ for k in debug.sf.hw debug.egl.hw debug.hwui.use_hint_manager debug.hwui.render_
          ro.vendor.display.hdr.enabled persist.sys.background_blur_supported \
          persist.vendor.audio.safe.volume ro.config.nocheckin dalvik.vm.checkjni \
          ro.com.google.ime.theme_id debug.sqlite.wal.syncmode debug.sqlite.journalmode \
-         ro.hwui.use_vulkan; do
+         ro.hwui.use_vulkan persist.sys.miui.sf_cores ro.miui.affinity.sfre ro.miui.affinity.sfuireset \
+         ro.miui.surfaceflinger_affinity persist.vendor.display.miui.composer_boost \
+         persist.vendor.qti.input_boost_freq persist.vendor.qti.input_boost_ms \
+         vendor.perf.gesture_fling_boost.enable persist.vendor.cpucore.device_level \
+         persist.sys.first.frame.accelerates persist.sys.miui_animator_sched.bigcores \
+         persist.sys.miui_animator_sched.big_prime_cores vendor.audio.hal.output.suspend.supported; do
     check "excluded prop absent: $k" bash -c "! grep -qE '^${k//./\\.}=' '$work/on/product/etc/build.prop' '$work/on/system/system/build.prop' '$work/on/base/vendor/build.prop' '$work/on/base/odm/etc/build.prop'"
 done
 
@@ -267,16 +269,16 @@ check "no vendor build.prop: warns" grep -q 'does not exist' "$work/nov.out"
 check "no vendor build.prop: product prop still applied" test "$(get_prop "$work/nov/product/etc/build.prop" sys.haptic.media)" = true
 check "no vendor build.prop: vendor prop skipped" bash -c "! grep -q 'vendor.audio.offload.buffer.size.kb' '$work/nov/product/etc/build.prop'"
 
-# F: all is a compatibility alias for true and applies the same 229 props
+# F: all is a compatibility alias for true and applies the same 215 props
 make_tree "$work/all"
 P_FS="$work/all" B_FS="$work/all/base" EXTRA_PROPS=all extra_props >"$work/all.out" 2>&1
 ap="$work/all/product/etc/build.prop"; av="$work/all/base/vendor/build.prop"
 check "all: compatibility alias logs deprecation" grep -q 'EXTRA_PROPS=all is deprecated' "$work/all.out"
-check "all: original prop applied" test "$(get_prop "$ap" ro.miui.affinity.sfui)" = 4-7
+check "all: original prop applied" test "$(get_prop "$ap" persist.sys.miui_animator_sched.sched_threads)" = 2
 check "all: vendor original prop applied" test "$(get_prop "$av" vendor.mm.enable.qcom_parser)" = 16776951
 check "all: added prop applied" test "$(get_prop "$ap" persist.miui.density_v2)" = 440
-check "all: count is 229" grep -q 'extra props: 229 applied' "$work/all.out"
-check "all: count is not 255" bash -c "! grep -q 'extra props: 255 applied' '$work/all.out'"
+check "all: count is 215" grep -q 'extra props: 215 applied' "$work/all.out"
+check "all: old count is not 229" bash -c "! grep -q 'extra props: 229 applied' '$work/all.out'"
 check "all: SurfaceFlinger addition not applied" bash -c "! grep -q '^debug.sf.hw=' '$ap'"
 check "all: HDR addition not applied" bash -c "! grep -q '^ro.surface_flinger.has_HDR_display=' '$ap'"
 check "all: Dolby Vision addition not applied" bash -c "! grep -q '^ro.media.dolby_vision=' '$ap'"

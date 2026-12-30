@@ -741,17 +741,19 @@ material_props() {
 }
 
 # ------------------------------------------------------------------ Extra props (issue #9)
-# The Extra Prop list: base scheduler/affinity/minfree, perf HAL/input boost,
-# audio HIFI/offload and haptics props, plus the additional build.prop list
-# requested for extra_props (density, millet, logging, marble memory/power/
-# radio, dex2oat, NFC, audio and misc props), plus the requested system.prop
-# audio and Bluetooth list.
+# The Extra Prop list: scheduler/memory, SoC parser, audio HIFI/offload and
+# haptics props, plus the additional build.prop list requested for extra_props
+# (density, millet, logging, marble memory/power/radio, dex2oat, NFC, audio and
+# misc props), plus the requested system.prop audio and Bluetooth list.
+# CPU/SurfaceFlinger/input/fling/composer boost props and the audio HAL suspend
+# override (vendor.audio.hal.output.suspend.supported=false) are omitted to
+# avoid battery drain.
 # Duplicate keys use the last value from the requested lists. The Vulkan UI
 # render prop (ro.hwui.use_vulkan) is removed and replaced by the SkiaGL render
 # props; runtime device tweaks (thermal sconfig=0, mq-deadline I/O scheduler,
 # package disable) are not applied/disabled.
 # Off by default; EXTRA_PROPS=true (or the workflow input extra_props) applies
-# the 229 props. EXTRA_PROPS=all is accepted as an alias for true for
+# the 215 props. EXTRA_PROPS=all is accepted as an alias for true for
 # compatibility.
 extra_props() {
     local mode=${EXTRA_PROPS,,} pp="$P_FS/product/etc/build.prop"
@@ -769,22 +771,13 @@ extra_props() {
     local props=(
         # performance / scheduler / memory -> product
         "persist.sys.miui_animator_sched.sched_threads=2"
-        "persist.sys.miui.sf_cores=4-7"
-        "ro.miui.affinity.sfui=4-7"
-        "ro.miui.affinity.sfre=4-7"
-        "ro.miui.affinity.sfuireset=4-7"
         "persist.sys.minfree_def=73728,92160,110592,154832,482560,579072"
         "persist.sys.minfree_6g=73728,92160,110592,258048,663552,903168"
         "persist.sys.minfree_8g=73728,92160,110592,387072,1105920,1451520"
         "dalvik.vm.image-dex2oat-threads=8"
         "dalvik.vm.image-dex2oat-filter=speed"
-        # CPU / input boost / perf HAL -> vendor
+        # SoC / parser -> vendor
         "vendor.mm.enable.qcom_parser=16776951"
-        "persist.vendor.display.miui.composer_boost=4-7"
-        "persist.vendor.qti.input_boost_freq=0:1382400 4:1804800 7:2016000"
-        "persist.vendor.qti.input_boost_ms=120"
-        "vendor.perf.gesture_fling_boost.enable=true"
-        "persist.vendor.cpucore.device_level=3"
         "ro.vendor.qti.soc_name=sm7475"
         "ro.vendor.qti.soc_model=SM7475"
         # audio -> vendor (ro.vendor.audio.* / vendor.audio.*) and product (the rest)
@@ -818,8 +811,6 @@ extra_props() {
         # density
         "persist.miui.density_v2=440"
         "ro.sf.lcd_density=440"
-        # first frame acceleration
-        "persist.sys.first.frame.accelerates=true"
         # millet
         "persist.sys.powmillet.enable=true"
         "persist.sys.brightmillet.enable=true"
@@ -931,10 +922,6 @@ extra_props() {
         "media.stagefright.thumbnail.prefer_hw_codecs=false"
         # NFC touch share
         "ro.vendor.nfc.mitouch=1"
-        # CPU cores / affinity
-        "persist.sys.miui_animator_sched.bigcores=4-6"
-        "persist.sys.miui_animator_sched.big_prime_cores=4-7"
-        "ro.miui.surfaceflinger_affinity=4-7"
         # hide PWM switch
         "ro.display.enable_pwm_switch=false"
         # SkiaGL renderer
@@ -991,7 +978,6 @@ extra_props() {
         "ro.audio.spatializer_enabled=true"
         "persist.bluetooth.a2dp_ldac.default_quality_mode=0"
         "persist.bluetooth.opus.enabled=true"
-        "vendor.audio.hal.output.suspend.supported=false"
         # (Improve Bluetooth)
         "bluetooth.profile.a2dp.source.enabled=true"
         "bluetooth.profile.bap.broadcast.assist.enabled=true"
