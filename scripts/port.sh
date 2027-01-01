@@ -1908,9 +1908,23 @@ native_marble_tools_mode() { # -> 0 = enabled or auto, 1 = disabled; dies on an 
     esac
 }
 
+# Props required by the Bluetooth Audio AIDL profile (A2DP offload/aptX/LDAC,
+# no MIHC, host LE Audio, spatial audio). Written only when the bridge is
+# installed; set_port_prop updates every build.prop that defines the key and
+# adds new keys to product/etc/build.prop.
+bluetooth_audio_props() {
+    set_port_prop ro.audio.spatializer_enabled true
+    set_port_prop ro.audio.stereo_spatialization_binaural_enabled true
+    set_port_prop ro.bluetooth.a2dp_offload.supported true
+    set_port_prop persist.bluetooth.a2dp_offload.cap aptx-aptxhd-ldac
+    set_port_prop persist.bluetooth.disable.mihc true
+    set_port_prop ro.bluetooth.leaudio_offload.supported false
+}
+
 # Bluetooth Audio AIDL bridge (A17 framework -> legacy HIDL backend), including
-# the LHDC v5 companion, the stale-port audio HAL and the audio policy patch.
-# Builds from tools/bluetooth_audio_aidl_bridge/rom_integration.
+# the LHDC v5 companion, the stale-port audio HAL, the capture metadata, HCI,
+# spatial audio and 2.1 provider profile. Builds from
+# tools/bluetooth_audio_aidl_bridge/rom_integration.
 bluetooth_audio_fix() {
     local logf="$WORK/bluetooth_audio.log" line cargo seven
     native_marble_tools_mode || { log "bt-audio: skipped (NATIVE_MARBLE_TOOLS=$NATIVE_MARBLE_TOOLS)"; return 0; }
@@ -1936,12 +1950,13 @@ bluetooth_audio_fix() {
         fi
         log "bt-audio: skipped (cargo/7z not available)"; return 0
     fi
-    if ! bash "$SCRIPT_DIR/../tools/bluetooth_audio_aidl_bridge/rom_integration/build_and_install.sh" \
+    if ! FIRMWARE_IMAGES="$B_IMG" bash "$SCRIPT_DIR/../tools/bluetooth_audio_aidl_bridge/rom_integration/build_and_install.sh" \
             "$ANDROID_NDK" "$cargo" "$seven" "$B_FS" "$P_FS/system/system" "$P_FS/config" \
             "$TARGET_DEVICE" > "$logf" 2>&1; then
         cat "$logf" >&2
         die "bt-audio: Bluetooth Audio AIDL bridge install failed (do not flash this build)"
     fi
+    bluetooth_audio_props
     while IFS= read -r line; do log "bt-audio: $line"; done < "$logf"
     ok "bt-audio: Bluetooth Audio AIDL bridge installed"
 }

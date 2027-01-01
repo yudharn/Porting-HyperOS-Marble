@@ -18,7 +18,8 @@ make_tree() { # root
     mkdir -p "$r/b/vendor/bin" "$r/b/vendor/etc/selinux" "$r/b/odm/etc/selinux" \
              "$r/p/system_ext/etc/selinux" "$r/p/product/etc" "$r/p/system/system/etc/selinux"
     printf '#!/bin/sh\necho boot\n' > "$r/b/vendor/bin/init.qcom.post_boot.sh"
-    : > "$r/b/vendor/etc/selinux/vendor_sepolicy.cil"
+    printf '(type hal_graphics_composer_default)\n(type vendor_displayfeature_prop)\n' \
+        > "$r/b/vendor/etc/selinux/vendor_sepolicy.cil"
     printf 'stale\n' > "$r/b/vendor/etc/selinux/precompiled_sepolicy"
     printf 'stale\n' > "$r/b/odm/etc/selinux/precompiled_sepolicy"
     printf '(type graphicsengine)\n(type hwservicemanager_prop)\n' \
@@ -34,18 +35,21 @@ run "$root/b" "$root/p" > "$work/a.out" 2>&1
 check "preemption block appended" grep -q 'kgsl-3d0/preemption' "$root/b/vendor/bin/init.qcom.post_boot.sh"
 check "preemption block keeps the original script" grep -q 'echo boot' "$root/b/vendor/bin/init.qcom.post_boot.sh"
 check "Vulkan CIL rule appended" grep -qxF '(allow graphicsengine hwservicemanager_prop (file (read getattr map open)))' "$root/p/system_ext/etc/selinux/system_ext_sepolicy.cil"
+check "displayfeature CIL rule appended" grep -qxF '(allow hal_graphics_composer_default vendor_displayfeature_prop (property_service (set)))' "$root/b/vendor/etc/selinux/vendor_sepolicy.cil"
 check "vendor precompiled policy removed" test ! -e "$root/b/vendor/etc/selinux/precompiled_sepolicy"
 check "odm precompiled policy removed" test ! -e "$root/b/odm/etc/selinux/precompiled_sepolicy"
 check "display props not written without --display-unlock" bash -c "! grep -q 'set_idle_timer_ms' '$root/p/product/etc/build.prop'"
 
-before=$(sha256sum "$root/b/vendor/bin/init.qcom.post_boot.sh" "$root/p/system_ext/etc/selinux/system_ext_sepolicy.cil" | sha256sum)
+before=$(sha256sum "$root/b/vendor/bin/init.qcom.post_boot.sh" "$root/p/system_ext/etc/selinux/system_ext_sepolicy.cil" "$root/b/vendor/etc/selinux/vendor_sepolicy.cil" | sha256sum)
 run "$root/b" "$root/p" > "$work/a2.out" 2>&1
-after=$(sha256sum "$root/b/vendor/bin/init.qcom.post_boot.sh" "$root/p/system_ext/etc/selinux/system_ext_sepolicy.cil" | sha256sum)
+after=$(sha256sum "$root/b/vendor/bin/init.qcom.post_boot.sh" "$root/p/system_ext/etc/selinux/system_ext_sepolicy.cil" "$root/b/vendor/etc/selinux/vendor_sepolicy.cil" | sha256sum)
 check "second run is idempotent" test "$before" = "$after"
 check "preemption block not duplicated" \
     test "$(grep -c 'echo 0 > /sys/class/kgsl/kgsl-3d0/preemption' "$root/b/vendor/bin/init.qcom.post_boot.sh")" -eq 1
 check "Vulkan rule not duplicated" \
     test "$(grep -c 'graphicsengine hwservicemanager_prop' "$root/p/system_ext/etc/selinux/system_ext_sepolicy.cil")" -eq 1
+check "displayfeature rule not duplicated" \
+    test "$(grep -c 'hal_graphics_composer_default vendor_displayfeature_prop' "$root/b/vendor/etc/selinux/vendor_sepolicy.cil")" -eq 1
 
 # --- display unlock writes the frame-limit props when requested
 run "$root/b" "$root/p" --display-unlock > "$work/d.out" 2>&1
@@ -80,12 +84,15 @@ check "display-only: precompiled policy removed" \
 check "display-only: display props written" \
     grep -qx 'ro.vendor.display.default_fps=120' "$root/p/product/etc/build.prop"
 
-# --- policy without the graphics types: skip the rule, keep the precompiled policy
+# --- policy without the graphics types: skip both rules, keep the precompiled policy
 root2="$work/b"; make_tree "$root2"
 printf '(type otherdomain)\n' > "$root2/p/system_ext/etc/selinux/system_ext_sepolicy.cil"
+printf '(type vendoronly)\n' > "$root2/b/vendor/etc/selinux/vendor_sepolicy.cil"
 run "$root2/b" "$root2/p" > "$work/skip.out" 2>&1
 check "missing types: no CIL rule" \
     bash -c "! grep -q 'graphicsengine hwservicemanager_prop' '$root2/p/system_ext/etc/selinux/system_ext_sepolicy.cil'"
+check "missing types: no displayfeature CIL rule" \
+    bash -c "! grep -q 'hal_graphics_composer_default vendor_displayfeature_prop' '$root2/b/vendor/etc/selinux/vendor_sepolicy.cil'"
 check "missing types: precompiled policy kept" \
     test -f "$root2/b/vendor/etc/selinux/precompiled_sepolicy"
 check "missing types: warning logged" grep -q 'warning' "$work/skip.out"
