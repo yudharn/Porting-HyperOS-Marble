@@ -298,6 +298,11 @@ jobs:
         # root super.img.zst + bin/zstd layout and safe installer sanitizer.
         run: bash tests/test_installer.sh
 
+      - name: ThermalFix67W thermal config regression test
+        # All 25 thermal profiles must match the Builder ThermalFix67W.zip
+        # release, including the raised 67W charging thresholds.
+        run: bash tests/test_thermal_config.sh
+
       - name: Marble parity regression test
         # MGLRU kept, swapon_all removed, TurboSched rules + sepolicy hash,
         # ro.millet.netlink fallback and the bundled libvideoservice*.so labels.

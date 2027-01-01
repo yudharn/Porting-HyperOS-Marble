@@ -558,7 +558,8 @@ devices/marble/product/media/theme/default/   framework-res theme file (removes 
 devices/marble/vendor/etc/init/               vibrator-bridge.rc, ir-bridge.rc,
                                               micharge-bridge.rc (marble-tweaks.rc is stripped from the build)
 devices/marble/vendor/etc/                    marble-tweaks.sh, marble-tweaks-pm.sh (source only; stripped from the build),
-                                              thermal-*.conf, thermal-engine.conf, thermal-map.conf,
+                                              thermal-*.conf (25 profiles from the Builder ThermalFix67W 67W charging
+                                              config set), thermal-engine.conf, thermal-map.conf, thermal-powersave.conf,
                                               thermald-devices.conf (thermal config set)
 devices/marble/vendor/etc/vintf/manifest/     vibrator-bridge.xml, ir-bridge.xml, micharge-bridge.xml
 devices/marble/vendor/etc/                    mdss_dsi_m16t_36_02_0a_dsc_vid_mi.xml,
@@ -658,6 +659,7 @@ tests/test_vendor_hal_note.sh         regression test for the AIDL-vs-HIDL warni
 tests/test_vibrator_bridge.sh         regression test for the vibrator bridge, VINTF fragment merge, labels, CIL rule and stale policy removal
 tests/test_ir_bridge.sh               regression test for the IR bridge files, labels and runtime file_contexts (issue #1)
 tests/test_nits_unlock.sh             regression test for the 1000NitsUnlock marble panel XMLs, value checks and labels
+tests/test_thermal_config.sh          regression test for the exact ThermalFix67W 67W charging thermal profile set
 tests/test_nfc_from_base.sh           regression test for copying the base NQNfcNci NFC app before donor NFC debloat
 tests/test_marble_tweaks.sh           regression test for the disabled runtime tweak gate, helper labels/CIL rules, and stripping from the port
 tests/test_powerkeeper_fps.sh         regression test for the PowerKeeper FPS patch specs, idempotence and marker gating
