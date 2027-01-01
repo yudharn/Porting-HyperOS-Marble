@@ -34,22 +34,44 @@ write_part() { # file_name partition
     [ -e "$BLK/$2" ] || { ui_print "  - skip $2 (partition missing)"; return 0; }
     rm -f "$ERRF"
     { unzip -p "$ZIPFILE" "images/$1" || echo "unzip" >> "$ERRF"; } | \
-        { dd of="$BLK/$2" bs=1048576 2>/dev/null || echo "dd" >> "$ERRF"; }
-    [ -f "$ERRF" ] && abort "failed to write $1 -> $2 ($(tr "\n" " " < "$ERRF"))"
+        { dd of="$BLK/$2" bs=1048576 2>"$TMPD/dd.err" || echo "dd" >> "$ERRF"; }
+    [ -f "$ERRF" ] && abort "failed to write $1 -> $2 ($(tr "\n" " " < "$ERRF")) $(head -n 1 "$TMPD/dd.err")"
     return 0
+}
+
+read_hex() { # offset length
+    dd if="$ZIPFILE" bs=1 skip="$1" count="$2" 2>/dev/null | od -An -tx1 | tr -d ' \n'
+}
+
+# Find where the stored (uncompressed) super.img.zst starts inside the zip, so it
+# can be read with tail/head: "unzip -p" hangs on this multi-GB entry in OrangeFox.
+locate_super() {
+    name=images/super.img.zst
+    set -- $(unzip -lv "$ZIPFILE" "$name" 2>/dev/null | grep -F " $name" | grep " Stored " | head -n 1)
+    SUPER_LEN=$1
+    [ -n "$SUPER_LEN" ] || return 1
+    for pos in $(grep -abo -F "$name" "$ZIPFILE" | cut -d: -f1); do
+        [ "$pos" -ge 30 ] || continue
+        # "PK\3\4" = local file header, the name starts 30 bytes after it
+        [ "$(read_hex $((pos - 30)) 4)" = "504b0304" ] || continue
+        extra=$(dd if="$ZIPFILE" bs=1 skip=$((pos - 2)) count=2 2>/dev/null | od -An -tu2 | tr -d ' ')
+        SUPER_OFF=$((pos + ${#name} + extra))
+        [ "$(read_hex "$SUPER_OFF" 4)" = "28b52ffd" ] && return 0
+    done
+    return 1
 }
 
 write_super() {
     rm -f "$ERRF"
     if [ "$SUPER_FORMAT" = "zst" ]; then
-        { unzip -p "$ZIPFILE" images/super.img.zst || echo "unzip" >> "$ERRF"; } | \
+        { tail -c +$((SUPER_OFF + 1)) "$ZIPFILE" | head -c "$SUPER_LEN" || echo "read" >> "$ERRF"; } | \
             { "$TMPD/zstd" -dc || echo "zstd" >> "$ERRF"; } | \
-            { dd of="$BLK/super" bs=4194304 2>/dev/null || echo "dd" >> "$ERRF"; }
+            { dd of="$BLK/super" bs=4194304 2>"$TMPD/dd.err" || echo "dd" >> "$ERRF"; }
     else
         { unzip -p "$ZIPFILE" images/super.img || echo "unzip" >> "$ERRF"; } | \
-            { dd of="$BLK/super" bs=4194304 2>/dev/null || echo "dd" >> "$ERRF"; }
+            { dd of="$BLK/super" bs=4194304 2>"$TMPD/dd.err" || echo "dd" >> "$ERRF"; }
     fi
-    [ -f "$ERRF" ] && abort "failed to write super ($(tr "\n" " " < "$ERRF"))"
+    [ -f "$ERRF" ] && abort "failed to write super ($(tr "\n" " " < "$ERRF")) $(head -n 1 "$TMPD/dd.err")"
     return 0
 }
 
@@ -106,6 +128,7 @@ if [ "$SUPER_FORMAT" = "zst" ]; then
     mv -f "$TMPD/META-INF/zstd" "$TMPD/zstd" 2>/dev/null
     chmod 0755 "$TMPD/zstd"
     [ -x "$TMPD/zstd" ] || abort "zstd cannot be extracted"
+    locate_super || abort "super.img.zst cannot be read from the zip"
 fi
 
 # ---- unmount logical partitions
@@ -115,25 +138,29 @@ done
 
 progress 0.05
 # ---- firmware + boot (slot a and b)
-ui_print "- Flash firmware & boot (slot A+B)"
+ui_print "- Installing firmware..."
 for p in $AB_IMAGES; do
-    if [ "$p" = "recovery" ] && [ "$FLASH_RECOVERY" != "true" ]; then
-        ui_print "  - recovery skipped (custom recovery kept)"
-        continue
-    fi
-    ui_print "  - $p"
+    # keep the custom recovery
+    [ "$p" = "recovery" ] && [ "$FLASH_RECOVERY" != "true" ] && continue
     write_part "$p.img" "${p}_a"
     write_part "$p.img" "${p}_b"
 done
 progress 0.30
 
 for p in $NONAB_IMAGES; do
-    ui_print "- Flash $p"
     write_part "$p.img" "$p"
 done
 
 # ---- super
-ui_print "- Flash super (slow, do not unplug)..."
+ui_print "- Installing super (slow, do not unplug)..."
+# release the old logical partitions before super is overwritten
+LPARTS="system system_ext product vendor odm mi_ext vendor_dlkm system_dlkm odm_dlkm"
+if command -v lptools >/dev/null 2>&1; then
+    for lp in $LPARTS; do
+        lptools unmap "${lp}_a" >/dev/null 2>&1
+        lptools unmap "${lp}_b" >/dev/null 2>&1
+    done
+fi
 write_super
 
 ui_print "- Clearing cache"
@@ -142,11 +169,8 @@ progress 0.95
 
 # ---- remap logical partitions so recovery sees the new layout
 if command -v lptools >/dev/null 2>&1; then
-    for lp in system system_ext product vendor odm mi_ext vendor_dlkm system_dlkm odm_dlkm; do
-        if [ -e "/dev/block/mapper/${lp}_a" ]; then
-            lptools unmap "${lp}_a" >/dev/null 2>&1
-            lptools map "${lp}_a" >/dev/null 2>&1
-        fi
+    for lp in $LPARTS; do
+        lptools map "${lp}_a" >/dev/null 2>&1
     done
 fi
 
