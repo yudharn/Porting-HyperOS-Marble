@@ -1214,15 +1214,36 @@ patch_props() {
     if [[ -n $dens2 ]]; then set_prop "$pp" ro.sf.lcd_density "$dens2"; fi
     # marble has fixed internal storage: never turn it into adoptable storage
     set_prop "$pp" persist.sys.adoptable force_off
+}
 
-    if is_true "$DEBUG_ADB"; then
-        local sp="$P_FS/system/system/build.prop"
-        log "debug: adb enabled from boot (DEBUG_ADB=true, default off; set debug_adb true for debugging)"
-        set_prop "$sp" ro.adb.secure 0
-        set_prop "$sp" persist.sys.usb.config mtp,adb
-        set_prop "$sp" persist.service.adb.enable 1
-        set_prop "$sp" persist.service.debuggable 1
+# debug_adb: adb from boot for logs during a bootloop (opt-in; default off).
+# system/build.prop alone is not enough: vendor/odm build.prop load later and
+# win for the same key, and /data/property/persistent_properties from an
+# earlier ROM overrides persist.* defaults after boot. So sync every build.prop
+# that defines a key and reset the three persist props in an init action once
+# the persistent props are loaded.
+debug_adb_fix() {
+    is_true "$DEBUG_ADB" || return 0
+    local rc="$P_FS/system/system/etc/init/hw/init.usb.rc"
+    log "debug: adb enabled from boot (DEBUG_ADB=true, default off; set debug_adb true for debugging)"
+    set_port_prop ro.adb.secure 0
+    set_port_prop persist.sys.usb.config mtp,adb
+    set_port_prop persist.service.adb.enable 1
+    set_port_prop persist.service.debuggable 1
+    if [[ -f $rc ]] && grep -q 'HyperYDOS debug_adb' "$rc"; then
+        return 0
     fi
+    mkdir -p "$(dirname "$rc")"
+    if [[ -s $rc && -n $(tail -c1 "$rc") ]]; then printf '\n' >> "$rc"; fi
+    cat >> "$rc" <<'EOF'
+
+# HyperYDOS debug_adb: force adb on even when /data/property has stale persist.* values.
+on load_persist_props_action && property:ro.adb.secure=0
+    setprop persist.sys.usb.config mtp,adb
+    setprop persist.service.adb.enable 1
+    setprop persist.service.debuggable 1
+EOF
+    ok "debug: stale persist.adb props corrected at boot in system/etc/init/hw/init.usb.rc"
 }
 
 # hardware props (set by the marble vendor/odm) must not be overridden by the donor build.prop:
@@ -2895,6 +2916,7 @@ main() {
     fod_prop_cleanup  # drop donor FOD props, marble vendor fingerprint settings win
     sync_security_patch  # vendor security patch date = the donor system one
     props_effective
+    debug_adb_fix  # DEBUG_ADB: adb props in every build.prop + init reset of stale /data persist props
     iorapd_fix    # A17 donor: persist.sys.stability.PrereadEnable=false (no /dev/iorap_dev on 5.10)
     kernel_note   # A17 donor: epoll_pwait2 is not in the stock 5.10 kernel (BOOT_IMG)
     apk_stub_note    # 0-byte APK placeholders (PackageManager logs 'Failed to parse')

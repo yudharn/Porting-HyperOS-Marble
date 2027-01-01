@@ -178,7 +178,7 @@ A few things are done this way on purpose:
 | `disable_encryption` | leave it `true` |
 | `rw_mount` | `true` by default: the EXT4 partitions are built writable (free space, no shared blocks) so you can remount and edit them. They still boot read-only - enable `mount_rw` if you want them mounted rw from boot, but banking apps refuse a rw system partition |
 | `mount_rw` | `false` by default: mount the EXT4 partitions rw at boot. Banking apps detect a rw system partition and refuse to run; the images stay writable either way (`mount -o remount,rw /system`) |
-| `debug_adb` | `false` by default (release build). `true` enables adb from boot (`ro.adb.secure=0`, debuggable) for logcat during a bootloop; a debuggable build cannot pass Play Protect certification, so turn it on only when debugging. |
+| `debug_adb` | `false` by default (release build). `true` enables adb from boot for logcat during a bootloop: `ro.adb.secure=0` and `persist.sys.usb.config=mtp,adb` are written to every partition's `build.prop`, and an init action resets stale `persist.*` adb values from `/data/property` after they load, so a dirty flash works too. `ro.debuggable` stays `0` (adb shell, not root). An adb-unlocked build cannot pass Play Protect certification, so turn it on only when debugging. |
 | `recovery_img_url` | leave it empty |
 | `release_repo` | empty = output goes to Artifacts. Set it to `owner/repo` to upload to a Release instead (needs the `RELEASE_TOKEN` secret) |
 
@@ -573,7 +573,7 @@ These are copied after the files taken straight from the base ROM, so when the s
 
 ## If it bootloops
 
-With `debug_adb` on, adb starts early in boot, so in most cases you can pull logs even while the phone is stuck on the boot animation:
+With `debug_adb` on, adb starts early in boot (also on a dirty flash, because the init action overrides stale `/data/property` values), so in most cases you can pull logs even while the phone is stuck on the boot animation:
 
 ```
 adb wait-for-device logcat -b all > boot.log
